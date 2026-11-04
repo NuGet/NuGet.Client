@@ -101,7 +101,7 @@ namespace NuGet.Test.Server
 
         private static bool IsTcpPortAvailable(int port)
         {
-            var tcpListener = new TcpListener(IPAddress.Loopback, port);
+            var tcpListener = new TcpListener(IPAddress.Any, port);
             try
             {
                 tcpListener.Start();
