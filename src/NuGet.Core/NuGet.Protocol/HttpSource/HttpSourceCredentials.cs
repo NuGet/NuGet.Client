@@ -15,7 +15,7 @@ namespace NuGet.Protocol
     /// </summary>
     public class HttpSourceCredentials : CredentialCache, ICredentials
     {
-        private readonly Uri? _sourceUri;
+        private readonly Uri _sourceUri;
 
         public HttpSourceCredentials()
         {
@@ -70,7 +70,7 @@ namespace NuGet.Protocol
             Credentials = credentials;
         }
 
-        internal HttpSourceCredentials(Uri sourceUri, ICredentials? credentials)
+        internal HttpSourceCredentials(Uri sourceUri, ICredentials credentials)
             : this(credentials)
         {
             _sourceUri = sourceUri ?? throw new ArgumentNullException(nameof(sourceUri));

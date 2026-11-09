@@ -40,7 +40,7 @@ namespace NuGet.Protocol.FuncTest
                 foreignServer.Start(foreignPort);
                 try
                 {
-                    return await portReserver.ExecuteAsync(async (sourcePort, _) =>
+                    return await new PortReserver().ExecuteAsync(async (sourcePort, _) =>
                     {
                         var sourceServer = new RequestCollectingServer(
                             _output,
