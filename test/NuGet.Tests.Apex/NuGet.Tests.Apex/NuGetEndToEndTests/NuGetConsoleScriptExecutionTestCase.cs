@@ -40,8 +40,9 @@ namespace NuGet.Tests.Apex
             console.Execute($"try {{ Uninstall-Package ScriptPolicy{argument} -ErrorAction Stop }} " +
                 "catch { Write-Host ('uninstall-blocked:' + $_.Exception.Message) }");
             var isBlocked = ControlPowerShellScriptExecutionEnabled && behavior == "Fail";
-            var expectedLog = !ControlPowerShellScriptExecutionEnabled || behavior == "RunWithInit" || behavior == "Run"
-                ? "uninstall" : "";
+            var expectedLog = !ControlPowerShellScriptExecutionEnabled || behavior == "Run"
+                ? "uninstall"
+                : behavior == "RunWithInit" ? "init,uninstall" : "";
             AssertState("after-uninstall", isBlocked ? 1 : 0, expectedLog);
             if (isBlocked)
             {

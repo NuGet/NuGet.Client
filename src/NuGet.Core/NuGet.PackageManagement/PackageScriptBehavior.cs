@@ -14,7 +14,7 @@ namespace NuGet.ProjectManagement
         Skip,
         /// <summary>Runs uninstall.ps1 without implicitly running init.ps1.</summary>
         Run,
-        /// <summary>Runs uninstall.ps1 without implicitly running init.ps1, like Run during uninstall.</summary>
+        /// <summary>Runs init.ps1 before uninstall.ps1, because uninstall.ps1 may depend on init.ps1 having run.</summary>
         RunWithInit
     }
 }
