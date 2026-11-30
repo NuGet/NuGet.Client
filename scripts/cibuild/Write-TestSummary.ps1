@@ -29,9 +29,35 @@ if ($trxFiles.Count -eq 0) {
     return
 }
 
+$InvariantCulture = [System.Globalization.CultureInfo]::InvariantCulture
+
+function Format-Count([int]$Value) {
+    $Value.ToString('N0', $InvariantCulture)
+}
+
+function Format-Duration([TimeSpan]$Value) {
+    if ($Value.TotalHours -ge 1) {
+        '{0}h {1}m' -f [int][Math]::Floor($Value.TotalHours), $Value.Minutes
+    } elseif ($Value.TotalMinutes -ge 1) {
+        '{0}m {1}s' -f $Value.Minutes, $Value.Seconds
+    } else {
+        $Value.TotalSeconds.ToString('0.0', $InvariantCulture) + 's'
+    }
+}
+
 $results = @()
+$runStart = $null
+$runFinish = $null
 foreach ($trx in $trxFiles) {
     [xml]$xml = Get-Content -LiteralPath $trx.FullName -Raw
+
+    $times = (Select-Xml -Xml $xml -XPath '//t:Times' -Namespace $Namespace | Select-Object -First 1).Node
+    if ($times -and $times.start -and $times.finish) {
+        $start = [DateTimeOffset]::Parse($times.start, $InvariantCulture)
+        $finish = [DateTimeOffset]::Parse($times.finish, $InvariantCulture)
+        if (-not $runStart -or $start -lt $runStart) { $runStart = $start }
+        if (-not $runFinish -or $finish -gt $runFinish) { $runFinish = $finish }
+    }
 
     $assemblyByTestId = @{}
     foreach ($test in (Select-Xml -Xml $xml -XPath '//t:TestDefinitions/t:UnitTest' -Namespace $Namespace).Node) {
@@ -39,10 +65,16 @@ foreach ($trx in $trxFiles) {
     }
 
     foreach ($result in (Select-Xml -Xml $xml -XPath '//t:Results/t:UnitTestResult' -Namespace $Namespace).Node) {
+        $duration = [TimeSpan]::Zero
+        if ($result.duration) {
+            [void][TimeSpan]::TryParse($result.duration, $InvariantCulture, [ref]$duration)
+        }
+
         $results += [pscustomobject]@{
             Assembly   = $assemblyByTestId[$result.testId]
             Name       = $result.testName
             Outcome    = $result.outcome
+            Duration   = $duration
             Message    = $result.Output.ErrorInfo.Message
             StackTrace = $result.Output.ErrorInfo.StackTrace
         }
@@ -53,27 +85,34 @@ $failures = @($results | Where-Object Outcome -eq 'Failed')
 
 $summary = [System.Text.StringBuilder]::new()
 $icon = if ($failures.Count -gt 0) { ':x:' } else { ':white_check_mark:' }
-[void]$summary.AppendLine("## $icon $Title")
+$elapsed = if ($runStart -and $runFinish) { " ($(Format-Duration ($runFinish - $runStart)))" } else { '' }
+[void]$summary.AppendLine("## $icon $Title$elapsed")
 [void]$summary.AppendLine()
-[void]$summary.AppendLine('| Assembly | Passed | Failed | Skipped | Total |')
-[void]$summary.AppendLine('|---|---:|---:|---:|---:|')
+[void]$summary.AppendLine('| Assembly | Passed | Failed | Skipped | Total | Test time |')
+[void]$summary.AppendLine('|---|---:|---:|---:|---:|---:|')
 
-$totals = @{ Passed = 0; Failed = 0; Skipped = 0; Total = 0 }
+$totals = @{ Passed = 0; Failed = 0; Skipped = 0; Total = 0; Duration = [TimeSpan]::Zero }
 foreach ($group in $results | Group-Object Assembly | Sort-Object Name) {
     $passed = @($group.Group | Where-Object Outcome -eq 'Passed').Count
     $failed = @($group.Group | Where-Object Outcome -eq 'Failed').Count
     $total = $group.Count
     $skipped = $total - $passed - $failed
+    $duration = [TimeSpan]::FromTicks(($group.Group | ForEach-Object { $_.Duration.Ticks } | Measure-Object -Sum).Sum)
 
-    [void]$summary.AppendLine("| $($group.Name) | $passed | $failed | $skipped | $total |")
+    [void]$summary.AppendLine("| $($group.Name) | $(Format-Count $passed) | $(Format-Count $failed) | $(Format-Count $skipped) | $(Format-Count $total) | $(Format-Duration $duration) |")
 
     $totals.Passed += $passed
     $totals.Failed += $failed
     $totals.Skipped += $skipped
     $totals.Total += $total
+    $totals.Duration += $duration
 }
-[void]$summary.AppendLine("| **Total** | **$($totals.Passed)** | **$($totals.Failed)** | **$($totals.Skipped)** | **$($totals.Total)** |")
+[void]$summary.AppendLine("| **Total** | **$(Format-Count $totals.Passed)** | **$(Format-Count $totals.Failed)** | **$(Format-Count $totals.Skipped)** | **$(Format-Count $totals.Total)** | **$(Format-Duration $totals.Duration)** |")
 [void]$summary.AppendLine()
+if ($elapsed) {
+    [void]$summary.AppendLine('_Test time is the sum of individual test durations; tests run in parallel, so it can exceed the elapsed time in the heading._')
+    [void]$summary.AppendLine()
+}
 
 foreach ($failure in $failures | Select-Object -First $MaxFailuresToShow) {
     [void]$summary.AppendLine("<details><summary>:x: $([System.Net.WebUtility]::HtmlEncode($failure.Name))</summary>")
@@ -87,7 +126,7 @@ foreach ($failure in $failures | Select-Object -First $MaxFailuresToShow) {
     [void]$summary.AppendLine()
 }
 if ($failures.Count -gt $MaxFailuresToShow) {
-    [void]$summary.AppendLine("_...and $($failures.Count - $MaxFailuresToShow) more failures; see the test results artifact._")
+    [void]$summary.AppendLine("_...and $(Format-Count ($failures.Count - $MaxFailuresToShow)) more failures; see the test results artifact._")
 }
 
 if ($env:GITHUB_STEP_SUMMARY) {
