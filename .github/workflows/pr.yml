@@ -68,7 +68,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunUnitTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Unit Tests on Windows (.NET Framework 4.7.2)
+      displayName: Unit Tests (.NET Framework 4.7.2)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Unit
@@ -79,7 +79,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunUnitTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Unit Tests on Windows (.NET 10.0)
+      displayName: Unit Tests (.NET 10.0)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Unit
@@ -90,7 +90,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Msbuild.Integration.Test on Windows (.NET Framework 4.7.2)
+      displayName: Msbuild.Integration.Test (.NET Framework 4.7.2)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Functional
@@ -102,7 +102,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: NuGet.CommandLine.FuncTest on Windows (.NET Framework 4.7.2)
+      displayName: NuGet.CommandLine.FuncTest (.NET Framework 4.7.2)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Functional
@@ -115,7 +115,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: NuGet.CommandLine.Test on Windows (.NET Framework 4.7.2)
+      displayName: NuGet.CommandLine.Test (.NET Framework 4.7.2)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Functional
@@ -129,7 +129,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: NuGet.Packaging.FuncTest on Windows (.NET Framework 4.7.2)
+      displayName: NuGet.Packaging.FuncTest (.NET Framework 4.7.2)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Functional
@@ -141,7 +141,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Dotnet.Integration.Test on Windows (.NET 10.0)
+      displayName: Dotnet.Integration.Test (.NET 10.0)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Functional
@@ -154,7 +154,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.RunFunctionalTestsOnWindows && inputs.RunSdkNextTests
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Dotnet.Integration.Test on Windows (SDK Next)
+      displayName: Dotnet.Integration.Test (SDK Next)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Functional
@@ -168,7 +168,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: NuGet.Packaging.FuncTest on Windows (.NET 10.0)
+      displayName: NuGet.Packaging.FuncTest (.NET 10.0)
       osName: Windows
       runsOn: ${{ vars.WINDOWS_RUNNER || 'windows-2025-vs2026' }}
       testType: Functional
@@ -180,7 +180,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunUnitTestsOnLinux
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Unit Tests on Linux (.NET 10.0)
+      displayName: Unit Tests (.NET 10.0)
       osName: Linux
       runsOn: ubuntu-latest
       testType: Unit
@@ -191,7 +191,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnLinux
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Functional Tests on Linux (.NET 10.0)
+      displayName: Functional Tests (.NET 10.0)
       osName: Linux
       runsOn: ubuntu-latest
       testType: Functional
@@ -203,7 +203,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.RunFunctionalTestsOnLinux && inputs.RunSdkNextTests
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Dotnet.Integration.Test on Linux (SDK Next)
+      displayName: Dotnet.Integration.Test (SDK Next)
       osName: Linux
       runsOn: ubuntu-latest
       testType: Functional
@@ -216,7 +216,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunUnitTestsOnMacOS
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Unit Tests on MacOS (.NET 10.0)
+      displayName: Unit Tests (.NET 10.0)
       osName: MacOS
       runsOn: macos-latest
       testType: Unit
@@ -227,7 +227,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnMacOS
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Functional Tests on MacOS (.NET 10.0)
+      displayName: Functional Tests (.NET 10.0)
       osName: MacOS
       runsOn: macos-latest
       testType: Functional
@@ -239,7 +239,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.RunFunctionalTestsOnMacOS && inputs.RunSdkNextTests
     uses: ./.github/workflows/pr-job.yml
     with:
-      displayName: Dotnet.Integration.Test on MacOS (SDK Next)
+      displayName: Dotnet.Integration.Test (SDK Next)
       osName: MacOS
       runsOn: macos-latest
       testType: Functional

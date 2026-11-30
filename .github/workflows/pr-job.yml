@@ -126,6 +126,6 @@ jobs:
       if: failure() || cancelled() || runner.debug == '1'
       uses: actions/upload-artifact@v4
       with:
-        name: binlog - ${{ inputs.displayName }} - Attempt ${{ github.run_attempt }}
+        name: binlog - ${{ inputs.osName }} - ${{ inputs.displayName }} - Attempt ${{ github.run_attempt }}
         path: ${{ runner.temp }}/binlogs/
         if-no-files-found: ignore
