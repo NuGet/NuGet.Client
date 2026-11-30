@@ -64,6 +64,7 @@ env:
 
 jobs:
   unit-windows-net472:
+    name: Windows
     if: github.event_name != 'workflow_dispatch' || inputs.RunUnitTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -74,6 +75,7 @@ jobs:
       testTargetFramework: net472
 
   unit-windows-net10:
+    name: Windows
     if: github.event_name != 'workflow_dispatch' || inputs.RunUnitTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -84,6 +86,7 @@ jobs:
       testTargetFramework: net10.0
 
   msbuild-integration-windows-net472:
+    name: Windows
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -95,6 +98,7 @@ jobs:
       testProjectName: Msbuild.Integration.Test
 
   commandline-functest-windows-net472:
+    name: Windows
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -107,6 +111,7 @@ jobs:
       timeoutInMinutes: 30
 
   commandline-test-windows-net472:
+    name: Windows
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -120,6 +125,7 @@ jobs:
       timeoutInMinutes: 45
 
   packaging-functest-windows-net472:
+    name: Windows
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -131,6 +137,7 @@ jobs:
       testProjectName: NuGet.Packaging.FuncTest
 
   dotnet-integration-windows-net10:
+    name: Windows
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -143,6 +150,7 @@ jobs:
       timeoutInMinutes: 60
 
   dotnet-integration-windows-sdknext:
+    name: Windows
     if: github.event_name == 'workflow_dispatch' && inputs.RunFunctionalTestsOnWindows && inputs.RunSdkNextTests
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -156,6 +164,7 @@ jobs:
       timeoutInMinutes: 60
 
   packaging-functest-windows-net10:
+    name: Windows
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnWindows
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -167,6 +176,7 @@ jobs:
       testProjectName: NuGet.Packaging.FuncTest
 
   unit-linux-net10:
+    name: Linux
     if: github.event_name != 'workflow_dispatch' || inputs.RunUnitTestsOnLinux
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -177,6 +187,7 @@ jobs:
       testTargetFramework: net10.0
 
   functional-linux-net10:
+    name: Linux
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnLinux
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -188,6 +199,7 @@ jobs:
       timeoutInMinutes: 30
 
   dotnet-integration-linux-sdknext:
+    name: Linux
     if: github.event_name == 'workflow_dispatch' && inputs.RunFunctionalTestsOnLinux && inputs.RunSdkNextTests
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -200,6 +212,7 @@ jobs:
       timeoutInMinutes: 60
 
   unit-macos-net10:
+    name: MacOS
     if: github.event_name != 'workflow_dispatch' || inputs.RunUnitTestsOnMacOS
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -210,6 +223,7 @@ jobs:
       testTargetFramework: net10.0
 
   functional-macos-net10:
+    name: MacOS
     if: github.event_name != 'workflow_dispatch' || inputs.RunFunctionalTestsOnMacOS
     uses: ./.github/workflows/pr-job.yml
     with:
@@ -221,6 +235,7 @@ jobs:
       timeoutInMinutes: 30
 
   dotnet-integration-macos-sdknext:
+    name: MacOS
     if: github.event_name == 'workflow_dispatch' && inputs.RunFunctionalTestsOnMacOS && inputs.RunSdkNextTests
     uses: ./.github/workflows/pr-job.yml
     with:
