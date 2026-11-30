@@ -125,20 +125,20 @@ namespace NuGet.Packaging.Signing
 
                 if (chain.ChainStatus.Length == 0 || fatalStatuses.Count > 0)
                 {
-                    string? diagnosticPath = Environment.GetEnvironmentVariable("NUGET_CHAIN_DIAGNOSTICS");
+                    string? diagnosticPath = EnvironmentVariableWrapper.Instance.GetEnvironmentVariable("NUGET_CHAIN_DIAGNOSTICS");
                     if (!string.IsNullOrEmpty(diagnosticPath))
                     {
                         var diagnostic = new System.Text.StringBuilder();
-                        diagnostic.AppendLine($"Type: {certificateType}; Subject: {certificate.Subject}; Issuer: {certificate.Issuer}");
-                        diagnostic.AppendLine($"Statuses: {string.Join("; ", chain.ChainStatus.Select(status => $"{status.Status}: {status.StatusInformation}"))}");
-                        diagnostic.AppendLine($"ExtraStore certificates: {extraStore.Count}");
+                        diagnostic.AppendLine(FormattableString.Invariant($"Type: {certificateType}; Subject: {certificate.Subject}; Issuer: {certificate.Issuer}"));
+                        diagnostic.AppendLine(FormattableString.Invariant($"Statuses: {string.Join("; ", chain.ChainStatus.Select(status => $"{status.Status}: {status.StatusInformation}"))}"));
+                        diagnostic.AppendLine(FormattableString.Invariant($"ExtraStore certificates: {extraStore.Count}"));
 #if NET5_0_OR_GREATER
-                        diagnostic.AppendLine($"TrustMode: {chain.ChainPolicy.TrustMode}; CustomTrustStore certificates: {chain.ChainPolicy.CustomTrustStore.Count}");
+                        diagnostic.AppendLine(FormattableString.Invariant($"TrustMode: {chain.ChainPolicy.TrustMode}; CustomTrustStore certificates: {chain.ChainPolicy.CustomTrustStore.Count}"));
 #endif
                         foreach (X509ChainElement element in chain.ChainElements)
                         {
-                            diagnostic.AppendLine($"Element: {element.Certificate.Subject}; Issuer: {element.Certificate.Issuer}; Valid: {element.Certificate.NotBefore:O} - {element.Certificate.NotAfter:O}");
-                            diagnostic.AppendLine($"Element statuses: {string.Join("; ", element.ChainElementStatus.Select(status => $"{status.Status}: {status.StatusInformation}"))}");
+                            diagnostic.AppendLine(FormattableString.Invariant($"Element: {element.Certificate.Subject}; Issuer: {element.Certificate.Issuer}; Valid: {element.Certificate.NotBefore:O} - {element.Certificate.NotAfter:O}"));
+                            diagnostic.AppendLine(FormattableString.Invariant($"Element statuses: {string.Join("; ", element.ChainElementStatus.Select(status => $"{status.Status}: {status.StatusInformation}"))}"));
                         }
                         System.IO.File.AppendAllText(diagnosticPath, diagnostic.ToString());
                     }
