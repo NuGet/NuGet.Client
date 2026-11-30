@@ -114,7 +114,20 @@ jobs:
       shell: pwsh
       env:
         VSTEST_TESTHOST_SHUTDOWN_TIMEOUT: 1000
-      run: dotnet test NuGet.sln --no-restore --restore:false --no-build --framework $env:TestTargetFramework --binarylogger:"${env:BinlogDirectory}02-RunTests.binlog"
+      run: dotnet test NuGet.sln --no-restore --restore:false --no-build --framework $env:TestTargetFramework -p:VSTestLogger=trx --binarylogger:"${env:BinlogDirectory}02-RunTests.binlog"
+
+    - name: Publish test results
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: ./scripts/cibuild/Write-TestSummary.ps1 -Path TestResults -Title "${{ inputs.osName }} / ${{ inputs.displayName }}"
+
+    - name: Upload test results
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: testresults - ${{ inputs.osName }} - ${{ inputs.displayName }} - Attempt ${{ github.run_attempt }}
+        path: TestResults/**/*.trx
+        if-no-files-found: ignore
 
     - name: Terminate dotnet.exe processes on cancellation or failure
       if: inputs.osName == 'Windows' && (failure() || cancelled() || runner.debug == '1')
