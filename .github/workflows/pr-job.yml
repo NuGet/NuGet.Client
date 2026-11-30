@@ -91,9 +91,13 @@ jobs:
 
     - name: Set up MSBuild
       if: inputs.osName == 'Windows' && !inputs.useDotNetBuild
-      uses: microsoft/setup-msbuild@v2
-      with:
-        msbuild-architecture: x64
+      shell: pwsh
+      run: |
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $msbuild = & $vswhere -latest -prerelease -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\amd64\MSBuild.exe' | Select-Object -First 1
+        if (-not $msbuild) { throw "Could not find an x64 MSBuild.exe" }
+        "Using $msbuild"
+        Split-Path $msbuild >> $env:GITHUB_PATH
 
     - name: Restore and Build ${{ inputs.testType }} Test Projects
       if: inputs.osName == 'Windows' && !inputs.useDotNetBuild
