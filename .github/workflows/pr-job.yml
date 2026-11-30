@@ -56,7 +56,7 @@ jobs:
       VSTestVerbosity: ${{ inputs.testVerbosity }}
     steps:
     - name: Checkout
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Set up environment
       shell: pwsh
@@ -122,12 +122,12 @@ jobs:
     - name: Publish test results
       if: ${{ !cancelled() }}
       shell: pwsh
-      run: ./scripts/cibuild/Write-TestSummary.ps1 -Path TestResults -Title "${{ inputs.osName }} / ${{ inputs.displayName }}"
+      run: ./scripts/cibuild/Write-TestSummary.ps1 -Path TestResults
 
     - name: Upload test results
       # Only upload when tests failed or the run hung/aborted; passing runs are fully described by the job summary.
       if: failure() && steps.test.outcome == 'failure'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: testresults - ${{ inputs.osName }} - ${{ inputs.displayName }} - Attempt ${{ github.run_attempt }}
         path: TestResults/**/*.trx
@@ -149,7 +149,7 @@ jobs:
 
     - name: Publish MSBuild Binary Logs
       if: failure() || cancelled() || runner.debug == '1'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: binlog - ${{ inputs.osName }} - ${{ inputs.displayName }} - Attempt ${{ github.run_attempt }}
         path: ${{ runner.temp }}/binlogs/

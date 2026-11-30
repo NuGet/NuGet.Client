@@ -5,17 +5,12 @@ Writes a GitHub Actions job summary and error annotations from VSTest TRX files.
 .PARAMETER Path
 Directory to search recursively for *.trx files.
 
-.PARAMETER Title
-Heading for the job summary section.
-
 .PARAMETER MaxFailuresToShow
 Maximum number of failed tests to include in the job summary.
 #>
 param(
     [Parameter(Mandatory = $true)]
     [string]$Path,
-    [Parameter(Mandatory = $true)]
-    [string]$Title,
     [int]$MaxFailuresToShow = 50
 )
 
@@ -41,7 +36,7 @@ function Format-Duration([TimeSpan]$Value) {
     } elseif ($Value.TotalMinutes -ge 1) {
         '{0}m {1}s' -f $Value.Minutes, $Value.Seconds
     } else {
-        $Value.TotalSeconds.ToString('0.0', $InvariantCulture) + 's'
+        [Math]::Floor($Value.TotalSeconds).ToString('0', $InvariantCulture) + 's'
     }
 }
 
@@ -95,8 +90,15 @@ $failures = @($results | Where-Object Outcome -eq 'Failed')
 $summary = [System.Text.StringBuilder]::new()
 $hasErrors = $failures.Count -gt 0 -or $runErrors.Count -gt 0
 $icon = if ($hasErrors) { ':x:' } else { ':white_check_mark:' }
-$elapsed = if ($runStart -and $runFinish) { " ($(Format-Duration ($runFinish - $runStart)))" } else { '' }
-[void]$summary.AppendLine("## $icon $Title$elapsed")
+$elapsed = if ($runStart -and $runFinish) { Format-Duration ($runFinish - $runStart) } else { 'unavailable' }
+$status = if ($failures.Count -gt 0) {
+    "$(Format-Count $failures.Count) tests failed"
+} elseif ($runErrors.Count -gt 0) {
+    'Test run aborted'
+} else {
+    "$(Format-Count @($results | Where-Object Outcome -eq 'Passed').Count) tests passed"
+}
+[void]$summary.AppendLine("## $icon $status, duration $elapsed")
 [void]$summary.AppendLine()
 
 $rows = @()
@@ -122,11 +124,7 @@ foreach ($runError in $runErrors) {
     [void]$summary.AppendLine()
 }
 
-if (-not $hasErrors) {
-    $skippedText = if ($totalSkipped -gt 0) { " ($(Format-Count $totalSkipped) skipped)" } else { '' }
-    [void]$summary.AppendLine("**$(Format-Count $totalCount)** tests$skippedText, duration **$(Format-Duration $totalDuration)**")
-    [void]$summary.AppendLine()
-} else {
+if ($hasErrors) {
     [void]$summary.AppendLine('| Assembly | Passed | Failed | Skipped | Total | Duration |')
     [void]$summary.AppendLine('|---|---:|---:|---:|---:|---:|')
     foreach ($row in $rows) {
@@ -136,11 +134,6 @@ if (-not $hasErrors) {
     [void]$summary.AppendLine("| **Total** | **$(Format-Count $totalPassed)** | **$(Format-Count $failures.Count)** | **$(Format-Count $totalSkipped)** | **$(Format-Count $totalCount)** | **$(Format-Duration $totalDuration)** |")
     [void]$summary.AppendLine()
 }
-if ($elapsed) {
-    [void]$summary.AppendLine('_Duration is the sum of individual test durations; tests run in parallel, so it can exceed the elapsed time in the heading._')
-    [void]$summary.AppendLine()
-}
-
 foreach ($failure in $failures | Select-Object -First $MaxFailuresToShow) {
     [void]$summary.AppendLine("<details><summary>:x: $([System.Net.WebUtility]::HtmlEncode($failure.Name))</summary>")
     [void]$summary.AppendLine()
