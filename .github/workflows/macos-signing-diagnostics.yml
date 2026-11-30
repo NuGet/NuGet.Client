@@ -1,0 +1,58 @@
+name: macOS signing diagnostics
+
+on:
+  push:
+    branches:
+    - dev-jeffkl-macosSigningDiagnostics
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15]
+    env:
+      CI: true
+      SkipSigning: true
+      DOTNET_NOLOGO: 1
+      NUGET_EXPERIMENTAL_CHAIN_BUILD_RETRY_POLICY: 3,1000
+      NUGET_CHAIN_DIAGNOSTICS: ${{ github.workspace }}/chain-diagnostics.txt
+    steps:
+    - uses: actions/checkout@v7
+    - name: Configure
+      shell: bash
+      env:
+        RESTORE_NUGET_PACKAGES: false
+      run: . ./configure.sh
+    - name: Record platform
+      run: |
+        uname -a
+        sw_vers
+        dotnet --info
+    - name: Run isolated signing and timestamping tests
+      shell: pwsh
+      run: |
+        dotnet test test/NuGet.Core.FuncTests/NuGet.Packaging.FuncTest/NuGet.Packaging.FuncTest.csproj --framework net10.0 --filter "FullyQualifiedName~GetTimestampAsync_WithValidInput_ReturnsTimestampAsync|FullyQualifiedName~GetTrustResultAsync_WithExpiredPrimarySignatureAndGoodCountersignatureWithNoTimestamp_FallbackAndReturnsDisallowedAsync" --logger "console;verbosity=detailed" --logger trx --results-directory TestResults
+    - name: Print certificate-chain diagnostics
+      if: always()
+      shell: bash
+      run: |
+        if [ -f chain-diagnostics.txt ]; then
+          cat chain-diagnostics.txt
+        else
+          echo "No certificate-chain failures recorded."
+        fi
+    - name: Upload diagnostics
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: diagnostics-${{ matrix.runner }}
+        path: |
+          chain-diagnostics.txt
+          TestResults/**/*.trx
