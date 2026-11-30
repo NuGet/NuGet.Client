@@ -42,6 +42,10 @@ jobs:
         uname -a
         sw_vers
         dotnet --info
+        pgrep -alf trustd || echo "No trustd processes found"
+        if ! sudo launchctl print system/com.apple.trustd; then
+          echo "System trustd service was not found"
+        fi
     - name: Run isolated signing and timestamping tests
       shell: pwsh
       run: |
@@ -55,7 +59,8 @@ jobs:
         else
           echo "No certificate-chain failures recorded."
         fi
-        sudo log show --last 5m --style compact --info --debug --predicate 'process == "trustd" AND (eventMessage CONTAINS "127.0.0.1" OR eventMessage CONTAINS "issuer")' | tail -n 100
+        sudo log show --last 5m --style compact --info --debug --predicate 'process == "trustd"' > trustd.log
+        tail -n 100 trustd.log
     - name: Upload diagnostics
       if: always()
       uses: actions/upload-artifact@v7
@@ -63,4 +68,5 @@ jobs:
         name: diagnostics-${{ matrix.runner }}-${{ matrix.fetchIssuer }}
         path: |
           chain-diagnostics.txt
+          trustd.log
           TestResults/**/*.trx

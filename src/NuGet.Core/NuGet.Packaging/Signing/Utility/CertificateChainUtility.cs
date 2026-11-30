@@ -145,26 +145,49 @@ namespace NuGet.Packaging.Signing
                         if (EnvironmentVariableWrapper.Instance.GetEnvironmentVariable("NUGET_DIAGNOSTIC_FETCH_ISSUER") == "true")
                         {
                             using var client = new System.Net.Http.HttpClient();
-                            foreach (X509Extension extension in certificate.Extensions)
+                            var downloadedIssuers = new List<X509Certificate2>();
+                            try
                             {
-                                if (extension.Oid?.Value != "1.3.6.1.5.5.7.1.1")
+                                X509Certificate2 current = certificate;
+                                for (int depth = 0; depth < 4; depth++)
                                 {
-                                    continue;
-                                }
-                                var aia = new X509AuthorityInformationAccessExtension(extension.RawData, extension.Critical);
-                                foreach (string uri in aia.EnumerateCAIssuersUris())
-                                {
+                                    X509Extension? extension = current.Extensions.Cast<X509Extension>()
+                                        .FirstOrDefault(value => value.Oid?.Value == "1.3.6.1.5.5.7.1.1");
+                                    if (extension is null)
+                                    {
+                                        break;
+                                    }
+                                    var aia = new X509AuthorityInformationAccessExtension(extension.RawData, extension.Critical);
+                                    string? uri = aia.EnumerateCAIssuersUris().FirstOrDefault();
+                                    if (uri is null)
+                                    {
+                                        break;
+                                    }
                                     byte[] bytes = client.GetByteArrayAsync(uri).GetAwaiter().GetResult();
-                                    using X509Certificate2 issuer = X509CertificateLoader.LoadCertificate(bytes);
+                                    X509Certificate2 issuer = X509CertificateLoader.LoadCertificate(bytes);
+                                    downloadedIssuers.Add(issuer);
                                     chain.ChainPolicy.ExtraStore.Add(issuer);
                                     System.IO.File.AppendAllText(diagnosticPath, "Explicitly downloaded issuer: " + uri + "; " + issuer.Subject + Environment.NewLine);
-                                    bool rebuilt = BuildWithPolicy(chain, certificate);
-                                    System.IO.File.AppendAllText(diagnosticPath, "Chain rebuild after supplying issuer: " + rebuilt.ToString() + Environment.NewLine);
-                                    if (rebuilt)
+                                    if (issuer.Subject == issuer.Issuer)
                                     {
-                                        return GetCertificateChain(chain.PrivateReference);
+                                        break;
                                     }
-                                    chain.ChainPolicy.ExtraStore.Remove(issuer);
+                                    current = issuer;
+                                }
+                                bool rebuilt = BuildWithPolicy(chain, certificate);
+                                System.IO.File.AppendAllText(diagnosticPath,
+                                    "Chain rebuild after supplying issuers: " + rebuilt.ToString() + "; " +
+                                    string.Join("; ", chain.ChainStatus.Select(status => status.Status.ToString())) + Environment.NewLine);
+                                if (rebuilt)
+                                {
+                                    return GetCertificateChain(chain.PrivateReference);
+                                }
+                            }
+                            finally
+                            {
+                                foreach (X509Certificate2 issuer in downloadedIssuers)
+                                {
+                                    issuer.Dispose();
                                 }
                             }
                         }
