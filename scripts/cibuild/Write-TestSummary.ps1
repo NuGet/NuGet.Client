@@ -46,6 +46,7 @@ function Format-Duration([TimeSpan]$Value) {
 }
 
 $results = @()
+$runErrors = @()
 $runStart = $null
 $runFinish = $null
 foreach ($trx in $trxFiles) {
@@ -57,6 +58,14 @@ foreach ($trx in $trxFiles) {
         $finish = [DateTimeOffset]::Parse($times.finish, $InvariantCulture)
         if (-not $runStart -or $start -lt $runStart) { $runStart = $start }
         if (-not $runFinish -or $finish -gt $runFinish) { $runFinish = $finish }
+    }
+
+    # Run-level errors, such as a crashed or hung test host, are only recorded here and not as failed results.
+    # xUnit's [FAIL] console lines are also recorded as errors, so only keep the abort messages.
+    foreach ($runInfo in (Select-Xml -Xml $xml -XPath "//t:ResultSummary/t:RunInfos/t:RunInfo[@outcome='Error']" -Namespace $Namespace).Node) {
+        if ([string]$runInfo.Text -match 'test run was aborted') {
+            $runErrors += [string]$runInfo.Text
+        }
     }
 
     $assemblyByTestId = @{}
@@ -84,33 +93,51 @@ foreach ($trx in $trxFiles) {
 $failures = @($results | Where-Object Outcome -eq 'Failed')
 
 $summary = [System.Text.StringBuilder]::new()
-$icon = if ($failures.Count -gt 0) { ':x:' } else { ':white_check_mark:' }
+$hasErrors = $failures.Count -gt 0 -or $runErrors.Count -gt 0
+$icon = if ($hasErrors) { ':x:' } else { ':white_check_mark:' }
 $elapsed = if ($runStart -and $runFinish) { " ($(Format-Duration ($runFinish - $runStart)))" } else { '' }
 [void]$summary.AppendLine("## $icon $Title$elapsed")
 [void]$summary.AppendLine()
-[void]$summary.AppendLine('| Assembly | Passed | Failed | Skipped | Total | Test time |')
-[void]$summary.AppendLine('|---|---:|---:|---:|---:|---:|')
 
-$totals = @{ Passed = 0; Failed = 0; Skipped = 0; Total = 0; Duration = [TimeSpan]::Zero }
+$rows = @()
 foreach ($group in $results | Group-Object Assembly | Sort-Object Name) {
     $passed = @($group.Group | Where-Object Outcome -eq 'Passed').Count
     $failed = @($group.Group | Where-Object Outcome -eq 'Failed').Count
-    $total = $group.Count
-    $skipped = $total - $passed - $failed
-    $duration = [TimeSpan]::FromTicks(($group.Group | ForEach-Object { $_.Duration.Ticks } | Measure-Object -Sum).Sum)
-
-    [void]$summary.AppendLine("| $($group.Name) | $(Format-Count $passed) | $(Format-Count $failed) | $(Format-Count $skipped) | $(Format-Count $total) | $(Format-Duration $duration) |")
-
-    $totals.Passed += $passed
-    $totals.Failed += $failed
-    $totals.Skipped += $skipped
-    $totals.Total += $total
-    $totals.Duration += $duration
+    $rows += [pscustomobject]@{
+        Assembly = $group.Name
+        Passed   = $passed
+        Failed   = $failed
+        Skipped  = $group.Count - $passed - $failed
+        Total    = $group.Count
+        Duration = [TimeSpan]::FromTicks(($group.Group | ForEach-Object { $_.Duration.Ticks } | Measure-Object -Sum).Sum)
+    }
 }
-[void]$summary.AppendLine("| **Total** | **$(Format-Count $totals.Passed)** | **$(Format-Count $totals.Failed)** | **$(Format-Count $totals.Skipped)** | **$(Format-Count $totals.Total)** | **$(Format-Duration $totals.Duration)** |")
-[void]$summary.AppendLine()
+$totalCount = ($rows | Measure-Object Total -Sum).Sum
+$totalSkipped = ($rows | Measure-Object Skipped -Sum).Sum
+$totalDuration = [TimeSpan]::FromTicks(($rows | ForEach-Object { $_.Duration.Ticks } | Measure-Object -Sum).Sum)
+
+foreach ($runError in $runErrors) {
+    [void]$summary.AppendLine("> [!CAUTION]")
+    [void]$summary.AppendLine("> $($runError -replace "`r?`n", ' ')")
+    [void]$summary.AppendLine()
+}
+
+if (-not $hasErrors) {
+    $skippedText = if ($totalSkipped -gt 0) { " ($(Format-Count $totalSkipped) skipped)" } else { '' }
+    [void]$summary.AppendLine("**$(Format-Count $totalCount)** tests$skippedText, duration **$(Format-Duration $totalDuration)**")
+    [void]$summary.AppendLine()
+} else {
+    [void]$summary.AppendLine('| Assembly | Passed | Failed | Skipped | Total | Duration |')
+    [void]$summary.AppendLine('|---|---:|---:|---:|---:|---:|')
+    foreach ($row in $rows) {
+        [void]$summary.AppendLine("| $($row.Assembly) | $(Format-Count $row.Passed) | $(Format-Count $row.Failed) | $(Format-Count $row.Skipped) | $(Format-Count $row.Total) | $(Format-Duration $row.Duration) |")
+    }
+    $totalPassed = ($rows | Measure-Object Passed -Sum).Sum
+    [void]$summary.AppendLine("| **Total** | **$(Format-Count $totalPassed)** | **$(Format-Count $failures.Count)** | **$(Format-Count $totalSkipped)** | **$(Format-Count $totalCount)** | **$(Format-Duration $totalDuration)** |")
+    [void]$summary.AppendLine()
+}
 if ($elapsed) {
-    [void]$summary.AppendLine('_Test time is the sum of individual test durations; tests run in parallel, so it can exceed the elapsed time in the heading._')
+    [void]$summary.AppendLine('_Duration is the sum of individual test durations; tests run in parallel, so it can exceed the elapsed time in the heading._')
     [void]$summary.AppendLine()
 }
 
@@ -141,6 +168,10 @@ function Format-Data([string]$Value) {
 
 function Format-Property([string]$Value) {
     (Format-Data $Value) -replace ':', '%3A' -replace ',', '%2C'
+}
+
+foreach ($runError in $runErrors) {
+    Write-Host "::error title=Test run error::$(Format-Data $runError)"
 }
 
 foreach ($failure in $failures) {
