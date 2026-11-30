@@ -178,7 +178,8 @@ namespace NuGet.Packaging.Signing
                                 System.IO.File.AppendAllText(diagnosticPath,
                                     "Chain rebuild after supplying issuers: " + rebuilt.ToString() + "; " +
                                     string.Join("; ", chain.ChainStatus.Select(status => status.Status.ToString())) + Environment.NewLine);
-                                if (rebuilt)
+                                if (rebuilt || (chain.ChainStatus.Length > 0 &&
+                                    chain.ChainStatus.All(status => (status.Status & errorStatusFlags) == 0)))
                                 {
                                     return GetCertificateChain(chain.PrivateReference);
                                 }
