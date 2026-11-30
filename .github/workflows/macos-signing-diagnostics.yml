@@ -10,19 +10,26 @@ permissions:
 
 jobs:
   compare:
-    name: ${{ matrix.runner }}
+    name: ${{ matrix.runner }} / explicit issuer ${{ matrix.fetchIssuer }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15-intel, macos-15]
+        include:
+        - runner: macos-15-intel
+          fetchIssuer: 'false'
+        - runner: macos-15
+          fetchIssuer: 'false'
+        - runner: macos-15
+          fetchIssuer: 'true'
     env:
       CI: true
       SkipSigning: true
       DOTNET_NOLOGO: 1
       NUGET_EXPERIMENTAL_CHAIN_BUILD_RETRY_POLICY: 3,1000
       NUGET_CHAIN_DIAGNOSTICS: ${{ github.workspace }}/chain-diagnostics.txt
+      NUGET_DIAGNOSTIC_FETCH_ISSUER: ${{ matrix.fetchIssuer }}
     steps:
     - uses: actions/checkout@v7
     - name: Configure
@@ -48,11 +55,12 @@ jobs:
         else
           echo "No certificate-chain failures recorded."
         fi
+        sudo log show --last 5m --style compact --info --debug --predicate 'process == "trustd" AND (eventMessage CONTAINS "127.0.0.1" OR eventMessage CONTAINS "issuer")' | tail -n 100
     - name: Upload diagnostics
       if: always()
       uses: actions/upload-artifact@v7
       with:
-        name: diagnostics-${{ matrix.runner }}
+        name: diagnostics-${{ matrix.runner }}-${{ matrix.fetchIssuer }}
         path: |
           chain-diagnostics.txt
           TestResults/**/*.trx

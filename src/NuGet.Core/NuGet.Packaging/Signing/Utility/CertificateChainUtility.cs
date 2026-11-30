@@ -141,6 +141,34 @@ namespace NuGet.Packaging.Signing
                             diagnostic.AppendLine(FormattableString.Invariant($"Element statuses: {string.Join("; ", element.ChainElementStatus.Select(status => $"{status.Status}: {status.StatusInformation}"))}"));
                         }
                         System.IO.File.AppendAllText(diagnosticPath, diagnostic.ToString());
+#if NET9_0_OR_GREATER
+                        if (EnvironmentVariableWrapper.Instance.GetEnvironmentVariable("NUGET_DIAGNOSTIC_FETCH_ISSUER") == "true")
+                        {
+                            using var client = new System.Net.Http.HttpClient();
+                            foreach (X509Extension extension in certificate.Extensions)
+                            {
+                                if (extension.Oid?.Value != "1.3.6.1.5.5.7.1.1")
+                                {
+                                    continue;
+                                }
+                                var aia = new X509AuthorityInformationAccessExtension(extension.RawData, extension.Critical);
+                                foreach (string uri in aia.EnumerateCAIssuersUris())
+                                {
+                                    byte[] bytes = client.GetByteArrayAsync(uri).GetAwaiter().GetResult();
+                                    using X509Certificate2 issuer = X509CertificateLoader.LoadCertificate(bytes);
+                                    chain.ChainPolicy.ExtraStore.Add(issuer);
+                                    System.IO.File.AppendAllText(diagnosticPath, "Explicitly downloaded issuer: " + uri + "; " + issuer.Subject + Environment.NewLine);
+                                    bool rebuilt = BuildWithPolicy(chain, certificate);
+                                    System.IO.File.AppendAllText(diagnosticPath, "Chain rebuild after supplying issuer: " + rebuilt.ToString() + Environment.NewLine);
+                                    if (rebuilt)
+                                    {
+                                        return GetCertificateChain(chain.PrivateReference);
+                                    }
+                                    chain.ChainPolicy.ExtraStore.Remove(issuer);
+                                }
+                            }
+                        }
+#endif
                     }
 
                     if (certificateType == CertificateType.Timestamp)

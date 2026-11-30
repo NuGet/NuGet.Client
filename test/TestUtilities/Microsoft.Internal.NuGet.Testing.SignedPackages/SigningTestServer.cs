@@ -96,6 +96,7 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
                 try
                 {
                     var context = _listener.GetContext();
+                    Console.WriteLine("MACDIAG HTTP " + context.Request.HttpMethod + " " + context.Request.Url.AbsoluteUri);
                     var path = GetBaseAbsolutePath(context.Request.Url);
 
                     IHttpResponder responder;
