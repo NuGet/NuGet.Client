@@ -114,7 +114,9 @@ jobs:
       shell: pwsh
       env:
         VSTEST_TESTHOST_SHUTDOWN_TIMEOUT: 1000
-      run: dotnet test NuGet.sln --no-restore --restore:false --no-build --framework $env:TestTargetFramework -p:VSTestLogger=trx --binarylogger:"${env:BinlogDirectory}02-RunTests.binlog"
+        # Set via the environment so MSBuild splits it into separate --logger arguments.
+        VSTestLogger: trx;html
+      run: dotnet test NuGet.sln --no-restore --restore:false --no-build --framework $env:TestTargetFramework --binarylogger:"${env:BinlogDirectory}02-RunTests.binlog"
 
     - name: Publish test results
       if: ${{ !cancelled() }}
@@ -134,6 +136,14 @@ jobs:
       continue-on-error: true
       shell: cmd
       run: taskkill /im dotnet.exe /f
+
+    - name: Copy HTML test reports to binlog directory
+      if: failure() || cancelled() || runner.debug == '1'
+      continue-on-error: true
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Path $env:BinlogDirectory -Force | Out-Null
+        Get-ChildItem -Path TestResults -Filter *.html -Recurse -ErrorAction Ignore | Copy-Item -Destination $env:BinlogDirectory -PassThru | ForEach-Object { "Copied $($_.Name)" }
 
     - name: Publish MSBuild Binary Logs
       if: failure() || cancelled() || runner.debug == '1'
