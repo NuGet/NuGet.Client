@@ -110,6 +110,7 @@ jobs:
       run: dotnet build NuGet.sln --binarylogger:"${env:BinlogDirectory}01-RestoreAndBuild.binlog"
 
     - name: Run ${{ inputs.testType }} Tests
+      id: test
       timeout-minutes: ${{ inputs.timeoutInMinutes }}
       shell: pwsh
       env:
@@ -124,7 +125,8 @@ jobs:
       run: ./scripts/cibuild/Write-TestSummary.ps1 -Path TestResults -Title "${{ inputs.osName }} / ${{ inputs.displayName }}"
 
     - name: Upload test results
-      if: ${{ !cancelled() }}
+      # Only upload when tests failed or the run hung/aborted; passing runs are fully described by the job summary.
+      if: failure() && steps.test.outcome == 'failure'
       uses: actions/upload-artifact@v4
       with:
         name: testresults - ${{ inputs.osName }} - ${{ inputs.displayName }} - Attempt ${{ github.run_attempt }}
@@ -135,7 +137,7 @@ jobs:
       if: inputs.osName == 'Windows' && (failure() || cancelled() || runner.debug == '1')
       continue-on-error: true
       shell: cmd
-      run: taskkill /im dotnet.exe /f
+      run: taskkill /im dotnet.exe /f || exit /b 0
 
     - name: Copy HTML test reports to binlog directory
       if: failure() || cancelled() || runner.debug == '1'
