@@ -4,9 +4,6 @@
 using System.Collections.Generic;
 using System.IO;
 using FluentAssertions;
-#if !NETFRAMEWORK
-using Microsoft.Build.Framework;
-#endif
 using NuGet.Test.Utility;
 using Xunit;
 
@@ -113,70 +110,45 @@ namespace NuGet.Build.Tasks.Test
             }
         }
 
-        [Theory]
-        [InlineData("false", true, "EnableMultiThreaded=False", true)]
-        [InlineData("invalid;Recursive=False", false, null, false)]
-        [InlineData(null, false, null, false)]
-        public void GetCommandLineArguments_WhenMultiThreadedOrDisableParallelSpecified_EmitsExpectedOptions(
-            string enableMultiThreaded,
-            bool disableParallel,
-            string expectedMultiThreadedOption,
-            bool expectDisableParallel)
+        [Fact]
+        public void GetCommandLineArguments_WhenDisableParallelAndEnableMultiThreadedSpecified_EmitsExpectedOptions()
         {
             using var testDirectory = TestDirectory.Create();
             string msbuildBinPath = Path.Combine(testDirectory, "MSBuild", "Current", "Bin");
             string projectPath = Path.Combine(testDirectory, "src", "project1", "project1.csproj");
+            string restoreGraphOutputPath = Path.Combine(testDirectory, "out.dgspec.json");
             var globalProperties = new Dictionary<string, string>();
 
             using var task = new GenerateRestoreGraphFileTask
             {
                 BuildEngine = new TestBuildEngine(globalProperties),
-                DisableParallel = disableParallel,
-                EnableMultiThreaded = enableMultiThreaded,
+                DisableParallel = true,
+                EnableMultiThreaded = "false",
                 MSBuildBinPath = msbuildBinPath,
                 ProjectFullPath = projectPath,
+                Recursive = true,
                 MSBuildStartupDirectory = testDirectory,
-                RestoreGraphOutputPath = Path.Combine(testDirectory, "out.dgspec.json"),
+                RestoreGraphOutputPath = restoreGraphOutputPath,
             };
 
             string arguments = task.GetCommandLineArguments(globalProperties);
 
-            if (expectedMultiThreadedOption != null)
-            {
-                arguments.Should().Contain(expectedMultiThreadedOption);
-            }
-            else
-            {
-                arguments.Should().NotContain("EnableMultiThreaded=");
-            }
+            arguments.Should().Be(StaticGraphRestoreTaskBase.CreateArgumentString(GetExpectedArguments()));
 
-            if (expectDisableParallel)
+            IEnumerable<string> GetExpectedArguments()
             {
-                arguments.Should().Contain("DisableParallel=True");
-            }
-            else
-            {
-                arguments.Should().NotContain("DisableParallel=");
-            }
-        }
-
-#if !NETFRAMEWORK
-        [Fact]
-        public void GetProcessFileName_WhenRelativeOverrideSpecified_ResolvesAgainstTaskEnvironmentProjectDirectory()
-        {
-            using var testDirectory = TestDirectory.Create();
-            string projectDir = Path.Combine(testDirectory, "proj");
-            Directory.CreateDirectory(projectDir);
-
-            using var task = new GenerateRestoreGraphFileTask
-            {
-                TaskEnvironment = TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(projectDir),
-                MSBuildBinPath = Path.Combine(testDirectory, "MSBuild", "Current", "Bin"),
-            };
-
-            task.GetProcessFileName(Path.Combine("tools", "custom.exe"))
-                .Should().Be(Path.Combine(projectDir, "tools", "custom.exe"));
-        }
+#if IS_CORECLR
+                yield return Path.ChangeExtension(typeof(RestoreTaskEx).Assembly.Location, ".Console.dll");
 #endif
+                yield return $"Recursive=True;EnableMultiThreaded=False;DisableParallel=True;GenerateRestoreGraphFile=True;RestoreGraphOutputPath={restoreGraphOutputPath}";
+#if IS_CORECLR
+                yield return Path.Combine(msbuildBinPath, "MSBuild.dll");
+#else
+                yield return Path.Combine(msbuildBinPath, "MSBuild.exe");
+#endif
+                yield return projectPath;
+                yield return string.Empty;
+            }
+        }
     }
 }

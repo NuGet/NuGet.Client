@@ -140,20 +140,7 @@ namespace NuGet.Build.Tasks
                         using (var process = new Process())
                         {
                             process.EnableRaisingEvents = true;
-#if !NETFRAMEWORK
-                            ProcessStartInfo startInfo = TaskEnvironment.GetProcessStartInfo();
-                            startInfo.StandardInputEncoding = utf8Encoding;
-#else
-                            ProcessStartInfo startInfo = new ProcessStartInfo();
-#endif
-                            startInfo.Arguments = GetCommandLineArguments(globalProperties);
-                            startInfo.CreateNoWindow = true;
-                            startInfo.FileName = GetProcessFileName(ProcessFileName);
-                            startInfo.RedirectStandardError = true;
-                            startInfo.RedirectStandardInput = true;
-                            startInfo.RedirectStandardOutput = true;
-                            startInfo.UseShellExecute = false;
-                            process.StartInfo = startInfo;
+                            process.StartInfo = CreateProcessStartInfo(globalProperties, utf8Encoding);
 
                             // Place the output in the queue which handles logging messages coming through on StdOut
                             process.OutputDataReceived += (sender, args) =>
@@ -291,6 +278,24 @@ namespace NuGet.Build.Tasks
             }
 
             return !Log.HasLoggedErrors;
+        }
+
+        internal ProcessStartInfo CreateProcessStartInfo(Dictionary<string, string> globalProperties, Encoding utf8Encoding)
+        {
+#if !NETFRAMEWORK
+            ProcessStartInfo startInfo = TaskEnvironment.GetProcessStartInfo();
+            startInfo.StandardInputEncoding = utf8Encoding;
+#else
+            ProcessStartInfo startInfo = new ProcessStartInfo();
+#endif
+            startInfo.Arguments = GetCommandLineArguments(globalProperties);
+            startInfo.CreateNoWindow = true;
+            startInfo.FileName = GetProcessFileName(ProcessFileName);
+            startInfo.RedirectStandardError = true;
+            startInfo.RedirectStandardInput = true;
+            startInfo.RedirectStandardOutput = true;
+            startInfo.UseShellExecute = false;
+            return startInfo;
         }
 
         /// <summary>

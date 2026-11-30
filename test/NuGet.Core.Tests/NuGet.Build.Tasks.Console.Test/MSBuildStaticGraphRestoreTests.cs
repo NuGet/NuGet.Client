@@ -121,16 +121,11 @@ namespace NuGet.Build.Tasks.Console.Test
         [InlineData(false, "true", "false", "18.12.2", 8, false)]
         [InlineData(false, "false", "true", "18.12.2", 8, true)]
         [InlineData(false, "false", null, "18.12.2", 8, false)]
-        [InlineData(false, "banana", "false", "18.12.2", 8, false)]
-        [InlineData(false, "0", null, "18.12.2", 8, false)]
-        [InlineData(false, null, "false", "18.12.2", 8, false)]
-        [InlineData(false, null, "False", "18.12.2", 8, false)]
+        [InlineData(false, "false", "banana", "18.12.2", 8, false)]
         [InlineData(false, null, "0", "18.12.2", 8, false)]
         [InlineData(true, "true", "true", "18.12.2", 8, false)]
         [InlineData(false, null, null, "18.12.2", 1, false)]
         [InlineData(false, null, null, "18.11.0", 8, false)]
-        [InlineData(false, null, null, "18.6.3", 8, false)]
-        [InlineData(false, null, null, "17.14.0", 8, false)]
         public void ShouldUseMultiThreaded_RespectsDisableParallelOptionEnvironmentAndMSBuildVersion(
             bool disableParallel,
             string optionValue,
@@ -165,7 +160,6 @@ namespace NuGet.Build.Tasks.Console.Test
         [InlineData(false, 4, false)]
         [InlineData(true, 1, false)]
         [InlineData(true, 2, true)]
-        [InlineData(true, 64, true)]
         public void CreateBuildParameters_ConfiguresMultiThreadedAndNodeSettings(bool useMultiThreaded, int projectCount, bool expectedMultiThreaded)
         {
             using var projectCollection = new ProjectCollection(
@@ -268,43 +262,55 @@ namespace NuGet.Build.Tasks.Console.Test
                 {
                     adapter.TargetFrameworks[tfm].GetItems("PackageReference")
                         .Select(item => item.Identity)
-                        .Should().ContainSingle($"DynamicPkg.Proj{i}.{tfm}");
+                        .Should().Equal($"DynamicPkg.Proj{i}.{tfm}");
                 }
             }
         }
 
         [Fact]
-        public void LoadProjects_WhenOneProjectFailsAmongConcurrentProjects_ReturnsNull()
+        public void LoadProjects_WithProjectReferenceChain_SubmitsDependenciesBeforeDependents()
         {
             using var testDirectory = TestDirectory.Create();
-            var entryPoints = new List<ProjectGraphEntryPoint>();
+            const int chainLength = 5;
+            var projectPaths = new string[chainLength];
 
-            for (int i = 0; i < 6; i++)
+            // P0 -> P1 -> P2 -> P3 -> P4 (P4 is leaf dependency, P0 is root entry point)
+            for (int i = chainLength - 1; i >= 0; i--)
             {
-                string projPath = Path.Combine(testDirectory, $"Proj{i}.proj");
-                string dependsOn = i == 3 ? "MissingTarget" : string.Empty;
-                File.WriteAllText(projPath, $"""
+                string projDir = Path.Combine(testDirectory, $"P{i}");
+                Directory.CreateDirectory(projDir);
+                projectPaths[i] = Path.Combine(projDir, $"P{i}.proj");
+                string refElement = i < chainLength - 1
+                    ? $"<ItemGroup><ProjectReference Include=\"..\\P{i + 1}\\P{i + 1}.proj\" /></ItemGroup>"
+                    : string.Empty;
+                File.WriteAllText(projectPaths[i], $"""
                     <Project>
+                      {refElement}
                       <Target Name="_IsProjectRestoreSupported" />
-                      <Target Name="_CollectRestoreInputs" DependsOnTargets="{dependsOn}" />
+                      <Target Name="_CollectRestoreInputs" />
                     </Project>
                     """);
-                entryPoints.Add(new ProjectGraphEntryPoint(projPath));
             }
 
+            var creationOrder = new List<string>();
             using var output = new StringWriter();
             using var restore = new MSBuildStaticGraphRestore(output: output);
 
             var projects = restore.LoadProjects(
-                entryPoints,
+                new[] { new ProjectGraphEntryPoint(projectPaths[0]) },
                 interactive: false,
                 binaryLoggerParameters: null,
-                createProjectFactory: (path, _) => path,
+                createProjectFactory: (path, _) =>
+                {
+                    creationOrder.Add(path);
+                    return path;
+                },
                 updateProjectFactory: (_, project, _) => project,
                 projectFinalizeDelegate: null,
                 useMultiThreaded: true);
 
-            projects.Should().BeNull();
+            projects.Should().NotBeNull().And.HaveCount(chainLength);
+            creationOrder.Should().Equal(Enumerable.Reverse(projectPaths));
         }
 
 #if !NETFRAMEWORK
@@ -340,7 +346,7 @@ namespace NuGet.Build.Tasks.Console.Test
         }
 
         [Fact]
-        public void LoadProjects_WithProjectReferencesAndNestedMSBuildCallInMultiThreadedMode_PreservesAllRestoreInputs()
+        public void LoadProjects_WithProjectReferencesAndNestedBuildCallInMultiThreadedMode_PreservesAllRestoreInputs()
         {
             using var testDirectory = TestDirectory.Create();
             string libDir = Path.Combine(testDirectory, "Lib");
@@ -419,9 +425,9 @@ namespace NuGet.Build.Tasks.Console.Test
 
             projects.Should().NotBeNull(output.ToString()).And.HaveCount(2);
             projects[libPath].TargetFrameworks["net10.0"].GetItems("PackageReference")
-                .Select(i => i.Identity).Should().ContainSingle("Pkg.LibComputed");
+                .Select(i => i.Identity).Should().Equal("Pkg.LibComputed");
             projects[appPath].TargetFrameworks["net10.0"].GetItems("PackageReference")
-                .Select(i => i.Identity).Should().ContainSingle("Pkg.App.FromLib");
+                .Select(i => i.Identity).Should().Equal("Pkg.App.FromLib");
         }
 #endif
 

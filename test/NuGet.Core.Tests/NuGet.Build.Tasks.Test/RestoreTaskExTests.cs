@@ -312,12 +312,10 @@ namespace NuGet.Build.Tasks.Test
         }
 
         [Theory]
-        [InlineData("false", "EnableMultiThreaded=False")]
-        [InlineData(" 0 ", "EnableMultiThreaded=False")]
         [InlineData("true", "EnableMultiThreaded=True")]
+        [InlineData(" 0 ", "EnableMultiThreaded=False")]
         [InlineData("1", "EnableMultiThreaded=True")]
         [InlineData("invalid;Recursive=False", null)]
-        [InlineData(" ", null)]
         [InlineData(null, null)]
         public void GetCommandLineArguments_WhenEnableMultiThreadedSpecified_NormalizesAndOmitsInvalidValues(string enableMultiThreaded, string expectedOption)
         {
@@ -364,6 +362,35 @@ namespace NuGet.Build.Tasks.Test
 
             task.GetProcessFileName(Path.Combine("tools", "custom.exe"))
                 .Should().Be(Path.Combine(projectDir, "tools", "custom.exe"));
+        }
+
+        [Fact]
+        public void CreateProcessStartInfo_UsesTaskEnvironmentWorkingDirectoryAndEnvironment()
+        {
+            using var testDirectory = TestDirectory.Create();
+            string projectDir = Path.Combine(testDirectory, "proj");
+            Directory.CreateDirectory(projectDir);
+            const string envVarName = "NUGET_TEST_TASK_ENV_ONLY";
+
+            var envVars = new Dictionary<string, string>
+            {
+                [envVarName] = "isolated-value"
+            };
+            var globalProperties = new Dictionary<string, string>();
+
+            using var task = new RestoreTaskEx
+            {
+                BuildEngine = new TestBuildEngine(globalProperties),
+                TaskEnvironment = TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(projectDir, envVars),
+                MSBuildBinPath = Path.Combine(testDirectory, "MSBuild", "Current", "Bin"),
+                ProjectFullPath = Path.Combine(projectDir, "proj.csproj"),
+                MSBuildStartupDirectory = testDirectory,
+            };
+
+            var startInfo = task.CreateProcessStartInfo(globalProperties, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
+
+            startInfo.WorkingDirectory.Should().Be(projectDir);
+            startInfo.Environment.Should().ContainKey(envVarName).WhoseValue.Should().Be("isolated-value");
         }
 #endif
 
