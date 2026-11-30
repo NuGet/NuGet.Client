@@ -1,0 +1,127 @@
+name: PR test job
+
+on:
+  workflow_call:
+    inputs:
+      displayName:
+        required: true
+        type: string
+      osName:
+        description: Windows, Linux, or MacOS
+        required: true
+        type: string
+      runsOn:
+        required: true
+        type: string
+      testType:
+        description: Unit or Functional
+        required: true
+        type: string
+      testTargetFramework:
+        required: true
+        type: string
+      timeoutInMinutes:
+        type: number
+        default: 15
+      testProjectName:
+        description: Optional name of an individual test project to run tests from.  The default is to run tests from all applicable projects.
+        type: string
+        default: ''
+      testVerbosity:
+        description: Optional verbosity to use when running tests.
+        type: string
+        default: minimal
+      useDotNetBuild:
+        description: Use dotnet build instead of MSBuild on Windows.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ inputs.displayName }}
+    runs-on: ${{ inputs.runsOn }}
+    timeout-minutes: 120
+    env:
+      DOTNET_NOLOGO: 1
+      NUGET_EXPERIMENTAL_CHAIN_BUILD_RETRY_POLICY: 3,1000
+      SkipSigning: true
+      CI: true
+      BUILD_SOURCEVERSION: ${{ github.sha }}
+      TestType: ${{ inputs.testType }}
+      TestTargetFramework: ${{ inputs.testTargetFramework }}
+      TestProjectName: ${{ inputs.testProjectName }}
+      VSTestVerbosity: ${{ inputs.testVerbosity }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Set up environment
+      shell: pwsh
+      run: |
+        $binlogDirectory = [System.IO.Path]::Combine($env:RUNNER_TEMP, 'binlogs') + [System.IO.Path]::DirectorySeparatorChar
+        "BinlogDirectory=$binlogDirectory" >> $env:GITHUB_ENV
+        if ($env:RUNNER_DEBUG -eq '1') {
+          "SYSTEM_DEBUG=true" >> $env:GITHUB_ENV
+        }
+
+    - name: Run configure.ps1
+      if: inputs.osName == 'Windows'
+      shell: powershell
+      run: ./configure.ps1
+
+    - name: Run configure.sh
+      if: inputs.osName != 'Windows'
+      shell: bash
+      env:
+        RESTORE_NUGET_PACKAGES: false
+      run: . ./configure.sh
+
+    - name: Log Environment Variables
+      if: inputs.osName == 'Windows'
+      shell: cmd
+      run: SET | SORT
+
+    - name: Log Environment Variables
+      if: inputs.osName != 'Windows'
+      shell: bash
+      run: env | sort -f
+
+    - name: Set up MSBuild
+      if: inputs.osName == 'Windows' && !inputs.useDotNetBuild
+      uses: microsoft/setup-msbuild@v2
+      with:
+        msbuild-architecture: x64
+
+    - name: Restore and Build ${{ inputs.testType }} Test Projects
+      if: inputs.osName == 'Windows' && !inputs.useDotNetBuild
+      shell: pwsh
+      run: msbuild NuGet.sln --binarylogger:"${env:BinlogDirectory}01-RestoreAndBuild.binlog"
+
+    - name: Restore and Build ${{ inputs.testType }} Test Projects
+      if: inputs.osName != 'Windows' || inputs.useDotNetBuild
+      shell: pwsh
+      run: dotnet build NuGet.sln --binarylogger:"${env:BinlogDirectory}01-RestoreAndBuild.binlog"
+
+    - name: Run ${{ inputs.testType }} Tests
+      timeout-minutes: ${{ inputs.timeoutInMinutes }}
+      shell: pwsh
+      env:
+        VSTEST_TESTHOST_SHUTDOWN_TIMEOUT: 1000
+      run: dotnet test NuGet.sln --no-restore --restore:false --no-build --framework $env:TestTargetFramework --binarylogger:"${env:BinlogDirectory}02-RunTests.binlog"
+
+    - name: Terminate dotnet.exe processes on cancellation or failure
+      if: inputs.osName == 'Windows' && (failure() || cancelled() || runner.debug == '1')
+      continue-on-error: true
+      shell: cmd
+      run: taskkill /im dotnet.exe /f
+
+    - name: Publish MSBuild Binary Logs
+      if: failure() || cancelled() || runner.debug == '1'
+      uses: actions/upload-artifact@v4
+      with:
+        name: binlog - ${{ inputs.displayName }} - Attempt ${{ github.run_attempt }}
+        path: ${{ runner.temp }}/binlogs/
+        if-no-files-found: ignore
