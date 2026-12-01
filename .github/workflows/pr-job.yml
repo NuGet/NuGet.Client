@@ -27,6 +27,10 @@ on:
         description: Optional name of an individual test project to run tests from.  The default is to run tests from all applicable projects.
         type: string
         default: ''
+      testProjectPath:
+        description: Optional project path to build and test instead of the solution.
+        type: string
+        default: ''
       testVerbosity:
         description: Optional verbosity to use when running tests.
         type: string
@@ -53,6 +57,7 @@ jobs:
       TestType: ${{ inputs.testType }}
       TestTargetFramework: ${{ inputs.testTargetFramework }}
       TestProjectName: ${{ inputs.testProjectName }}
+      TestProjectPath: ${{ inputs.testProjectPath }}
       VSTestVerbosity: ${{ inputs.testVerbosity }}
     steps:
     - name: Checkout
@@ -90,7 +95,7 @@ jobs:
       run: env | sort -f
 
     - name: Set up MSBuild
-      if: inputs.osName == 'Windows' && !inputs.useDotNetBuild
+      if: inputs.osName == 'Windows' && !inputs.useDotNetBuild && inputs.testProjectPath == ''
       shell: pwsh
       run: |
         $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -100,14 +105,27 @@ jobs:
         Split-Path $msbuild >> $env:GITHUB_PATH
 
     - name: Restore and Build ${{ inputs.testType }} Test Projects
-      if: inputs.osName == 'Windows' && !inputs.useDotNetBuild
+      if: inputs.osName == 'Windows' && !inputs.useDotNetBuild && inputs.testProjectPath == ''
       shell: pwsh
       run: msbuild NuGet.sln --binarylogger:"${env:BinlogDirectory}01-RestoreAndBuild.binlog"
 
     - name: Restore and Build ${{ inputs.testType }} Test Projects
-      if: inputs.osName != 'Windows' || inputs.useDotNetBuild
+      if: inputs.osName != 'Windows' || inputs.useDotNetBuild || inputs.testProjectPath != ''
       shell: pwsh
-      run: dotnet build NuGet.sln --binarylogger:"${env:BinlogDirectory}01-RestoreAndBuild.binlog"
+      run: |
+        if ($env:TestProjectPath -and $env:TestTargetFramework -eq 'sdkNext') {
+          dotnet restore $env:TestProjectPath -property:TestSDKNext=true --binarylogger:"${env:BinlogDirectory}01-Restore.binlog"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build $env:TestProjectPath --no-restore --framework $env:TestTargetFramework -property:TestSDKNext=true --binarylogger:"${env:BinlogDirectory}02-Build.binlog"
+        }
+        elseif ($env:TestProjectPath) {
+          $buildArguments = @('--framework', $env:TestTargetFramework)
+          dotnet build $env:TestProjectPath @buildArguments --binarylogger:"${env:BinlogDirectory}01-RestoreAndBuild.binlog"
+        }
+        else {
+          dotnet build NuGet.sln --binarylogger:"${env:BinlogDirectory}01-RestoreAndBuild.binlog"
+        }
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Run ${{ inputs.testType }} Tests
       id: test
@@ -117,7 +135,18 @@ jobs:
         VSTEST_TESTHOST_SHUTDOWN_TIMEOUT: 1000
         # Set via the environment so MSBuild splits it into separate --logger arguments.
         VSTestLogger: trx;html
-      run: dotnet test NuGet.sln --no-restore --restore:false --no-build --framework $env:TestTargetFramework --binarylogger:"${env:BinlogDirectory}02-RunTests.binlog"
+      run: |
+        $testArguments = @('--no-restore', '--restore:false', '--no-build', '--framework', $env:TestTargetFramework, "--binarylogger:$($env:BinlogDirectory)02-RunTests.binlog")
+        if ($env:TestTargetFramework -eq 'sdkNext') {
+          $testArguments += '-property:TestSDKNext=true'
+        }
+        if ($env:TestProjectPath) {
+          dotnet test $env:TestProjectPath @testArguments
+        }
+        else {
+          dotnet test NuGet.sln @testArguments
+        }
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Publish test results
       if: ${{ !cancelled() }}
