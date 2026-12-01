@@ -117,19 +117,22 @@ namespace NuGet.Build.Tasks.Console.Test
         }
 
         [Theory]
-        [InlineData(false, null, null, "18.12.0", 4, true)]
-        [InlineData(false, "true", "false", "18.12.2", 8, false)]
-        [InlineData(false, "false", "true", "18.12.2", 8, true)]
-        [InlineData(false, "false", null, "18.12.2", 8, false)]
-        [InlineData(false, "false", "banana", "18.12.2", 8, false)]
-        [InlineData(false, null, "0", "18.12.2", 8, false)]
-        [InlineData(true, "true", "true", "18.12.2", 8, false)]
-        [InlineData(false, null, null, "18.12.2", 1, false)]
-        [InlineData(false, null, null, "18.11.0", 8, false)]
+        [InlineData(false, null, null, null, "18.12.0", 4, true)]
+        [InlineData(false, "true", "false", null, "18.12.2", 8, false)]
+        [InlineData(false, "false", "true", null, "18.12.2", 8, true)]
+        [InlineData(false, "false", null, null, "18.12.2", 8, false)]
+        [InlineData(false, "false", "banana", null, "18.12.2", 8, false)]
+        [InlineData(false, null, "0", null, "18.12.2", 8, false)]
+        [InlineData(false, null, null, "0", "18.12.2", 8, false)]
+        [InlineData(false, "true", null, "0", "18.12.2", 8, true)]
+        [InlineData(true, "true", "true", "1", "18.12.2", 8, false)]
+        [InlineData(false, null, null, null, "18.12.2", 1, false)]
+        [InlineData(false, null, null, null, "18.11.0", 8, false)]
         public void ShouldUseMultiThreaded_RespectsDisableParallelOptionEnvironmentAndMSBuildVersion(
             bool disableParallel,
             string optionValue,
             string envValue,
+            string msbuildEnvValue,
             string msbuildVersion,
             int processorCount,
             bool expected)
@@ -144,6 +147,11 @@ namespace NuGet.Build.Tasks.Console.Test
             if (envValue != null)
             {
                 envVars[MSBuildStaticGraphRestore.MultiThreadedEnvironmentVariable] = envValue;
+            }
+
+            if (msbuildEnvValue != null)
+            {
+                envVars[MSBuildStaticGraphRestore.MSBuildEnableMultiThreadedEnvironmentVariable] = msbuildEnvValue;
             }
 
             IEnvironmentVariableReader environment = new TestEnvironmentVariableReader(envVars);

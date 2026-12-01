@@ -52,6 +52,11 @@ namespace NuGet.Build.Tasks.Console
         /// </summary>
         internal const string MultiThreadedEnvironmentVariable = "NUGET_RESTORE_STATIC_GRAPH_MULTITHREADED";
 
+        /// <summary>
+        /// Represents MSBuild's global multithreaded environment variable, honored when explicitly disabled.
+        /// </summary>
+        internal const string MSBuildEnableMultiThreadedEnvironmentVariable = "MSBUILDENABLEMULTITHREADED";
+
         // MSBuild 18.12 is the first release with full multithreaded TaskHost callback support,
         // sidecar lifetime management, and strict-mode stability alongside migrated SDK/NuGet tasks.
         private static readonly Version MinimumMultiThreadedMSBuildVersion = new Version(18, 12);
@@ -1279,8 +1284,15 @@ namespace NuGet.Build.Tasks.Console
             }
             else if (options != null &&
                 options.TryGetValue(nameof(StaticGraphRestoreTaskBase.EnableMultiThreaded), out string optionValue) &&
-                TryParseBooleanFlag(optionValue, out bool optionEnabled) &&
-                !optionEnabled)
+                TryParseBooleanFlag(optionValue, out bool optionEnabled))
+            {
+                if (!optionEnabled)
+                {
+                    return false;
+                }
+            }
+            else if (TryParseBooleanFlag(environment?.GetEnvironmentVariable(MSBuildEnableMultiThreadedEnvironmentVariable), out bool msbuildEnvEnabled) &&
+                !msbuildEnvEnabled)
             {
                 return false;
             }
