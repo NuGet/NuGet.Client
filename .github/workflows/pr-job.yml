@@ -136,7 +136,7 @@ jobs:
         # Set via the environment so MSBuild splits it into separate --logger arguments.
         VSTestLogger: trx;html
       run: |
-        $testArguments = @('--no-restore', '--restore:false', '--no-build', '--framework', $env:TestTargetFramework, "--binarylogger:$($env:BinlogDirectory)02-RunTests.binlog")
+        $testArguments = @('--no-restore', '--restore:false', '--no-build', '--framework', $env:TestTargetFramework, '--results-directory', 'TestResults', "--binarylogger:$($env:BinlogDirectory)02-RunTests.binlog")
         if ($env:TestTargetFramework -eq 'sdkNext') {
           $testArguments += '-property:TestSDKNext=true'
         }
