@@ -23,8 +23,8 @@
         <note />
       </trans-unit>
       <trans-unit id="cmdidClearHost|ButtonText">
-        <source>&amp;Clear Console</source>
-        <target state="translated">Wy&amp;czyść konsolę</target>
+        <source>C&amp;lear Console</source>
+        <target state="needs-review-translation">Wy&amp;czyść konsolę</target>
         <note />
       </trans-unit>
       <trans-unit id="cmdidClearNuGetLocalResources|ButtonText">

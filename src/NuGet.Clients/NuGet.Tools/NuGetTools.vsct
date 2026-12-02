@@ -67,7 +67,7 @@
         <Icon guid="ImageCatalogGuid" id="ClearWindowContent" />
         <CommandFlag>IconIsMoniker</CommandFlag>
         <Strings>
-          <ButtonText>&amp;Clear Console</ButtonText>
+          <ButtonText>C&amp;lear Console</ButtonText>
         </Strings>
       </Button>
 

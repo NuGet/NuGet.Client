@@ -23,8 +23,8 @@
         <note />
       </trans-unit>
       <trans-unit id="cmdidClearHost|ButtonText">
-        <source>&amp;Clear Console</source>
-        <target state="translated">コンソールのクリア(&amp;C)</target>
+        <source>C&amp;lear Console</source>
+        <target state="needs-review-translation">コンソールのクリア(&amp;C)</target>
         <note />
       </trans-unit>
       <trans-unit id="cmdidClearNuGetLocalResources|ButtonText">
