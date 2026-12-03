@@ -3229,6 +3229,144 @@ namespace NuGet.Commands.FuncTest
                 .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
         }
 
+        // Root -> A -> {C 2, X}, Root -> B -> X, X -> C [1,2).
+        // X's path through A has a nearer C declaration, but the path through B still conflicts.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SharedPathConflict_IsNotMissed(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "2.0.0"), new SimpleTestPackageContext("X", "1.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("X", "1.0.0")]
+            };
+            var x = new SimpleTestPackageContext("X", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)")]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                a,
+                b,
+                x,
+                new SimpleTestPackageContext("C", "1.0.0"),
+                new SimpleTestPackageContext("C", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            result.Success.Should().BeFalse();
+            result.LogMessages.Select(m => m.Code).Should().Contain(NuGetLogCode.NU1107);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            legacy.Success.Should().BeFalse();
+            legacy.LogMessages.Select(m => m.Code).Should().Contain(NuGetLogCode.NU1107);
+            legacy.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+        }
+
+        // Root -> A -> C 2, Root -> B -> {C 1, D}, D -> C [1,2).
+        // B's nearer declaration of C overrides the range from D.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_MixedRangeNearerDeclaration_IsNotConflict(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "2.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "1.0.0"), new SimpleTestPackageContext("D", "1.0.0")]
+            };
+            var d = new SimpleTestPackageContext("D", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)")]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                a,
+                b,
+                d,
+                new SimpleTestPackageContext("C", "1.0.0"),
+                new SimpleTestPackageContext("C", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            result.Success.Should().BeTrue();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1608);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> A -> {D 1, S}, Root -> B -> S, S -> D 2.
+        // S must be expanded for B's path as well, where A's nearer D declaration does not override S's range.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SharedDependency_PreservesDistinctOverrideContexts(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("D", "1.0.0"), new SimpleTestPackageContext("S", "1.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("S", "1.0.0")]
+            };
+            var s = new SimpleTestPackageContext("S", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("D", "2.0.0")]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                a,
+                b,
+                s,
+                new SimpleTestPackageContext("D", "1.0.0"),
+                new SimpleTestPackageContext("D", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "D")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
         // Root -> A -> C 2
         //      -> P (project) -> B -> C [1,2)
         //                     -> C 1 (PrivateAssets=All)
@@ -3932,6 +4070,12 @@ namespace NuGet.Commands.FuncTest
             RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, intermediate, deeper, projectB);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, intermediate, deeper, projectB);
 
+            string expectedBType = packageVersion == "0.9.0" ? "project" : "package";
+            NuGetVersion expectedCVersion = packageVersion == "0.9.0"
+                ? NuGetVersion.Parse("1.0.0")
+                : NuGetVersion.Parse("2.0.0");
+            result.LockFile.Targets.Single().Libraries.Should().Contain(l => l.Name == "B" && l.Type == expectedBType);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C").Version.Should().Be(expectedCVersion);
             result.LogMessages.Select(m => m.Code).Should().Equal(legacy.LogMessages.Select(m => m.Code));
             ValidateRestoreResults(result, legacy);
         }
