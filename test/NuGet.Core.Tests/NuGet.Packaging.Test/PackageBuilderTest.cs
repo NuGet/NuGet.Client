@@ -434,6 +434,58 @@ namespace NuGet.Packaging.Test
             }
         }
 
+        [Fact]
+        public void PopulateFiles_WithAbsolutePathsInSameDirectory_AddsEachFile()
+        {
+            using (TestDirectory directory = TestDirectory.Create())
+            {
+                string lib = Directory.CreateDirectory(Path.Combine(directory.Path, "lib")).FullName;
+                string[] fileNames = { "A.dll", "B.dll", "C.pdb", "Readme.md" };
+                foreach (string fileName in fileNames)
+                {
+                    File.WriteAllText(Path.Combine(lib, fileName), string.Empty);
+                }
+
+                var builder = new PackageBuilder();
+                builder.PopulateFiles(string.Empty, new[]
+                {
+                    new ManifestFile { Source = Path.Combine(lib, "A.dll"), Target = Path.Combine("lib", "net8.0", "A.dll") },
+                    new ManifestFile { Source = Path.Combine(lib, "b.DLL"), Target = Path.Combine("lib", "net8.0") },
+                    new ManifestFile { Source = Path.Combine(lib, "C.pdb"), Target = Path.Combine("lib", "net8.0", "C.pdb") },
+                    new ManifestFile { Source = Path.Combine(lib, "*.md"), Target = "docs" },
+                });
+
+                var expectedResults = new[]
+                {
+                    new { Source = Path.Combine(lib, "A.dll"), Target = Path.Combine("lib", "net8.0", "A.dll") },
+                    new { Source = Path.Combine(lib, "B.dll"), Target = Path.Combine("lib", "net8.0", "B.dll") },
+                    new { Source = Path.Combine(lib, "C.pdb"), Target = Path.Combine("lib", "net8.0", "C.pdb") },
+                    new { Source = Path.Combine(lib, "Readme.md"), Target = Path.Combine("docs", "Readme.md") },
+                };
+                var actualResults = builder.Files.Cast<PhysicalPackageFile>().Select(f => new { Source = f.SourcePath, Target = f.TargetPath });
+
+                Assert.Equal(expectedResults.OrderBy(r => r.Target), actualResults.OrderBy(r => r.Target));
+            }
+        }
+
+        [Fact]
+        public void PopulateFiles_WithMissingFileInEnumeratedDirectory_Throws()
+        {
+            using (TestDirectory directory = TestDirectory.Create())
+            {
+                File.WriteAllText(Path.Combine(directory.Path, "a.dll"), string.Empty);
+
+                var builder = new PackageBuilder();
+                var exception = Assert.Throws<PackagingException>(() => builder.PopulateFiles(string.Empty, new[]
+                {
+                    new ManifestFile { Source = Path.Combine(directory.Path, "a.dll"), Target = "lib" },
+                    new ManifestFile { Source = Path.Combine(directory.Path, "missing.dll"), Target = "lib" },
+                }));
+
+                Assert.Equal(NuGetLogCode.NU5019, exception.AsLogMessage().Code);
+            }
+        }
+
         [PlatformTheory(Platform.Windows)]
         [InlineData(@"dir1\dir2\**", true, "Content")]
         [InlineData("dir1/dir2/**", false, "Content")]
