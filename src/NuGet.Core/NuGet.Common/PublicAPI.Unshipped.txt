@@ -1,2 +1,5 @@
 #nullable enable
+NuGet.Common.PathResolver.SearchCache
+NuGet.Common.PathResolver.SearchCache.SearchCache() -> void
 static NuGet.Common.ConcurrencyUtilities.GetLockDirectoryPath() -> string!
+static NuGet.Common.PathResolver.PerformWildcardSearch(string! basePath, string! searchPath, bool includeEmptyDirectories, out string! normalizedBasePath, NuGet.Common.PathResolver.SearchCache? cache) -> System.Collections.Generic.IEnumerable<NuGet.Common.PathResolver.SearchPathResult>!
