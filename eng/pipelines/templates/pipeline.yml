@@ -256,13 +256,16 @@ stages:
         BuildRTM: true
         SigningType: ${{ parameters.SigningType }}
 
-- ${{ if eq(parameters.isOfficialBuild, true) }}:
-  - template: /eng/common/templates-official/post-build/post-build.yml
-    parameters:
-      enableNugetValidation: false
-      enableSigningValidation: false
-      enableSourceLinkValidation: false
-      validateDependsOn:
-      - Build_Insertable
-      publishDependsOn:
-      - Build_Insertable
+# Arcade post-build (Publish using Darc) is disabled on this branch: it doesn't flow into any .NET SDK,
+# and the template installs .NET 8 while the latest darc CLI (resolved from Maestro) requires .NET 10.
+# The build is still registered with BAR by the PublishToBuildAssetRegistry step in Build.yml.
+# - ${{ if eq(parameters.isOfficialBuild, true) }}:
+#   - template: /eng/common/templates-official/post-build/post-build.yml
+#     parameters:
+#       enableNugetValidation: false
+#       enableSigningValidation: false
+#       enableSourceLinkValidation: false
+#       validateDependsOn:
+#       - Build_Insertable
+#       publishDependsOn:
+#       - Build_Insertable
