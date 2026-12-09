@@ -5829,5 +5829,71 @@ namespace NuGet.Commands.Test.RestoreCommandTests
             logger.ErrorMessages.Should().BeEmpty();
             logger.WarningMessages.Should().BeEmpty();
         }
+
+        [Theory]
+        [InlineData("dependency", true, true, true)]
+        [InlineData("central", true, true, true)]
+        [InlineData("central", true, false, false)]
+        [InlineData("central", false, true, false)]
+        [InlineData("central", null, null, false)]
+        [InlineData("none", true, true, false)]
+        public void HasPackageOrCentralVersionWithProjectName_ReturnsWhetherAPackageNamesAProject(string reference, bool? centralPackageVersionsEnabled, bool? transitivePinningEnabled, bool expected)
+        {
+            var targetFramework = new TargetFrameworkInformation
+            {
+                FrameworkName = FrameworkConstants.CommonFrameworks.Net80,
+                Dependencies = reference == "dependency" ? [new LibraryDependency(new LibraryRange("b", VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package))] : [],
+                CentralPackageVersions = reference == "central" ? new Dictionary<string, CentralPackageVersion> { ["b"] = new CentralPackageVersion("b", VersionRange.Parse("1.0.0")) } : new Dictionary<string, CentralPackageVersion>(),
+            };
+            var a = new PackageSpec([targetFramework]) { Name = "A" };
+            if (centralPackageVersionsEnabled.HasValue)
+            {
+                a.RestoreMetadata = new ProjectRestoreMetadata
+                {
+                    CentralPackageVersionsEnabled = centralPackageVersionsEnabled.Value,
+                    CentralPackageTransitivePinningEnabled = transitivePinningEnabled.Value,
+                };
+            }
+
+            List<ExternalProjectReference> externalProjects =
+            [
+                new ExternalProjectReference("Unknown", packageSpec: null, msbuildProjectPath: null, projectReferences: []),
+                new ExternalProjectReference("A", a, msbuildProjectPath: null, projectReferences: ["B"]),
+                new ExternalProjectReference("B", new PackageSpec([]) { Name = "B" }, msbuildProjectPath: null, projectReferences: []),
+            ];
+
+            RestoreCommand.HasPackageOrCentralVersionWithProjectName(externalProjects).Should().Be(expected);
+        }
+
+        [Fact]
+        public void GetCentralTransitivePinningProjects_ReturnsFirstProjectWithEachNameThatPinsCentralVersions()
+        {
+            static ExternalProjectReference CreateProject(string name, bool centralPackageVersionsEnabled, bool transitivePinningEnabled)
+            {
+                var packageSpec = new PackageSpec([])
+                {
+                    Name = name,
+                    RestoreMetadata = new ProjectRestoreMetadata
+                    {
+                        CentralPackageVersionsEnabled = centralPackageVersionsEnabled,
+                        CentralPackageTransitivePinningEnabled = transitivePinningEnabled,
+                    }
+                };
+                return new ExternalProjectReference(name, packageSpec, msbuildProjectPath: null, projectReferences: []);
+            }
+
+            List<ExternalProjectReference> externalProjects =
+            [
+                new ExternalProjectReference("Unknown", packageSpec: null, msbuildProjectPath: null, projectReferences: []),
+                new ExternalProjectReference("NoMetadata", new PackageSpec([]) { Name = "NoMetadata" }, msbuildProjectPath: null, projectReferences: []),
+                CreateProject("Pinning", centralPackageVersionsEnabled: true, transitivePinningEnabled: true),
+                CreateProject("NotPinning", centralPackageVersionsEnabled: true, transitivePinningEnabled: false),
+                CreateProject("NotCentral", centralPackageVersionsEnabled: false, transitivePinningEnabled: true),
+                CreateProject("Duplicate", centralPackageVersionsEnabled: false, transitivePinningEnabled: false),
+                CreateProject("duplicate", centralPackageVersionsEnabled: true, transitivePinningEnabled: true),
+            ];
+
+            RestoreCommand.GetCentralTransitivePinningProjects(externalProjects).Should().BeEquivalentTo("Pinning");
+        }
     }
 }
