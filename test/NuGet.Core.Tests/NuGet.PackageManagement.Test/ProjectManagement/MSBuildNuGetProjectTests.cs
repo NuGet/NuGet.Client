@@ -1347,7 +1347,10 @@ namespace ProjectManagement.Test
             using var feature = new PowerShellScriptExecutionFeatureScope(featureValue);
             using var packagesFolder = TestDirectory.Create();
             using var projectFolder = TestDirectory.Create();
-            var context = new TestNuGetProjectContext();
+            var context = new TestNuGetProjectContext
+            {
+                TestExecutionContext = new TestExecutionContext(null) { PackageScripts = PackageScriptBehavior.RunWithInit }
+            };
             var projectSystem = new TestMSBuildNuGetProjectSystem(NuGetFramework.Parse("net45"), context);
             var project = new TestMSBuildNuGetProject(projectSystem, packagesFolder, projectFolder);
             var identity = new PackageIdentity("packageA", new NuGetVersion("1.0.0"));
@@ -1378,6 +1381,66 @@ namespace ProjectManagement.Test
             }
             Assert.Equal(expectedScripts, project.ScriptsExecuted.Keys);
             Assert.All(project.ScriptsExecuted.Values, count => Assert.Equal(1, count));
+        }
+
+        [Theory]
+        [InlineData(PackageScriptBehavior.Run, "1", new[] { "tools\\install.ps1" })]
+        [InlineData(PackageScriptBehavior.RunWithInit, "1", new[] { "tools\\init.ps1", "tools\\install.ps1" })]
+        [InlineData(PackageScriptBehavior.Skip, "1", new string[0])]
+        [InlineData(null, "1", new[] { "tools\\init.ps1", "tools\\install.ps1" })]
+        [InlineData(PackageScriptBehavior.Fail, "0", new[] { "tools\\init.ps1", "tools\\install.ps1" })]
+        [InlineData(PackageScriptBehavior.Run, "0", new[] { "tools\\init.ps1", "tools\\install.ps1" })]
+        [InlineData(PackageScriptBehavior.RunWithInit, "0", new[] { "tools\\init.ps1", "tools\\install.ps1" })]
+        [InlineData(PackageScriptBehavior.Skip, "0", new[] { "tools\\init.ps1", "tools\\install.ps1" })]
+        public async Task PackageScripts_Install_RespectsOperationPolicy(
+            PackageScriptBehavior? behavior, string featureValue, string[] expectedScripts)
+        {
+            using var feature = new PowerShellScriptExecutionFeatureScope(featureValue);
+            using var packagesFolder = TestDirectory.Create();
+            using var projectFolder = TestDirectory.Create();
+            var context = new TestNuGetProjectContext
+            {
+                TestExecutionContext = behavior.HasValue ? new TestExecutionContext(null) { PackageScripts = behavior.Value } : null
+            };
+            var projectSystem = new TestMSBuildNuGetProjectSystem(NuGetFramework.Parse("net45"), context, projectFullPath: projectFolder);
+            var project = new TestMSBuildNuGetProject(projectSystem, packagesFolder, projectFolder);
+            var identity = new PackageIdentity("ScriptedPackage", NuGetVersion.Parse("1.0.0"));
+            var package = CreatePackageWithScripts(identity);
+            using var stream = await package.CreateAsStreamAsync();
+            using var download = new DownloadResourceResult(stream, packagesFolder);
+
+            await project.InstallPackageAsync(identity, download, context, CancellationToken.None);
+
+            Assert.Single(await project.GetInstalledPackagesAsync(CancellationToken.None));
+            Assert.True(File.Exists(Path.Combine(projectFolder, "marker.txt")));
+            Assert.Equal(expectedScripts, project.ScriptsExecuted.Keys);
+            Assert.All(project.ScriptsExecuted.Values, count => Assert.Equal(1, count));
+        }
+
+        [Fact]
+        public async Task PackageScripts_Install_FailPolicy_BlocksBeforeChangingProject()
+        {
+            using var feature = new PowerShellScriptExecutionFeatureScope("1");
+            using var packagesFolder = TestDirectory.Create();
+            using var projectFolder = TestDirectory.Create();
+            var context = new TestNuGetProjectContext
+            {
+                TestExecutionContext = new TestExecutionContext(null) { PackageScripts = PackageScriptBehavior.Fail }
+            };
+            var projectSystem = new TestMSBuildNuGetProjectSystem(NuGetFramework.Parse("net45"), context, projectFullPath: projectFolder);
+            var project = new TestMSBuildNuGetProject(projectSystem, packagesFolder, projectFolder);
+            var identity = new PackageIdentity("ScriptedPackage", NuGetVersion.Parse("1.0.0"));
+            var package = CreatePackageWithScripts(identity);
+            using var stream = await package.CreateAsStreamAsync();
+            using var download = new DownloadResourceResult(stream, packagesFolder);
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => project.InstallPackageAsync(identity, download, context, CancellationToken.None));
+
+            Assert.Contains("install.ps1", exception.Message);
+            Assert.Empty(await project.GetInstalledPackagesAsync(CancellationToken.None));
+            Assert.False(File.Exists(Path.Combine(projectFolder, "marker.txt")));
+            Assert.Empty(project.ScriptsExecuted);
         }
 
         [Theory]
@@ -1534,6 +1597,17 @@ namespace ProjectManagement.Test
                 ProjectFolder.Dispose();
                 _packagesFolder.Dispose();
             }
+        }
+
+        private static SimpleTestPackageContext CreatePackageWithScripts(PackageIdentity identity)
+        {
+            var package = new SimpleTestPackageContext(identity);
+            package.AddFile("lib/net45/_._");
+            package.AddFile("content/marker.txt", "installed");
+            package.AddFile("tools/init.ps1");
+            package.AddFile("tools/install.ps1");
+            package.AddFile("tools/uninstall.ps1");
+            return package;
         }
 
         #endregion
