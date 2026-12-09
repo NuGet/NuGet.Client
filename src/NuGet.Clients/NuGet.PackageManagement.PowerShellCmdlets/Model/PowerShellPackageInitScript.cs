@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using NuGet.Packaging.Core;
 using NuGet.Versioning;
+using MicrosoftPath = Microsoft.IO.Path;
 
 namespace NuGet.PackageManagement.PowerShellCmdlets
 {
@@ -12,9 +13,10 @@ namespace NuGet.PackageManagement.PowerShellCmdlets
     {
         internal PowerShellPackageInitScript(PackageIdentity identity, string installPath)
         {
-            if (!Path.IsPathRooted(installPath))
+            // System.IO.Path.IsPathFullyQualified is unavailable on .NET Framework.
+            if (!MicrosoftPath.IsPathFullyQualified(installPath))
             {
-                throw new ArgumentException("The package install path must be rooted.", nameof(installPath));
+                throw new ArgumentException("The package install path must be fully qualified.", nameof(installPath));
             }
 
             Identity = identity;

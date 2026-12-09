@@ -68,6 +68,10 @@ namespace NuGetConsole.Host.PowerShell.Test
         [InlineData("")]
         [InlineData(".")]
         [InlineData("packages\\Root.1.0.0")]
+        [InlineData("C:")]
+        [InlineData("C:packages\\Root.1.0.0")]
+        [InlineData("\\packages\\Root.1.0.0")]
+        [InlineData("/packages/Root.1.0.0")]
         public void PowerShellPackageInitScript_RelativeInstallPath_Throws(string installPath)
         {
             var identity = new PackageIdentity("Root", NuGetVersion.Parse("1.0.0"));
@@ -75,6 +79,20 @@ namespace NuGetConsole.Host.PowerShell.Test
             var exception = Assert.Throws<ArgumentException>(() => new PowerShellPackageInitScript(identity, installPath));
 
             exception.ParamName.Should().Be("installPath");
+        }
+
+        [Theory]
+        [InlineData(@"C:\packages\Root.1.0.0", @"C:\packages\Root.1.0.0\tools\init.ps1")]
+        [InlineData(@"C:/packages/Root.1.0.0", @"C:\packages\Root.1.0.0\tools\init.ps1")]
+        [InlineData(@"\\server\share\Root.1.0.0", @"\\server\share\Root.1.0.0\tools\init.ps1")]
+        public void PowerShellPackageInitScript_FullyQualifiedInstallPath_ReturnsAbsoluteScriptPath(
+            string installPath, string expectedScriptPath)
+        {
+            var identity = new PackageIdentity("Root", NuGetVersion.Parse("1.0.0"));
+
+            var script = new PowerShellPackageInitScript(identity, installPath);
+
+            script.FullName.Should().Be(expectedScriptPath);
         }
 
         [Theory]
@@ -141,7 +159,13 @@ namespace NuGetConsole.Host.PowerShell.Test
         [InlineData("'Ro|' , Dependency", new[] { "'Root@1.0.0' , Dependency" })]
         [InlineData("'Root', 'Dep|", new[] { "'Root', 'Dependency@1.0.0'" })]
         [InlineData("Root, 'Dep'|", new[] { "Root, 'Dependency@1.0.0'" })]
-        public async Task GetPackageInitScript_TabCompletionPreservesPrecedingSelectorsAsync(string selectors, string[] expected)
+        public async Task PackageInitScript_TabCompletionPreservesPrecedingSelectorsAsync(string selectors, string[] expected)
+        {
+            await VerifyPackageInitScriptTabCompletionAsync("Get-PackageInitScript", selectors, expected);
+            await VerifyPackageInitScriptTabCompletionAsync("Import-PackageInitScript", selectors, expected);
+        }
+
+        private async Task VerifyPackageInitScriptTabCompletionAsync(string cmdlet, string selectors, string[] expected)
         {
             using var context = new SimpleTestPathContext();
             await SetupPackagesAsync(context);
@@ -165,12 +189,13 @@ namespace NuGetConsole.Host.PowerShell.Test
                     return Task.FromResult(results.Select(result => (string)result.BaseObject).ToArray());
                 });
             var commandExpansion = new NuGetConsole.Host.CommandExpansion(tabExpansion.Object);
-            var command = "Get-PackageInitScript -Packages " + selectors;
+            var command = cmdlet + " -Packages " + selectors;
             var cursor = command.IndexOf('|');
             command = command.Replace("|", "");
 
             var expansion = await commandExpansion.GetExpansionsAsync(command, cursor, CancellationToken.None);
 
+            fixture.InvokeScript("$null -eq $global:InitOrder").Single().BaseObject.Should().Be(true);
             if (expected.Length == 0)
             {
                 expansion.Should().BeNull();
@@ -180,10 +205,10 @@ namespace NuGetConsole.Host.PowerShell.Test
             expansion.Should().NotBeNull();
             expansion.Expansions.Select(candidate =>
                 command.Substring(0, expansion.Start) + candidate + command.Substring(expansion.Start + expansion.Length))
-                .Should().Equal(expected.Select(result => "Get-PackageInitScript -Packages " + result));
+                .Should().Equal(expected.Select(result => cmdlet + " -Packages " + result));
             foreach (var result in expected)
             {
-                fixture.InvokeScript("Get-PackageInitScript -Packages " + result);
+                fixture.InvokeScript(cmdlet + " -Packages " + result);
                 fixture.Errors.Should().BeEmpty();
             }
         }
