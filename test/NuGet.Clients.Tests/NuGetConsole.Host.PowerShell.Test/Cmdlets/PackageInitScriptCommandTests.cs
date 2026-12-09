@@ -65,6 +65,19 @@ namespace NuGetConsole.Host.PowerShell.Test
         }
 
         [Theory]
+        [InlineData("")]
+        [InlineData(".")]
+        [InlineData("packages\\Root.1.0.0")]
+        public void PowerShellPackageInitScript_RelativeInstallPath_Throws(string installPath)
+        {
+            var identity = new PackageIdentity("Root", NuGetVersion.Parse("1.0.0"));
+
+            var exception = Assert.Throws<ArgumentException>(() => new PowerShellPackageInitScript(identity, installPath));
+
+            exception.ParamName.Should().Be("installPath");
+        }
+
+        [Theory]
         [InlineData("Get-PackageInitScript", null)]
         [InlineData("Import-PackageInitScript", null)]
         [InlineData("Get-PackageInitScript", "0")]
