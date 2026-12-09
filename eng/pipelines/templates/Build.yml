@@ -6,23 +6,26 @@ parameters:
     type: string
 
 steps:
-  - task: PowerShell@1
+  - task: PowerShell@2
     inputs:
-      scriptName: "$(Build.Repository.LocalPath)\\configure.ps1"
+      filePath: "$(Build.Repository.LocalPath)\\configure.ps1"
       arguments: "-Force"
+      failOnStderr: true
     displayName: "Run Configure.ps1"
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     inputs:
-      scriptName: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\ConfigureVstsBuild.ps1"
+      filePath: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\ConfigureVstsBuild.ps1"
       arguments: "-BuildRTM $(BuildRTM) -RepositoryPath $(Build.Repository.LocalPath) -BranchName $(SourceBranch) -CommitHash $(Build.SourceVersion) -BuildNumber $(Build.BuildNumber)"
+      failOnStderr: true
     displayName: "Configure VSTS CI Environment"
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "Print Environment Variables"
     inputs:
-      scriptType: "inlineScript"
-      inlineScript: |
+      targetType: "inline"
+      failOnStderr: true
+      script: |
         Get-ChildItem Env: | Sort-Object Name | Format-Table -Wrap -AutoSize
 
   # NuGet.Client's official repo is on github, hence the source link metadata should use the github URL.
@@ -30,11 +33,12 @@ steps:
   # won't be able to determine the URL to embed in the pdbs.
   # Therefore, when the git origin remote is not github (official builds), we need to add the GitHub repo URL as a remote, and
   # tell SourceLink.GitHub what that remote name is
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "Prepare for source link"
     inputs:
-      scriptType: "inlineScript"
-      inlineScript: |
+      targetType: "inline"
+      failOnStderr: true
+      script: |
         try {
           $nugetUrl = "https://github.com/NuGet/NuGet.Client.git"
           if (@(& git remote).Contains("github"))
@@ -203,12 +207,12 @@ steps:
       msbuildArguments: "/property:IsVsixBuild=false /property:ManifestDirPath=$(Build.SourcesDirectory)/artifacts /binarylogger:$(Build.StagingDirectory)\\binlog\\17.GenerateVSManifestForToolsVSIX.binlog"
     condition: "and(succeeded(),eq(variables['BuildRTM'], 'false')) "
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "Create EndToEnd Test Package"
     inputs:
-      scriptName: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\CreateEndToEndTestPackage.ps1"
+      filePath: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\CreateEndToEndTestPackage.ps1"
       arguments: "-c $(BuildConfiguration) -out $(Build.Repository.LocalPath)\\artifacts\\VS15"
-      failOnStandardError: "true"
+      failOnStderr: true
     condition: "and(succeeded(),eq(variables['BuildRTM'], 'false')) "
 
   - task: NuGetCommand@2
@@ -237,14 +241,15 @@ steps:
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
     condition: "and(succeeded(), eq(variables['BuildRTM'], 'false'))"
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "Set Bootstrapper URL variable for tests"
     name: "vsbootstrapper"
     inputs:
-      scriptType: "inlineScript"
+      targetType: "inline"
+      failOnStderr: true
       # MicroBuildOutputFolderOverride defined by template and redirects MicroBuildBuildVSBootstrapper output.
       # https://dev.azure.com/devdiv/1ESPipelineTemplates/_git/MicroBuildTemplate?path=/azure-pipelines/Jobs/Job.yml&version=GBrelease&line=21&lineEnd=22&lineStartColumn=1&lineEndColumn=36&lineStyle=plain&_a=contents
-      inlineScript: |
+      script: |
         try {
           $json = Get-Content "${env:MicroBuildOutputFolderOverride}\MicroBuild\Output\Bootstrapperinfo.json" | ConvertFrom-Json
           $bootstrapperUrl = $json[0].bootstrapperUrl;
@@ -263,11 +268,12 @@ steps:
       msbuildArguments: '/restore:false /property:OutputPath="$(Build.Repository.LocalPath)\artifacts\RunSettings" /property:TestDrop="$(RunSettingsDropName)" /property:ProfilingInputsDrop="$(ProfilingInputsDropName)" /binarylogger:$(Build.StagingDirectory)\\binlog\\18.GenerateRunSettings.binlog'
     condition: "and(succeeded(), eq(variables['BuildRTM'], 'false'))"
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "Copy VS integration test binaries"
     inputs:
-      scriptType: "inlineScript"
-      inlineScript: |
+      targetType: "inline"
+      failOnStderr: true
+      script: |
         try {
           Write-Output "Copying NuGet.OptProf binaries"
           Copy-Item test\NuGet.Tests.Apex\NuGet.OptProf\bin\$(BuildConfiguration) artifacts\RunSettings\NuGet.OptProf\ -Recurse -ErrorAction Stop
@@ -288,16 +294,18 @@ steps:
       maximumCpuCount: true
     condition: " and(succeeded(), eq(variables['IsOfficialBuild'], 'true')) "
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "LocValidation: Verify VSIX"
     inputs:
-      scriptName: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\BuildValidator.ps1"
+      filePath: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\BuildValidator.ps1"
       arguments: "-BuildRTM $(BuildRTM) -RepoRoot $(Build.Repository.LocalPath) -OutputLogsBasePath $(Build.Repository.LocalPath)\\logs -TmpPath $(Agent.TempDirectory) -ValidateVsix"
+      failOnStderr: true
     condition: "and(succeeded(), eq(variables['BuildRTM'], 'false'))"
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "LocValidation: Verify Artifacts"
     inputs:
-      scriptName: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\BuildValidator.ps1"
+      filePath: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\BuildValidator.ps1"
       arguments: "-BuildRTM $(BuildRTM) -RepoRoot $(Build.Repository.LocalPath) -OutputLogsBasePath $(Build.Repository.LocalPath)\\logs"
+      failOnStderr: true
     condition: "and(succeeded(), eq(variables['BuildRTM'], 'false'))"

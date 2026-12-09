@@ -50,17 +50,19 @@ jobs:
       demands: ${{ parameters.agentDemands }}
 
   steps:
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: Run configure.ps1
     inputs:
-      scriptName: "$(Build.Repository.LocalPath)\\configure.ps1"
+      filePath: "$(Build.Repository.LocalPath)\\configure.ps1"
       arguments: "-Force -CleanCache"
+      failOnStderr: true
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: Print Environment Variables
     inputs:
-      scriptType: "inlineScript"
-      inlineScript: |
+      targetType: "inline"
+      failOnStderr: true
+      script: |
         Get-ChildItem Env: | Sort-Object Name | Format-Table -Wrap -AutoSize
 
   - task: MSBuild@1

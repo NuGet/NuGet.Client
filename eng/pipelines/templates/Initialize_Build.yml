@@ -1,9 +1,10 @@
 steps:
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Official only branch checks"
   inputs:
-    scriptType: "inlineScript"
-    inlineScript: |
+    targetType: "inline"
+    failOnStderr: true
+    script: |
       $needOfficialBuild = $Env:BUILD_SOURCEBRANCHNAME -eq 'dev' -or $Env:BUILD_SOURCEBRANCHNAME.StartsWith('release-')
       if ($needOfficialBuild)
       {
@@ -11,12 +12,13 @@ steps:
       }
   condition: " not(eq(variables['IsOfficialBuild'], 'true')) "
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Update Build Number"
   name: "updatebuildnumber"
   inputs:
-    scriptType: "inlineScript"
-    inlineScript: |
+    targetType: "inline"
+    failOnStderr: true
+    script: |
       try {
         $FullBuildNumber = "$(SemanticVersion).$(BuildRevision)"
         if ([System.String]::IsNullOrEmpty($env:VsTargetChannelOverride) -eq $false) {
