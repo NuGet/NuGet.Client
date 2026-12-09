@@ -63,6 +63,8 @@ namespace NuGet.Commands
 
         public ISet<ResolvedDependencyKey> ResolvedDependencies { get; }
 
+        internal IReadOnlyDictionary<string, LibraryIncludeFlags> CentralTransitiveSuppressions { get; set; }
+
         internal RestoreTargetGraph(IEnumerable<ResolverConflict> conflicts,
                                    string targetAlias,
                                    NuGetFramework framework,

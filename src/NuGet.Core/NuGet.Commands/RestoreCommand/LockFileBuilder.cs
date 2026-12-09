@@ -567,10 +567,17 @@ namespace NuGet.Commands
                     LibraryIncludeFlags suppressParent = LibraryIncludeFlags.All;
 
                     // Centrally pinned dependencies are not directly declared but the intersection of all of the PrivateAssets of the parents that pulled it in should apply to it
-                    foreach (GraphNode<RemoteResolveResult> dependencyNode in EnumerateNodesForDependencyChecks(visitedNodes, queue, rootNode, node))
+                    if (targetGraph.CentralTransitiveSuppressions != null)
                     {
-                        LibraryDependency dependency = dependencyDictionary[dependencyNode.Key.Name];
-                        suppressParent &= dependency.SuppressParent;
+                        suppressParent = targetGraph.CentralTransitiveSuppressions[node.Item.Key.Name];
+                    }
+                    else
+                    {
+                        foreach (GraphNode<RemoteResolveResult> dependencyNode in EnumerateNodesForDependencyChecks(visitedNodes, queue, rootNode, node))
+                        {
+                            LibraryDependency dependency = dependencyDictionary[dependencyNode.Key.Name];
+                            suppressParent &= dependency.SuppressParent;
+                        }
                     }
 
                     // If all assets are suppressed then the dependency should not be added
