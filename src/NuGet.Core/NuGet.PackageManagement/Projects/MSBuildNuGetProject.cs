@@ -197,6 +197,14 @@ namespace NuGet.ProjectManagement
             var buildFileGroups = await packageContentReader.GetBuildItemsAsync(token);
             var toolItemGroups = await packageContentReader.GetToolItemsAsync(token);
 
+            var installPS1RelativePath = PackageScriptExecution.GetScript(
+                toolItemGroups, ProjectSystem.TargetFramework, PowerShellScripts.Install);
+            if (installPS1RelativePath != null)
+            {
+                PackageScriptExecution.ThrowIfBlocked(nuGetProjectContext,
+                    new[] { Path.Combine(FolderNuGetProject.GetInstalledPath(packageIdentity), installPS1RelativePath) });
+            }
+
             // Step-3: Get the most compatible items groups for all items groups
             var hasCompatibleProjectLevelContent = false;
 
@@ -376,11 +384,10 @@ namespace NuGet.ProjectManagement
             PackageEventsProvider.Instance.NotifyReferenceAdded(packageEventArgs);
 
             // Step-12: Execute powershell script - install.ps1
-            var installPS1RelativePath = MSBuildNuGetProjectSystemUtility.IsValid(compatibleToolItemsGroup)
-                ? compatibleToolItemsGroup.Items.FirstOrDefault(
-                    p => p.EndsWith(Path.DirectorySeparatorChar + PowerShellScripts.Install, StringComparison.OrdinalIgnoreCase))
-                : null;
-            if (!NuGet.Shared.NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled() || !string.IsNullOrEmpty(installPS1RelativePath))
+            var scriptBehavior = PackageScriptExecution.GetBehavior(nuGetProjectContext);
+            var runScripts = scriptBehavior == PackageScriptBehavior.Run || scriptBehavior == PackageScriptBehavior.RunWithInit;
+            if (!NuGet.Shared.NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled()
+                || (scriptBehavior == PackageScriptBehavior.RunWithInit && !string.IsNullOrEmpty(installPS1RelativePath)))
             {
                 var anyFrameworkToolsGroup = toolItemGroups.FirstOrDefault(g => g.TargetFramework.Equals(NuGetFramework.AnyFramework));
                 var initPS1RelativePath = anyFrameworkToolsGroup?.Items.FirstOrDefault(
@@ -398,7 +405,7 @@ namespace NuGet.ProjectManagement
                 }
             }
 
-            if (!string.IsNullOrEmpty(installPS1RelativePath))
+            if (runScripts && !string.IsNullOrEmpty(installPS1RelativePath))
             {
                 await ProjectServices.ScriptService.ExecutePackageScriptAsync(
                     packageIdentity,
