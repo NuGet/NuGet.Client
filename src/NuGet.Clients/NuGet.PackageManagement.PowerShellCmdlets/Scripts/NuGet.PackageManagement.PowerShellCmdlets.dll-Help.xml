@@ -33,6 +33,10 @@
           <command:parameterValue required="true">string</command:parameterValue>
         </command:parameter>
         <command:parameter required="false" position="named">
+          <maml:name>PackageScripts</maml:name>
+          <command:parameterValue required="true">Fail | Run | RunWithInit | Skip</command:parameterValue>
+        </command:parameter>
+        <command:parameter required="false" position="named">
           <maml:name>IgnoreDependencies</maml:name>
         </command:parameter>
         <command:parameter required="false" position="named">
@@ -73,6 +77,18 @@
           string
         </command:parameterValue>
         <dev:defaultValue></dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" position="named">
+        <maml:name>PackageScripts</maml:name>
+        <maml:description>
+          <maml:para>Controls install.ps1 and uninstall.ps1 in packages.config projects, including dependencies, when NuGet.ControlPowerShellScriptExecution is enabled. Otherwise, legacy behavior applies.</maml:para>
+          <maml:para>Fail (default) stops before changing projects if it finds applicable scripts. It lists install scripts in the global packages folder and uninstall scripts at their installed paths. Init-only packages do not require consent.</maml:para>
+          <maml:para>Run executes scripts without init.ps1. RunWithInit also runs init.ps1 before an applicable install.ps1. Skip runs no scripts.</maml:para>
+          <maml:para>During uninstall, a missing archive leaves the package reference unchanged and logs a warning. Either run mode requires any applicable uninstall.ps1 to exist.</maml:para>
+          <maml:para>When installing from a packages.config file, packages are checked individually, so earlier packages may already have been installed when a later one is blocked.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Fail | Run | RunWithInit | Skip</command:parameterValue>
+        <dev:defaultValue>Fail</dev:defaultValue>
       </command:parameter>
       <command:parameter required="false" position="named">
         <maml:name>IgnoreDependencies</maml:name>
@@ -803,6 +819,10 @@
           <command:parameterValue required="true">string</command:parameterValue>
         </command:parameter>
         <command:parameter required="false" position="named">
+          <maml:name>PackageScripts</maml:name>
+          <command:parameterValue required="true">Fail | Run | RunWithInit | Skip</command:parameterValue>
+        </command:parameter>
+        <command:parameter required="false" position="named">
           <maml:name>IgnoreDependencies</maml:name>
         </command:parameter>
         <command:parameter required="false" position="named">
@@ -855,6 +875,17 @@
           string
         </command:parameterValue>
         <dev:defaultValue></dev:defaultValue>
+      </command:parameter>
+      <command:parameter required="false" position="named">
+        <maml:name>PackageScripts</maml:name>
+        <maml:description>
+          <maml:para>Controls install.ps1 and uninstall.ps1 for packages.config updates and reinstalls, including dependencies, when NuGet.ControlPowerShellScriptExecution is enabled. Otherwise, legacy behavior applies.</maml:para>
+          <maml:para>Fail (default) stops before changing any selected project if it finds applicable scripts. It lists install scripts in the global packages folder and uninstall scripts at their installed paths. Init-only packages do not require consent.</maml:para>
+          <maml:para>Run executes scripts without init.ps1. RunWithInit also runs init.ps1 before an applicable install.ps1. Skip runs no scripts.</maml:para>
+          <maml:para>During uninstall, a missing archive leaves the package reference unchanged and logs a warning. Either run mode requires any applicable uninstall.ps1 to exist.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Fail | Run | RunWithInit | Skip</command:parameterValue>
+        <dev:defaultValue>Fail</dev:defaultValue>
       </command:parameter>
       <command:parameter required="false" position="named">
         <maml:name>IgnoreDependencies</maml:name>
@@ -1055,6 +1086,10 @@
         <command:parameterValue required="true">string</command:parameterValue>
       </command:parameter>
       <command:parameter required="false" position="named">
+        <maml:name>PackageScripts</maml:name>
+        <command:parameterValue required="true">Fail | Run | RunWithInit | Skip</command:parameterValue>
+      </command:parameter>
+      <command:parameter required="false" position="named">
         <maml:name>IgnoreDependencies</maml:name>
       </command:parameter>
       <command:parameter required="false" position="named">
@@ -1152,6 +1187,14 @@
         <maml:description>
           <maml:para>Displays the actions that would be taken and the effect of the command, instead of executing the command.</maml:para>
         </maml:description>
+      </command:parameter>
+      <command:parameter required="false" position="named">
+        <maml:name>PackageScripts</maml:name>
+        <maml:description>
+          <maml:para>Controls install.ps1 and uninstall.ps1 for packages.config projects when NuGet.ControlPowerShellScriptExecution is enabled. Fail (default) blocks before project changes if scripts are found; Run executes scripts without init.ps1; RunWithInit also runs init.ps1 before install.ps1; Skip runs no scripts.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true">Fail | Run | RunWithInit | Skip</command:parameterValue>
+        <dev:defaultValue>Fail</dev:defaultValue>
       </command:parameter>
     </command:parameters>
 
@@ -1455,6 +1498,7 @@
       <maml:para>With no arguments, runs all discovered tools/init.ps1 scripts. Alternatively, accepts positional or pipeline paths, objects with a FullName property, or package IDs with -Packages. Paths and -Packages cannot be combined. Only installed solution package init scripts can run; install.ps1 and uninstall.ps1 are never executed by this cmdlet. Null or empty path collections do nothing.</maml:para>
       <maml:para>This experimental command is disabled by default. Set NUGET_CONTROL_POWERSHELL_SCRIPT_EXECUTION=1 before starting Visual Studio to enable this command, or set it to 0 to disable it regardless of the Visual Studio feature flag. This command does not change automatic script execution.</maml:para>
       <maml:para>Scripts run in dependency order, once per package per invocation. Earlier script changes are not undone; restarting Visual Studio may be necessary when changing package versions.</maml:para>
+      <maml:para>When enabled, Install-Package and Update-Package run init.ps1 only with -PackageScripts RunWithInit and an applicable install.ps1 in a packages.config project. Use Import-PackageInitScript for other newly installed init scripts.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem><maml:name>Import-PackageInitScript</maml:name></command:syntaxItem>

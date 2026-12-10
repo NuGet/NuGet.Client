@@ -4,6 +4,7 @@
 using System.Threading.Tasks;
 using Microsoft.Test.Apex.VisualStudio.Solution;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NuGet.Frameworks;
 using NuGet.Test.Utility;
 
 namespace NuGet.Tests.Apex
@@ -54,6 +55,169 @@ namespace NuGet.Tests.Apex
                     $"Write-Host ('{stage}-scripts:[' + ($global:PackageScriptLog -join ',') + ']')");
                 Assert.IsTrue(console.IsMessageFoundInPMC($"{stage}-packages:{packageCount}"), console.GetText());
                 Assert.IsTrue(console.IsMessageFoundInPMC($"{stage}-scripts:[{scriptLog}]"), console.GetText());
+            }
+        }
+
+        [DataTestMethod]
+        [DataRow("Fail")]
+        [DataRow("Run")]
+        [DataRow("RunWithInit")]
+        [DataRow("Skip")]
+        [Timeout(DefaultTimeout)]
+        public async Task PackageScriptsFromPMCRespectsOperationPolicyAsync(string behavior)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            pathContext.Settings.SetPackageFormatToPackagesConfig();
+            using var testContext = new ApexTestContext(VisualStudio, ProjectTemplate.ConsoleApplication, Logger, simpleTestPathContext: pathContext);
+            var package = new SimpleTestPackageContext("ScriptPolicy", "1.0.0");
+            package.AddFile("tools/init.ps1", "$global:PackageScriptLog += @('init')");
+            package.AddFile("tools/install.ps1", "$global:PackageScriptLog += @('install')");
+            package.AddFile("tools/uninstall.ps1", "$global:PackageScriptLog += @('uninstall')");
+            var updated = new SimpleTestPackageContext("ScriptPolicy", "2.0.0");
+            updated.AddFile("tools/init.ps1", "$global:PackageScriptLog += @('init-v2')");
+            updated.AddFile("tools/install.ps1", "$global:PackageScriptLog += @('install-v2')");
+            updated.AddFile("tools/uninstall.ps1", "$global:PackageScriptLog += @('uninstall-v2')");
+            await SimpleTestPackageUtility.CreatePackagesAsync(pathContext.PackageSource, package, updated);
+            var console = GetConsole(testContext.Project);
+            console.Execute("$global:PackageScriptLog = @()");
+            var source = pathContext.PackageSource.Replace("'", "''");
+            // Omit the parameter for Fail to exercise the default policy.
+            var argument = behavior == "Fail" ? "" : $" -PackageScripts {behavior}";
+            var isBlocked = ControlPowerShellScriptExecutionEnabled && behavior == "Fail";
+
+            console.Execute($"try {{ Install-Package ScriptPolicy -Version 1.0.0 -Source '{source}'{argument} -ErrorAction Stop }} " +
+                "catch { Write-Host ('install-blocked:' + $_.Exception.Message) }");
+            AssertScriptPolicyBlockedIfExpected(@"\install.ps1");
+            AssertState("after-install", isBlocked ? 0 : 1,
+                !ControlPowerShellScriptExecutionEnabled || behavior == "RunWithInit" ? "init,install"
+                    : behavior == "Run" ? "install" : "");
+
+            if (isBlocked)
+            {
+                console.Execute($"Install-Package ScriptPolicy -Version 1.0.0 -Source '{source}' -PackageScripts Skip");
+                AssertState("after-skipped-install", 1, "");
+            }
+
+            console.Execute($"try {{ Update-Package ScriptPolicy -Version 2.0.0 -Source '{source}'{argument} -ErrorAction Stop }} " +
+                "catch { Write-Host ('update-blocked:' + $_.Exception.Message) }");
+            AssertScriptPolicyBlockedIfExpected(@"\install.ps1");
+            var updatedLog = !ControlPowerShellScriptExecutionEnabled || behavior == "RunWithInit" ? "init,install,uninstall,init-v2,install-v2"
+                : behavior == "Run" ? "install,uninstall,install-v2" : "";
+            AssertState("after-update", 1, updatedLog);
+            console.Execute("Write-Host ('after-update-version:' + (Get-Package | Where-Object Id -eq ScriptPolicy).Version)");
+            Assert.IsTrue(console.IsMessageFoundInPMC($"after-update-version:{(isBlocked ? "1.0.0" : "2.0.0")}"), console.GetText());
+
+            console.Execute($"try {{ Uninstall-Package ScriptPolicy{argument} -ErrorAction Stop }} " +
+                "catch { Write-Host ('uninstall-blocked:' + $_.Exception.Message) }");
+            AssertScriptPolicyBlockedIfExpected(@"\uninstall.ps1");
+            var expectedLog = !ControlPowerShellScriptExecutionEnabled || behavior == "RunWithInit" || behavior == "Run"
+                ? updatedLog + ",uninstall-v2" : "";
+            AssertState("after-uninstall", isBlocked ? 1 : 0, expectedLog);
+            if (isBlocked)
+            {
+                console.Execute("Uninstall-Package ScriptPolicy -PackageScripts Skip");
+                AssertState("after-skipped-uninstall", 0, "");
+            }
+
+            void AssertScriptPolicyBlockedIfExpected(string scriptPathSuffix)
+            {
+                if (isBlocked)
+                {
+                    Assert.IsTrue(console.IsMessageFoundInPMC("-PackageScripts Run"), console.GetText());
+                    Assert.IsTrue(console.IsMessageFoundInPMC(scriptPathSuffix), console.GetText());
+                }
+            }
+
+            void AssertState(string stage, int packageCount, string scriptLog)
+            {
+                console.Execute($"Write-Host ('{stage}-packages:' + @(Get-Package | Where-Object Id -eq ScriptPolicy).Count); " +
+                    $"Write-Host ('{stage}-scripts:[' + ($global:PackageScriptLog -join ',') + ']')");
+                Assert.IsTrue(console.IsMessageFoundInPMC($"{stage}-packages:{packageCount}"), console.GetText());
+                Assert.IsTrue(console.IsMessageFoundInPMC($"{stage}-scripts:[{scriptLog}]"), console.GetText());
+            }
+        }
+
+        [DataTestMethod]
+        [DataRow("Fail")]
+        [DataRow("Run")]
+        [DataRow("RunWithInit")]
+        [DataRow("Skip")]
+        [Timeout(DefaultTimeout)]
+        public async Task SyncPackageScriptsFromPMCRespectsOperationPolicyAsync(string behavior)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            pathContext.Settings.SetPackageFormatToPackagesConfig();
+            using var testContext = new ApexTestContext(VisualStudio, ProjectTemplate.ConsoleApplication, Logger, simpleTestPathContext: pathContext);
+            var sourceProject = testContext.Project;
+            var targetProject = testContext.SolutionService.AddProject(
+                ProjectLanguage.CSharp, ProjectTemplate.ClassLibrary, CommonUtility.DefaultTargetFramework, "SyncTarget");
+            targetProject.Build();
+            testContext.SolutionService.Save();
+            var package = new SimpleTestPackageContext("SyncScriptPolicy", "1.0.0");
+            package.AddFile("tools/init.ps1", "$global:SyncScriptLog += @('init')");
+            package.AddFile("tools/install.ps1", "$global:SyncScriptLog += @('install')");
+            await SimpleTestPackageUtility.CreatePackagesAsync(pathContext.PackageSource, package);
+            var console = GetConsole(sourceProject);
+            var source = pathContext.PackageSource.Replace("'", "''");
+            console.Execute("$global:SyncScriptLog = @()");
+            var installPolicy = ControlPowerShellScriptExecutionEnabled ? " -PackageScripts Skip" : "";
+            console.Execute($"Install-Package {package.Id} -ProjectName {sourceProject.Name} -Version {package.Version} -Source '{source}'{installPolicy}");
+            console.Execute("$global:SyncScriptLog = @()");
+            var argument = behavior == "Fail" ? "" : $" -PackageScripts {behavior}";
+            console.Execute($"Sync-Package {package.Id} -ProjectName {sourceProject.Name} -Source '{source}'{argument}");
+
+            var isBlocked = ControlPowerShellScriptExecutionEnabled && behavior == "Fail";
+            if (isBlocked)
+            {
+                Assert.IsTrue(console.IsMessageFoundInPMC("install.ps1"), console.GetText());
+                CommonUtility.AssertPackageNotInPackagesConfig(VisualStudio, targetProject, package.Id, package.Version, Logger);
+                console.Execute($"Sync-Package {package.Id} -ProjectName {sourceProject.Name} -Source '{source}' -PackageScripts Skip");
+            }
+
+            CommonUtility.AssertPackageInPackagesConfig(VisualStudio, targetProject, package.Id, package.Version, Logger);
+            var expectedLog = isBlocked || ControlPowerShellScriptExecutionEnabled && behavior == "Skip" ? ""
+                : !ControlPowerShellScriptExecutionEnabled || behavior == "RunWithInit" ? "init,install"
+                : behavior == "Run" ? "install" : "";
+            console.Execute("Write-Host ('sync-scripts:[' + ($global:SyncScriptLog -join ',') + ']')");
+            Assert.IsTrue(console.IsMessageFoundInPMC($"sync-scripts:[{expectedLog}]"), console.GetText());
+        }
+
+        [TestMethod]
+        [Timeout(DefaultTimeout)]
+        public async Task SyncPackageScriptsFromPMCFailDoesNotPartiallySyncAsync()
+        {
+            using var pathContext = new SimpleTestPathContext();
+            pathContext.Settings.SetPackageFormatToPackagesConfig();
+            using var testContext = new ApexTestContext(VisualStudio, ProjectTemplate.ConsoleApplication, Logger, simpleTestPathContext: pathContext);
+            var sourceProject = testContext.Project;
+            // Only the net48 project has an applicable install script, so a per-project check would sync the net472 project first.
+            var noScriptProject = testContext.SolutionService.AddProject(
+                ProjectLanguage.CSharp, ProjectTemplate.ClassLibrary, ProjectTargetFramework.V472, "SyncNoScript");
+            var scriptProject = testContext.SolutionService.AddProject(
+                ProjectLanguage.CSharp, ProjectTemplate.ClassLibrary, ProjectTargetFramework.V48, "SyncWithScript");
+            noScriptProject.Build();
+            scriptProject.Build();
+            testContext.SolutionService.Save();
+            var package = new SimpleTestPackageContext("SyncPartialPolicy", "1.0.0");
+            package.AddFile("tools/net48/install.ps1", "Write-Host 'sync-partial-install'");
+            await SimpleTestPackageUtility.CreatePackagesAsync(pathContext.PackageSource, package);
+            var console = GetConsole(sourceProject);
+            var source = pathContext.PackageSource.Replace("'", "''");
+            var installPolicy = ControlPowerShellScriptExecutionEnabled ? " -PackageScripts Skip" : "";
+            console.Execute($"Install-Package {package.Id} -ProjectName {sourceProject.Name} -Version {package.Version} -Source '{source}'{installPolicy}");
+
+            console.Execute($"Sync-Package {package.Id} -ProjectName {sourceProject.Name} -Source '{source}'");
+
+            if (ControlPowerShellScriptExecutionEnabled)
+            {
+                Assert.IsTrue(console.IsMessageFoundInPMC("install.ps1"), console.GetText());
+                CommonUtility.AssertPackageNotInPackagesConfig(VisualStudio, noScriptProject, package.Id, package.Version, Logger);
+                CommonUtility.AssertPackageNotInPackagesConfig(VisualStudio, scriptProject, package.Id, package.Version, Logger);
+            }
+            else
+            {
+                CommonUtility.AssertPackageInPackagesConfig(VisualStudio, noScriptProject, package.Id, package.Version, Logger);
+                CommonUtility.AssertPackageInPackagesConfig(VisualStudio, scriptProject, package.Id, package.Version, Logger);
             }
         }
 
@@ -150,5 +314,35 @@ namespace NuGet.Tests.Apex
     public class NuGetConsoleLegacyScriptExecutionTestCase : NuGetConsoleScriptExecutionTestCase
     {
         protected override bool ControlPowerShellScriptExecutionEnabled => false;
+
+        [TestMethod]
+        [Timeout(DefaultTimeout)]
+        public async Task SyncPackageFromPMCKeepsEarlierInstallWhenLaterDependencyResolutionFailsAsync()
+        {
+            using var pathContext = new SimpleTestPathContext();
+            pathContext.Settings.SetPackageFormatToPackagesConfig();
+            using var testContext = new ApexTestContext(
+                VisualStudio, ProjectTemplate.ConsoleApplication, Logger, simpleTestPathContext: pathContext);
+            var firstTarget = testContext.SolutionService.AddProject(
+                ProjectLanguage.CSharp, ProjectTemplate.ClassLibrary, ProjectTargetFramework.V472, "FirstTarget");
+            var secondTarget = testContext.SolutionService.AddProject(
+                ProjectLanguage.CSharp, ProjectTemplate.ClassLibrary, ProjectTargetFramework.V48, "SecondTarget");
+            testContext.SolutionService.Save();
+
+            var package = new SimpleTestPackageContext("SyncLegacyPolicy", "1.0.0");
+            var missingDependency = new SimpleTestPackageContext("SyncLegacyMissingDependency", "1.0.0");
+            package.PerFrameworkDependencies.Add(NuGetFramework.Parse("net48"), [missingDependency]);
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, package);
+            var console = GetConsole(testContext.Project);
+            var source = pathContext.PackageSource.Replace("'", "''");
+
+            console.Execute($"Sync-Package {package.Id} -Version {package.Version} " +
+                $"-ProjectName {testContext.Project.Name} -Source '{source}'");
+
+            Assert.IsTrue(
+                console.IsMessageFoundInPMC($"Unable to resolve dependency '{missingDependency.Id}'"), console.GetText());
+            CommonUtility.AssertPackageInPackagesConfig(VisualStudio, firstTarget, package.Id, package.Version, Logger);
+            CommonUtility.AssertPackageNotInPackagesConfig(VisualStudio, secondTarget, package.Id, package.Version, Logger);
+        }
     }
 }
