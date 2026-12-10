@@ -1,0 +1,168 @@
+{
+  "version": "latest",
+  "suppressionSets": {
+    "default": {
+      "name": "default",
+      "createdDate": "2026-12-10T22:30:39Z",
+      "lastUpdatedDate": "2026-12-10T22:30:39Z"
+    }
+  },
+  "results": {
+    "ef551e23897e69e3d3747502ef79b7060edf4668a7ee60c8853fa09859eb5216": {
+      "signature": "ef551e23897e69e3d3747502ef79b7060edf4668a7ee60c8853fa09859eb5216",
+      "target": "artifacts/RunSettings/NuGet.OptProf/Microsoft.Test.Apex.NativeRemoteCodeInjector-x86.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2008",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "a9b0f565997f29bd77d1dccebe927788123c8994adf26fcc830a2047b04133f9": {
+      "signature": "a9b0f565997f29bd77d1dccebe927788123c8994adf26fcc830a2047b04133f9",
+      "target": "artifacts/RunSettings/NuGet.OptProf/Microsoft.Test.Apex.NativeRemoteCodeInjectorExe-x86.exe",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2008",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "5ee0152ef20d6904bada5968406472ce5bd2f85d6aab9292099afd0b5593d30c": {
+      "signature": "5ee0152ef20d6904bada5968406472ce5bd2f85d6aab9292099afd0b5593d30c",
+      "target": "artifacts/RunSettings/NuGet.OptProf/Microsoft.VisualStudio.Designer.Interfaces.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2009",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "63ca6634a6d55e227478aab43fa9dee5e29e2273937f28b4125a3856c29afd69": {
+      "signature": "63ca6634a6d55e227478aab43fa9dee5e29e2273937f28b4125a3856c29afd69",
+      "target": "artifacts/RunSettings/NuGet.OptProf/Microsoft.VisualStudio.Designer.Interfaces.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2016",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "63efeb70eb01e788665389bc8ee8b8235d31607520afd5725749489a106c6ee7": {
+      "signature": "63efeb70eb01e788665389bc8ee8b8235d31607520afd5725749489a106c6ee7",
+      "target": "artifacts/RunSettings/NuGet.OptProf/Microsoft.VisualStudio.TemplateWizardInterface.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2009",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "ed93a66b04039dd6358e05bb16d570c6d4a8683066beb335afcd06a82d7c3376": {
+      "signature": "ed93a66b04039dd6358e05bb16d570c6d4a8683066beb335afcd06a82d7c3376",
+      "target": "artifacts/RunSettings/NuGet.OptProf/Microsoft.VisualStudio.TemplateWizardInterface.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2016",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "691d31982c54e619f03dbec9af5b985b7ce4555b9aee06b17b2fb74dcb91c7b3": {
+      "signature": "691d31982c54e619f03dbec9af5b985b7ce4555b9aee06b17b2fb74dcb91c7b3",
+      "target": "artifacts/RunSettings/NuGet.Tests.Apex/Microsoft.Test.Apex.NativeRemoteCodeInjector-x86.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2008",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "e2f6e632cbf35cbaa3062c5b3b8cd9b8b5efef176db3deb3a52ad05759fccdb7": {
+      "signature": "e2f6e632cbf35cbaa3062c5b3b8cd9b8b5efef176db3deb3a52ad05759fccdb7",
+      "target": "artifacts/RunSettings/NuGet.Tests.Apex/Microsoft.Test.Apex.NativeRemoteCodeInjectorExe-x86.exe",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2008",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "ec075c5b45bb7c96469493b35c919b67982a926fecf7d3c6af85fb720190447b": {
+      "signature": "ec075c5b45bb7c96469493b35c919b67982a926fecf7d3c6af85fb720190447b",
+      "target": "artifacts/RunSettings/NuGet.Tests.Apex/Microsoft.VisualStudio.Designer.Interfaces.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2009",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "4b0d8eeae952c9f3683817d76096f060b184a7d7b51ef5cde19292343106749c": {
+      "signature": "4b0d8eeae952c9f3683817d76096f060b184a7d7b51ef5cde19292343106749c",
+      "target": "artifacts/RunSettings/NuGet.Tests.Apex/Microsoft.VisualStudio.Designer.Interfaces.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2016",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "11f7eaa10ca74f27e53fbef50dafbc8da1090a247c65093e3c8d1c9002e7af1c": {
+      "signature": "11f7eaa10ca74f27e53fbef50dafbc8da1090a247c65093e3c8d1c9002e7af1c",
+      "target": "artifacts/RunSettings/NuGet.Tests.Apex/Microsoft.VisualStudio.TemplateWizardInterface.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2009",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    },
+    "c44840262a10499ee1fdb808ccb9c1128b5b718e64498e37955bd1a258e88f42": {
+      "signature": "c44840262a10499ee1fdb808ccb9c1128b5b718e64498e37955bd1a258e88f42",
+      "target": "artifacts/RunSettings/NuGet.Tests.Apex/Microsoft.VisualStudio.TemplateWizardInterface.dll",
+      "memberOf": [
+        "default"
+      ],
+      "tool": "BinSkim",
+      "ruleId": "BA2016",
+      "justification": "This binary is a third-party Apex/VS test dependency used only for OptProf and Apex tests. It is not shipped and is not built by our team.",
+      "createdDate": "2026-12-10 22:30:39Z",
+      "expirationDate": null,
+      "type": null
+    }
+  }
+}

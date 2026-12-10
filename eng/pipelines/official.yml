@@ -45,6 +45,8 @@ extends:
         enabled: true
       credscan:
         enabled: false
+      suppression:
+        suppressionFile: $(Build.SourcesDirectory)\.gdn\.gdnsuppress
     pool:
       name: VSEng-MicroBuildVSLegacy
       os: windows
