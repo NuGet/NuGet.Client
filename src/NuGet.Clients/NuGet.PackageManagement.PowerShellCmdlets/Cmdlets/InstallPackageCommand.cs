@@ -36,11 +36,16 @@ namespace NuGet.PackageManagement.PowerShellCmdlets
         private bool _allowPrerelease;
         private bool _isHttp;
 
+        [Parameter]
+        [ValidateSet("Fail", "Run", "RunWithInit", "Skip")]
+        public PackageScriptBehavior PackageScripts { get; set; } = PackageScriptBehavior.Fail;
+
         protected override void Preprocess()
         {
             // Set to log telemetry service for this install operation
 
             base.Preprocess();
+            ExecutionContext.PackageScripts = PackageScripts;
             ParseUserInputForId();
             ParseUserInputForVersion();
             // The following update to ActiveSourceRepository may get overwritten if the 'Id' was just a path to a nupkg

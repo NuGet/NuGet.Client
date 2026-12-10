@@ -13,7 +13,9 @@ using System.Threading.Tasks;
 using NuGet.Common;
 using NuGet.Packaging.Core;
 using NuGet.ProjectManagement;
+using NuGet.ProjectManagement.Projects;
 using NuGet.Protocol.Core.Types;
+using NuGet.Shared;
 using NuGet.VisualStudio;
 using Task = System.Threading.Tasks.Task;
 
@@ -29,9 +31,14 @@ namespace NuGet.PackageManagement.PowerShellCmdlets
 
         private List<NuGetProject> _projects = new List<NuGetProject>();
 
+        [Parameter]
+        [ValidateSet("Fail", "Run", "RunWithInit", "Skip")]
+        public PackageScriptBehavior PackageScripts { get; set; } = PackageScriptBehavior.Fail;
+
         protected override void Preprocess()
         {
             base.Preprocess();
+            ExecutionContext.PackageScripts = PackageScripts;
             if (string.IsNullOrEmpty(ProjectName))
             {
                 ProjectName = VsSolutionManager.DefaultNuGetProjectName;
@@ -93,9 +100,72 @@ namespace NuGet.PackageManagement.PowerShellCmdlets
                         new GatherCache(),
                         sourceCacheContext);
 
-                    foreach (var project in projects)
+                    if (!NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled())
                     {
-                        await InstallPackageByIdentityAsync(project, identity, resolutionContext, this, WhatIf.IsPresent);
+                        foreach (var project in projects)
+                        {
+                            await InstallPackageByIdentityAsync(project, identity, resolutionContext, this, WhatIf.IsPresent);
+                        }
+                        return;
+                    }
+
+                    // Check package script policy across all projects before applying any actions.
+                    var actions = new List<NuGetProjectAction>();
+                    var buildIntegratedProjects = projects.OfType<BuildIntegratedNuGetProject>().ToList<NuGetProject>();
+                    if (buildIntegratedProjects.Count > 0)
+                    {
+                        var resolvedActions = await PackageManager.PreviewProjectsInstallPackageAsync(
+                            buildIntegratedProjects, identity, resolutionContext, this, PrimarySourceRepositories.ToList(), CancellationToken.None);
+                        actions.AddRange(resolvedActions.Select(resolvedAction => resolvedAction.Action));
+                    }
+
+                    foreach (var project in projects.Except(buildIntegratedProjects))
+                    {
+                        try
+                        {
+                            actions.AddRange(await PackageManager.PreviewInstallPackageAsync(
+                                project, identity, resolutionContext, this, PrimarySourceRepositories, null, CancellationToken.None));
+                        }
+                        catch (InvalidOperationException ex) when (ex.InnerException is PackageAlreadyInstalledException)
+                        {
+                            Log(MessageLevel.Info, ex.Message);
+                        }
+                    }
+
+                    if (actions.Count == 0)
+                    {
+                        _status = NuGetOperationStatus.NoOp;
+                        return;
+                    }
+
+                    _packageCount = actions.Select(action => action.PackageIdentity.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+
+                    TelemetryServiceUtility.StopTimer();
+                    var shouldContinue = ShouldContinueDueToDotnetDeprecation(actions, WhatIf.IsPresent);
+                    TelemetryServiceUtility.StartOrResumeTimer();
+                    if (!shouldContinue)
+                    {
+                        return;
+                    }
+
+                    if (WhatIf.IsPresent)
+                    {
+                        PreviewNuGetPackageActions(actions);
+                    }
+                    else
+                    {
+                        NuGetPackageManager.SetDirectInstall(identity, this);
+                        try
+                        {
+                            var targetProjects = actions.Select(action => action.Project).Distinct().ToList();
+                            await PackageManager.ExecuteNuGetProjectActionsAsync(targetProjects, actions, this, sourceCacheContext, CancellationToken.None);
+                        }
+                        finally
+                        {
+                            NuGetPackageManager.ClearDirectInstall(this);
+                        }
+
+                        RefreshUI(actions);
                     }
                 }
             }
