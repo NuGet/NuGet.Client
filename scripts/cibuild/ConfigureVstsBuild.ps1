@@ -133,7 +133,7 @@ else
 Write-Host "NuGet.Build.Localization Branch: $NuGetLocalizationRepoBranch"
 
 # update submodule NuGet.Build.Localization
-$updateOpts = 'pull', 'origin', $NuGetLocalizationRepoBranch
+$updateOpts = 'switch', '-d', "origin/$NuGetLocalizationRepoBranch", "-q"
 
 Write-Host "git update NuGet.Build.Localization at $NuGetLocalization"
 & git -C $NuGetLocalization $updateOpts 2>&1 | Write-Host
