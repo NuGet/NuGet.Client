@@ -75,6 +75,10 @@ namespace NuGet.PackageManagement.PowerShellCmdlets
         [Parameter(ParameterSetName = "All")]
         public SwitchParameter Reinstall { get; set; }
 
+        [Parameter]
+        [ValidateSet("Fail", "Run", "RunWithInit", "Skip")]
+        public PackageScriptBehavior PackageScripts { get; set; } = PackageScriptBehavior.Fail;
+
         private List<NuGetProject> _projects;
 
         public bool IsVersionEnum { get; set; }
@@ -82,6 +86,7 @@ namespace NuGet.PackageManagement.PowerShellCmdlets
         protected override void Preprocess()
         {
             base.Preprocess();
+            ExecutionContext.PackageScripts = PackageScripts;
             ParseUserInputForVersion();
             if (!_projectSpecified)
             {

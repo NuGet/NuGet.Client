@@ -65,7 +65,10 @@ namespace NuGetConsole.Host.PowerShell.Test
         }
 
         [Theory]
+        [InlineData("Install-Package")]
+        [InlineData("Update-Package")]
         [InlineData("Uninstall-Package")]
+        [InlineData("Sync-Package")]
         public void PackageScripts_ParameterHasExplicitChoicesAndRejectsInvalidInput(string command)
         {
             _componentModel.Setup(model => model.GetService<ISettings>()).Returns(NullSettings.Instance);
@@ -79,6 +82,18 @@ namespace NuGetConsole.Host.PowerShell.Test
             Assert.Equal(new[] { "Fail", "Run", "RunWithInit", "Skip" }, choices.Select(choice => choice.BaseObject));
             Assert.Throws<ParameterBindingException>(() => fixture.InvokeScript($"{command} Package -PackageScripts Invalid"));
             Assert.Throws<ParameterBindingException>(() => fixture.InvokeScript($"{command} Package -PackageScripts 99"));
+        }
+
+        [Theory]
+        [InlineData("Get-PackageInitScript")]
+        [InlineData("Import-PackageInitScript")]
+        public void PackageScripts_IsNotExposedByOtherCmdlets(string command)
+        {
+            using var fixture = new CmdletRunspaceFixture();
+
+            var hasParameter = fixture.InvokeScript($"(Get-Command {command}).Parameters.ContainsKey('PackageScripts')");
+
+            Assert.Equal(false, Assert.Single(hasParameter).BaseObject);
         }
 
         [Theory]
