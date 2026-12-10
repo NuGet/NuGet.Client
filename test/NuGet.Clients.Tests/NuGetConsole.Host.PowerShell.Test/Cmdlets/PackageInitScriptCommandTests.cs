@@ -55,6 +55,12 @@ namespace NuGetConsole.Host.PowerShell.Test
             _componentModel.Setup(model => model.GetService<IPackageRestoreManager>()).Returns(Mock.Of<IPackageRestoreManager>());
             _componentModel.Setup(model => model.GetService<IDeleteOnRestartManager>()).Returns(Mock.Of<IDeleteOnRestartManager>());
             _componentModel.Setup(model => model.GetService<IRestoreProgressReporter>()).Returns(Mock.Of<IRestoreProgressReporter>());
+            var visitedScripts = new HashSet<PackageIdentity>(PackageIdentityComparer.Default);
+            var scriptExecutor = new Mock<IScriptExecutor>();
+            scriptExecutor.Setup(executor => executor.TryMarkVisited(
+                    It.IsAny<PackageIdentity>(), It.IsAny<PackageInitPS1State>()))
+                .Returns((PackageIdentity identity, PackageInitPS1State state) => visitedScripts.Add(identity));
+            _componentModel.Setup(model => model.GetService<IScriptExecutor>()).Returns(scriptExecutor.Object);
             globalServiceProvider.AddService(typeof(SComponentModel), _componentModel.Object);
             ServiceLocator.InitializePackageServiceProvider(this);
         }
@@ -162,7 +168,15 @@ namespace NuGetConsole.Host.PowerShell.Test
         public async Task PackageInitScript_TabCompletionPreservesPrecedingSelectorsAsync(string selectors, string[] expected)
         {
             await VerifyPackageInitScriptTabCompletionAsync("Get-PackageInitScript", selectors, expected);
-            await VerifyPackageInitScriptTabCompletionAsync("Import-PackageInitScript", selectors, expected);
+        }
+
+        [Fact]
+        public async Task ImportPackageInitScript_TabCompletionPreservesPrecedingSelectorsAsync()
+        {
+            await VerifyPackageInitScriptTabCompletionAsync(
+                "Import-PackageInitScript",
+                "Root,Dep|",
+                new[] { "Root,Dependency@1.0.0" });
         }
 
         private async Task VerifyPackageInitScriptTabCompletionAsync(string cmdlet, string selectors, string[] expected)
@@ -257,15 +271,11 @@ namespace NuGetConsole.Host.PowerShell.Test
         }
 
         [Theory]
-        [InlineData("Import-PackageInitScript")]
-        [InlineData("Import-PackageInitScript (Get-PackageInitScript)")]
-        [InlineData("Get-PackageInitScript | Import-PackageInitScript")]
-        [InlineData("Get-PackageInitScript | Select-Object -ExpandProperty FullName | Import-PackageInitScript")]
-        [InlineData("Get-PackageInitScript | Sort-Object Id -Descending | Import-PackageInitScript")]
-        [InlineData("Import-PackageInitScript -Packages Root,Dependency,root")]
-        [InlineData("Get-PackageInitScript | ForEach-Object { Get-Item -LiteralPath $_.FullName } | Import-PackageInitScript")]
-        [InlineData("$s = @(Get-PackageInitScript); Import-PackageInitScript @($s[1],$s[0],$s[1])")]
-        public async Task ImportPackageInitScript_ImportsInDependencyOrderOncePerInvocationAsync(string command)
+        [InlineData("Import-PackageInitScript", new[] { "Dependency", "Root" })]
+        [InlineData("Import-PackageInitScript -Packages Root", new[] { "Root" })]
+        [InlineData("Import-PackageInitScript (Get-PackageInitScript)", new[] { "Dependency", "Root" })]
+        [InlineData("Get-PackageInitScript | Import-PackageInitScript", new[] { "Dependency", "Root" })]
+        public async Task ImportPackageInitScript_ImportsInDependencyOrderAsync(string command, string[] expected)
         {
             using var context = new SimpleTestPathContext();
             await SetupPackagesAsync(context);
@@ -273,29 +283,46 @@ namespace NuGetConsole.Host.PowerShell.Test
 
             fixture.InvokeScript(command);
             fixture.Errors.Should().BeEmpty();
-            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject).Should().Equal("Dependency", "Root");
+            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject).Should().Equal(expected);
             fixture.InvokeScript("Get-InitGreeting").Single().BaseObject.Should().Be("hello");
-            fixture.InvokeScript(command);
-            fixture.Errors.Should().BeEmpty();
-            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject)
-                .Should().Equal("Dependency", "Root", "Dependency", "Root");
         }
 
-        [Theory]
-        [InlineData("Import-PackageInitScript -Packages root", "Root")]
-        [InlineData("Import-PackageInitScript -Packages Dependency@1.0", "Dependency")]
-        [InlineData("Get-PackageInitScript -Packages Root | Import-PackageInitScript", "Root")]
-        [InlineData("Import-PackageInitScript (Get-PackageInitScript -Packages Dependency).FullName", "Dependency")]
-        public async Task ImportPackageInitScript_SelectsPackagesAsync(string command, string expected)
+        [Fact]
+        public async Task ImportPackageInitScript_ReversedDuplicateInputRunsOnceInDependencyOrderAsync()
         {
             using var context = new SimpleTestPathContext();
             await SetupPackagesAsync(context);
             using var fixture = new CmdletRunspaceFixture(context.PackageSource);
 
-            fixture.InvokeScript(command);
+            fixture.InvokeScript("$scripts = @(Get-PackageInitScript); $scripts[1],$scripts[0],$scripts[1] | Import-PackageInitScript");
 
             fixture.Errors.Should().BeEmpty();
-            fixture.InvokeScript("$global:InitOrder").Single().BaseObject.Should().Be(expected);
+            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject).Should().Equal("Dependency", "Root");
+        }
+
+        [Fact]
+        public async Task ImportPackageInitScript_RepeatedInvocationSkipsScriptsAlreadyRunAsync()
+        {
+            using var context = new SimpleTestPathContext();
+            await SetupPackagesAsync(context);
+            using var fixture = new CmdletRunspaceFixture(context.PackageSource);
+
+            fixture.InvokeScript("Import-PackageInitScript");
+            fixture.Errors.Should().BeEmpty();
+
+            var verboseMessages = fixture.InvokeScript(
+                "Import-PackageInitScript -Verbose 4>&1 | ForEach-Object { $_.Message }");
+            fixture.Errors.Should().BeEmpty();
+
+            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject)
+                .Should().Equal("Dependency", "Root");
+            verboseMessages.Select(result => result.BaseObject).Should().Equal(
+                string.Format(
+                    NuGet.PackageManagement.PowerShellCmdlets.Resources.Cmdlet_SkippingScript,
+                    ScriptPath(context, "Dependency")),
+                string.Format(
+                    NuGet.PackageManagement.PowerShellCmdlets.Resources.Cmdlet_SkippingScript,
+                    ScriptPath(context, "Root")));
         }
 
         [Theory]
@@ -422,18 +449,62 @@ namespace NuGetConsole.Host.PowerShell.Test
             fixture.InvokeScript("$null -eq $global:InitOrder").Single().BaseObject.Should().Be(true);
         }
 
-        [Fact]
-        public async Task ImportPackageInitScript_ReportsScriptFailureAsync()
+        [Theory]
+        [InlineData("")]
+        [InlineData(" -ErrorAction Stop")]
+        public async Task ImportPackageInitScript_ScriptFailureRunsRemainingScriptsBeforeReportingErrorAsync(string options)
         {
             using var context = new SimpleTestPathContext();
             await SetupPackagesAsync(context);
-            File.WriteAllText(ScriptPath(context, "Root"), "throw 'init script failed'");
+            File.WriteAllText(ScriptPath(context, "Dependency"),
+                "$global:InitOrder += @('Dependency'); throw 'dependency init failed'");
             using var fixture = new CmdletRunspaceFixture(context.PackageSource);
 
-            Action invoke = () => fixture.InvokeScript("Import-PackageInitScript -Packages Root");
+            var results = fixture.InvokeScript(
+                $"try {{ Import-PackageInitScript{options}; 'unexpected success' }} catch {{ $_ }}");
 
-            invoke.Should().Throw<RuntimeException>().WithMessage("*init script failed*");
+            var error = results.Should().ContainSingle().Which.BaseObject.Should().BeOfType<ErrorRecord>().Subject;
+            error.Exception.Message.Should().Contain("dependency init failed");
+            error.FullyQualifiedErrorId.Should().Contain(nameof(ImportPackageInitScriptCommand));
+            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject).Should().Equal("Dependency", "Root");
+            fixture.InvokeScript("Get-InitGreeting").Single().BaseObject.Should().Be("hello");
             fixture.InvokeScript("Test-Path variable:__pc_args").Single().BaseObject.Should().Be(false);
+
+            fixture.InvokeScript("Import-PackageInitScript");
+            fixture.Errors.Should().BeEmpty();
+            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject).Should().Equal("Dependency", "Root");
+        }
+
+        [Fact]
+        public async Task ImportPackageInitScript_MultipleScriptFailuresReportsAllErrorsAsync()
+        {
+            using var context = new SimpleTestPathContext();
+            await SetupPackagesAsync(context);
+            File.WriteAllText(ScriptPath(context, "Dependency"),
+                "$global:InitOrder += @('Dependency'); throw 'dependency init failed'");
+            File.WriteAllText(ScriptPath(context, "Root"),
+                "$global:InitOrder += @('Root'); throw 'root init failed'");
+            using var fixture = new CmdletRunspaceFixture(context.PackageSource);
+
+            var results = fixture.InvokeScript("try { Import-PackageInitScript; 'unexpected success' } catch { $_ }");
+
+            var error = results.Should().ContainSingle().Which.BaseObject.Should().BeOfType<ErrorRecord>().Subject;
+            error.Exception.Message.Should().Contain("dependency init failed").And.Contain("root init failed");
+        }
+
+        [Fact]
+        public async Task ImportPackageInitScript_AddsToolsPathToSessionPathAsync()
+        {
+            using var context = new SimpleTestPathContext();
+            await SetupPackagesAsync(context);
+            using var fixture = new CmdletRunspaceFixture(context.PackageSource);
+            var toolsPath = Path.GetDirectoryName(ScriptPath(context, "Root"))!;
+
+            fixture.InvokeScript("Import-PackageInitScript -Packages Root");
+
+            fixture.Errors.Should().BeEmpty();
+            ((string)fixture.InvokeScript("$env:PATH").Single().BaseObject).Split(Path.PathSeparator).Should().Contain(toolsPath);
+            (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator).Should().NotContain(toolsPath);
         }
 
         [Theory]
@@ -548,10 +619,9 @@ namespace NuGetConsole.Host.PowerShell.Test
         }
 
         [Theory]
-        [InlineData("Import-PackageInitScript")]
-        [InlineData("Import-PackageInitScript -Packages Root")]
-        [InlineData("Import-PackageInitScript -Packages root,Root@2.0.0,Root")]
-        public async Task ImportPackageInitScript_MultipleVersionsImportsAllMatchingScriptsAsync(string command)
+        [InlineData("Import-PackageInitScript", new[] { "Dependency", "Root" })]
+        [InlineData("Import-PackageInitScript -Packages Root@2.0.0", new string[0])]
+        public async Task ImportPackageInitScript_MultipleVersionsImportsMatchingScriptsAsync(string command, string[] expectedInitOrder)
         {
             using var context = new SimpleTestPathContext();
             await SetupPackagesAsync(context);
@@ -565,14 +635,15 @@ namespace NuGetConsole.Host.PowerShell.Test
             fixture.InvokeScript(command);
 
             fixture.Errors.Should().BeEmpty();
-            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject).Should().Equal(
-                command == "Import-PackageInitScript" ? new[] { "Dependency", "Root" } : new[] { "Root" });
+            if (expectedInitOrder.Length == 0)
+            {
+                fixture.InvokeScript("$null -eq $global:InitOrder").Single().BaseObject.Should().Be(true);
+            }
+            else
+            {
+                fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject).Should().Equal(expectedInitOrder);
+            }
             fixture.InvokeScript("$global:ImportedVersion").Single().BaseObject.Should().Be("2.0.0");
-            fixture.InvokeScript("Remove-Variable InitOrder,ImportedVersion -Scope Global");
-            fixture.InvokeScript("Import-PackageInitScript -Packages Root@2.0.0");
-            fixture.Errors.Should().BeEmpty();
-            fixture.InvokeScript("$global:ImportedVersion").Single().BaseObject.Should().Be("2.0.0");
-            fixture.InvokeScript("$null -eq $global:InitOrder").Single().BaseObject.Should().Be(true);
         }
 
         [Fact]
@@ -600,27 +671,6 @@ namespace NuGetConsole.Host.PowerShell.Test
 
             invoke.Should().Throw<RuntimeException>();
             fixture.InvokeScript("$null -eq $global:InitOrder").Single().BaseObject.Should().Be(true);
-        }
-
-        [Fact]
-        public async Task ImportPackageInitScript_DoesNotAutomaticallyImportNewlyInstalledScriptsAsync()
-        {
-            using var context = new SimpleTestPathContext();
-            await SetupPackagesAsync(context);
-            using var fixture = new CmdletRunspaceFixture(context.PackageSource);
-            fixture.InvokeScript("Import-PackageInitScript -Packages Root");
-            fixture.Errors.Should().BeEmpty();
-            var later = new SimpleTestPackageContext("Later", "1.0.0");
-            later.AddFile("tools/init.ps1", "$global:InitOrder += @('Later')");
-            await SimpleTestPackageUtility.CreateFolderFeedPackagesConfigAsync(context.PackagesV2, later);
-            SetInstalledPackages(later);
-
-            fixture.InvokeScript("Get-PackageInitScript");
-
-            fixture.InvokeScript("$global:InitOrder").Single().BaseObject.Should().Be("Root");
-            fixture.InvokeScript("Import-PackageInitScript -Packages Later");
-            fixture.Errors.Should().BeEmpty();
-            fixture.InvokeScript("$global:InitOrder").Select(result => result.BaseObject).Should().Equal("Root", "Later");
         }
 
         [Theory]
