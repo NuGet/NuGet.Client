@@ -112,7 +112,7 @@ namespace NuGet.Commands
             /// <summary>
             /// Gets or sets a <see cref="HashSet{T}" /> of all of the parent <see cref="LibraryRangeIndex" /> of this dependency graph item.
             /// </summary>
-            public HashSet<LibraryRangeIndex>? Parents { get; }
+            public HashSet<LibraryRangeIndex>? Parents { get; private set; }
 
             /// <summary>
             /// Gets an array containing the <see cref="LibraryRangeIndex" /> values of all parent dependency graph items and their parent up to the root.
@@ -123,6 +123,12 @@ namespace NuGet.Commands
             /// Gets or sets a <see cref="List{T}" /> of <see cref="HashSet{T}" /> containing <see cref="LibraryDependencyIndex" /> representing dependencies that should be suppressed under this item.
             /// </summary>
             public required List<HashSet<LibraryDependencyIndex>> Suppressions { get; init; }
+
+            public void AddParent(LibraryRangeIndex parent)
+            {
+                Parents ??= new HashSet<LibraryRangeIndex> { Path[Path.Length - 1] };
+                Parents.Add(parent);
+            }
 
             /// <summary>
             /// Gets the <see cref="LibraryDependencyIndex" /> of the dependency at the specified position.

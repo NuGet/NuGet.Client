@@ -2,6 +2,9 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -2791,6 +2794,1324 @@ namespace NuGet.Commands.FuncTest
             (var result, _) = await ValidateRestoreAlgorithmEquivalency(pathContext, P);
             result.LockFile.Targets.Should().HaveCount(1);
             result.LockFile.Targets[0].Libraries.Should().HaveCount(2);
+        }
+
+        // Project -> A -> D 1
+        //         -> B -> D 1
+        //              -> C -> D 2
+        // https://github.com/NuGet/Home/issues/15151
+        [Theory]
+        [InlineData(false, false, 1)]
+        [InlineData(false, true, 1)]
+        [InlineData(true, false, 1)]
+        [InlineData(true, true, 1)]
+        [InlineData(false, false, 3)]
+        [InlineData(false, true, 3)]
+        [InlineData(true, false, 3)]
+        [InlineData(true, true, 3)]
+        public async Task ResolverRegression_SharedDependency_PreservesBothParents(
+            bool reverseRoots, bool reverseChildren, int depth)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var d1 = new SimpleTestPackageContext("D", "1.0.0");
+            var d2 = new SimpleTestPackageContext("D", "2.0.0");
+            var c = new SimpleTestPackageContext("C", "1.0.0") { Dependencies = [d2] };
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = [d1] };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = reverseChildren ? [c, d1] : [d1, c]
+            };
+            var packages = new List<SimpleTestPackageContext> { a, b, c, d1, d2 };
+            SimpleTestPackageContext tail = c;
+            for (int level = 1; level < depth; level++)
+            {
+                var child = new SimpleTestPackageContext($"C{level}", "1.0.0") { Dependencies = [d2] };
+                tail.Dependencies = [child];
+                tail = child;
+                packages.Add(child);
+            }
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, packages.ToArray());
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1605);
+            legacy.LockFile.Targets.Single().Libraries.Single(l => l.Name == "D")
+                .Version.Should().Be(NuGetVersion.Parse("1.0.0"));
+            result.Success.Should().BeTrue();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1605);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "D")
+                .Version.Should().Be(NuGetVersion.Parse("1.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        public static IEnumerable<object[]> ResolverCycleRanges()
+        {
+            foreach (string version in new[] { "1.0.0", "2.0.0" })
+            {
+                foreach (string backEdge in new[] { "1.0.0", "[1.0.0]", "[1.0.0, 3.0.0)", "2.0.0" })
+                {
+                    yield return new object[] { version, backEdge };
+                }
+            }
+        }
+
+        // Project -> A -> B -> A (a different incoming range must not hide a cycle).
+        // https://github.com/NuGet/Home/issues/15150
+        [Theory]
+        [MemberData(nameof(ResolverCycleRanges))]
+        public async Task ResolverRegression_CycleWithDifferentRanges_ReportsNU1108(
+            string version, string backEdge)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", version)
+            {
+                Dependencies = [new SimpleTestPackageContext("B", "1.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("A", backEdge)]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, a, b);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0", dependencyName: "A", dependencyVersion: version);
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeFalse();
+            legacy.LogMessages.Should().Contain(m => m.Code == NuGetLogCode.NU1108);
+            result.Success.Should().BeFalse();
+            result.LogMessages.Should().Contain(m => m.Code == NuGetLogCode.NU1108);
+        }
+
+        // Project -> A -> B -> C 2; centrally managed C 1 is either direct or transitively pinned.
+        // https://github.com/NuGet/Home/issues/14737
+        // https://github.com/NuGet/Home/issues/15110
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, false)]
+        [InlineData(true, false, false)]
+        [InlineData(true, true, false)]
+        [InlineData(false, false, true)]
+        [InlineData(false, true, true)]
+        [InlineData(true, false, true)]
+        [InlineData(true, true, true)]
+        public async Task ResolverRegression_CentralDowngrade_DistinguishesDirectReferenceFromPin(
+            bool directReference, bool reverseRoots, bool deep)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var c1 = new SimpleTestPackageContext("C", "1.0.0");
+            var c2 = new SimpleTestPackageContext("C", "2.0.0");
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [c2] };
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = deep ? [b] : [c2] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, a, b, c1, c2);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            project.RestoreMetadata.CentralPackageVersionsEnabled = true;
+            project.RestoreMetadata.CentralPackageTransitivePinningEnabled = true;
+            var centralVersions = new Dictionary<string, CentralPackageVersion>();
+            foreach (string id in reverseRoots ? new[] { "C", "A" } : new[] { "A", "C" })
+            {
+                centralVersions.Add(id, new CentralPackageVersion(id, VersionRange.Parse("1.0.0")));
+                if (id == "A" || directReference)
+                {
+                    project.WithDependency(new LibraryDependency(
+                        new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package))
+                    {
+                        VersionCentrallyManaged = true
+                    });
+                }
+            }
+            project.TargetFrameworks[0] = new TargetFrameworkInformation(project.TargetFrameworks.Single())
+            {
+                CentralPackageVersions = centralVersions
+            };
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            NuGetLogCode expectedCode = directReference ? NuGetLogCode.NU1605 : NuGetLogCode.NU1109;
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(expectedCode);
+            result.LogMessages.Select(m => m.Code).Should().Equal(expectedCode);
+            result.LogMessages.Single().Level.Should().Be(directReference ? LogLevel.Warning : LogLevel.Error);
+            result.Success.Should().Be(directReference);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("1.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Project -> D 2, A 2 -> C 2 -> D 2
+        //         -> B 1 -> C [1,2), D [1,2), A [1,2)
+        // https://github.com/NuGet/Home/issues/14675
+        public static IEnumerable<object[]> ResolverConflictOrders()
+        {
+            foreach (string order in new[] { "D,A,B", "D,B,A", "A,D,B", "A,B,D", "B,D,A", "B,A,D" })
+            {
+                foreach (bool reverseChildren in new[] { false, true })
+                {
+                    foreach (string overrideKind in new[] { "None", "Direct", "Central" })
+                    {
+                        yield return new object[] { order, reverseChildren, overrideKind };
+                    }
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(ResolverConflictOrders))]
+        public async Task ResolverRegression_ConflictingIncomingRange_IsNotSkipped(
+            string rootOrder, bool reverseChildren, string overrideKind)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var d = new SimpleTestPackageContext("D", "2.0.0");
+            var c = new SimpleTestPackageContext("C", "2.0.0") { Dependencies = [d] };
+            var a = new SimpleTestPackageContext("A", "2.0.0") { Dependencies = [c] };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies =
+                [
+                    new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)"),
+                    new SimpleTestPackageContext("D", "[1.0.0, 2.0.0)"),
+                    new SimpleTestPackageContext("A", "[1.0.0, 2.0.0)")
+                ]
+            };
+            if (reverseChildren)
+            {
+                b.Dependencies.Reverse();
+            }
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, a, b, c, d);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in rootOrder.Split(','))
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse(id == "B" ? "1.0.0" : "2.0.0"),
+                        LibraryDependencyTarget.Package)));
+            }
+            if (overrideKind == "Direct")
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange("C", VersionRange.Parse("2.0.0"), LibraryDependencyTarget.Package)));
+            }
+            else if (overrideKind == "Central")
+            {
+                project.RestoreMetadata.CentralPackageVersionsEnabled = true;
+                project.RestoreMetadata.CentralPackageTransitivePinningEnabled = true;
+                var centralVersions = new Dictionary<string, CentralPackageVersion>();
+                foreach (string id in new[] { "A", "B", "C", "D" })
+                {
+                    centralVersions.Add(id, new CentralPackageVersion(id,
+                        VersionRange.Parse(id == "B" ? "1.0.0" : "2.0.0")));
+                }
+                project.TargetFrameworks[0] = new TargetFrameworkInformation(project.TargetFrameworks[0])
+                {
+                    Dependencies =
+                    [
+                        .. project.TargetFrameworks[0].Dependencies.Select(d =>
+                            new LibraryDependency(d) { VersionCentrallyManaged = true })
+                    ],
+                    CentralPackageVersions = centralVersions
+                };
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            bool overridden = overrideKind != "None";
+            legacy.Success.Should().Be(overridden);
+            result.Success.Should().Be(overridden);
+            result.LogMessages.Any(m => m.Code == NuGetLogCode.NU1107).Should().Be(!overridden);
+            result.LogMessages.Select(m => m.Code).Should().BeEquivalentTo(legacy.LogMessages.Select(m => m.Code));
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+        }
+
+        // Project -> A -> B [1,2); centrally pinned B 2 -> C 2.
+        // Pinning outside an upper bound must warn, not discard B and its dependencies.
+        // https://github.com/NuGet/Home/issues/14774
+        [Theory]
+        [InlineData("[1.0.0, 2.0.0)", true)]
+        [InlineData("[1.0.0, 2.0.0]", false)]
+        [InlineData("(,2.0.0)", true)]
+        public async Task ResolverRegression_PinOutsideUpperBound_PreservesPinnedPackageAndChildren(
+            string requestedRange, bool warning)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("B", requestedRange)]
+            };
+            var b1 = new SimpleTestPackageContext("B", "1.0.0");
+            var c = new SimpleTestPackageContext("C", "2.0.0");
+            var b2 = new SimpleTestPackageContext("B", "2.0.0") { Dependencies = [c] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, a, b1, b2, c);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec(
+                "Project", pathContext.SolutionRoot, """
+                {
+                  "restore": {
+                    "centralPackageVersionsManagementEnabled": true,
+                    "CentralPackageTransitivePinningEnabled": true
+                  },
+                  "frameworks": {
+                    "net10.0": {
+                      "dependencies": {
+                        "A": { "version": "1.0.0", "target": "Package", "versionCentrallyManaged": true }
+                      },
+                      "centralPackageVersions": { "A": "1.0.0", "B": "2.0.0" }
+                    }
+                  }
+                }
+                """);
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+
+            result.Success.Should().BeTrue();
+            result.LogMessages.Select(m => m.Code).Should().BeEquivalentTo(
+                warning ? new[] { NuGetLogCode.NU1608 } : []);
+            result.LockFile.Targets.Single().Libraries.Select(l => $"{l.Name}/{l.Version}")
+                .Should().BeEquivalentTo("A/1.0.0", "B/2.0.0", "C/2.0.0");
+            // Legacy incorrectly reports NU1109 for an upper-only range.
+            if (VersionRange.Parse(requestedRange).MinVersion != null)
+            {
+                RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+                ValidateRestoreResults(result, legacy);
+            }
+        }
+
+        // Root -> Intermediate -> B (project) -> C (PrivateAssets=All).
+        //      -> A (package) -> B (package) -> C.
+        // The central version for B must not promote the project's private C.
+        // https://github.com/NuGet/Home/issues/14673
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_PinnedPackageResolvedAsProject_PreservesPrivateAssets(bool publicPath)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var c = new SimpleTestPackageContext("C", "1.0.0");
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [c] };
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = [b] };
+            if (publicPath)
+            {
+                a.Dependencies.Add(c);
+            }
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, a, b, c);
+            PackageSpec root = ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec(
+                "Root", pathContext.SolutionRoot, """
+                {
+                  "restore": {
+                    "centralPackageVersionsManagementEnabled": true,
+                    "CentralPackageTransitivePinningEnabled": true
+                  },
+                  "frameworks": {
+                    "net10.0": {
+                      "dependencies": {
+                        "A": { "version": "1.0.0", "target": "Package", "versionCentrallyManaged": true }
+                      },
+                      "centralPackageVersions": { "A": "1.0.0", "B": "1.0.0", "C": "1.0.0" }
+                    }
+                  }
+                }
+                """);
+            PackageSpec projectB = ProjectTestHelpers.GetPackageSpec(
+                "B", pathContext.SolutionRoot, framework: "net10.0");
+            projectB.WithDependency(new LibraryDependency(
+                new LibraryRange("C", VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package))
+            {
+                SuppressParent = LibraryIncludeFlags.All
+            });
+            PackageSpec intermediate = ProjectTestHelpers.GetPackageSpec(
+                "Intermediate", pathContext.SolutionRoot, framework: "net10.0").WithTestProjectReference(projectB);
+            root = root.WithTestProjectReference(intermediate);
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, intermediate, projectB);
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets.Single().Libraries.Any(l => l.Name == "C").Should().Be(publicPath);
+            result.LockFile.Targets.Single().Libraries.Should().Contain(l => l.Name == "B" && l.Type == "project");
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "B").Dependencies.Should().BeEmpty();
+
+            RestoreResult definingProject = await RunResolverRegressionAsync(pathContext, useLegacy: false, projectB);
+            definingProject.Success.Should().BeTrue();
+            definingProject.LockFile.Targets.Single().Libraries.Should().Contain(l => l.Name == "C");
+        }
+
+        // Project -> A -> B; Project -> C -> B. B -> C closes a cycle across the shared paths.
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task ResolverRegression_SharedPaths_DistinguishesCyclesFromDiamonds(bool reverseRoots, bool cycle)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var b = new SimpleTestPackageContext("B", "1.0.0");
+            if (cycle)
+            {
+                b.Dependencies.Add(new SimpleTestPackageContext("C", "1.0.0"));
+            }
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = [b] };
+            var c = new SimpleTestPackageContext("C", "1.0.0") { Dependencies = [b] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, a, b, c);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "C", "A" } : new[] { "A", "C" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().Be(!cycle);
+            result.Success.Should().Be(!cycle);
+            result.LogMessages.Any(m => m.Code == NuGetLogCode.NU1108).Should().Be(cycle);
+            if (!cycle)
+            {
+                result.LogMessages.Should().BeEmpty();
+                ValidateRestoreResults(result, legacy);
+            }
+        }
+
+        // Project -> A -> C 2, B -> C [1,2) is a cousin conflict.
+        // Project -> A -> C 2, A -> B -> C [1,2) is an intentional nearer override.
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task ResolverRegression_UpperBoundConflict_RespectsNearerOverride(bool nearer, bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var c1 = new SimpleTestPackageContext("C", "1.0.0");
+            var c2 = new SimpleTestPackageContext("C", "2.0.0");
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = [c2] };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)")]
+            };
+            if (nearer)
+            {
+                a.Dependencies.Add(b);
+                if (reverseRoots)
+                {
+                    a.Dependencies.Reverse();
+                }
+            }
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, a, b, c1, c2);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in nearer ? new[] { "A" } : reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            result.Success.Should().Be(nearer);
+            result.LogMessages.Any(m => m.Code == NuGetLogCode.NU1107).Should().Be(!nearer);
+            result.LogMessages.Select(m => m.Code).Should().BeEquivalentTo(legacy.LogMessages.Select(m => m.Code));
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+        }
+
+        // Root -> A -> {C 2, X}, Root -> B -> X, X -> C [1,2).
+        // X's path through A has a nearer C declaration, but the path through B still conflicts.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SharedPathConflict_IsNotMissed(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "2.0.0"), new SimpleTestPackageContext("X", "1.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("X", "1.0.0")]
+            };
+            var x = new SimpleTestPackageContext("X", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)")]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                a,
+                b,
+                x,
+                new SimpleTestPackageContext("C", "1.0.0"),
+                new SimpleTestPackageContext("C", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            result.Success.Should().BeFalse();
+            result.LogMessages.Select(m => m.Code).Should().Contain(NuGetLogCode.NU1107);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            legacy.Success.Should().BeFalse();
+            legacy.LogMessages.Select(m => m.Code).Should().Contain(NuGetLogCode.NU1107);
+            legacy.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+        }
+
+        // Root -> A -> C 2, Root -> B -> {C 1, D}, D -> C [1,2).
+        // B's nearer declaration of C overrides the range from D.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_MixedRangeNearerDeclaration_IsNotConflict(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "2.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "1.0.0"), new SimpleTestPackageContext("D", "1.0.0")]
+            };
+            var d = new SimpleTestPackageContext("D", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)")]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                a,
+                b,
+                d,
+                new SimpleTestPackageContext("C", "1.0.0"),
+                new SimpleTestPackageContext("C", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            result.Success.Should().BeTrue();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1608);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> A -> {D 1, S}, Root -> B -> S, S -> D 2.
+        // S must be expanded for B's path as well, where A's nearer D declaration does not override S's range.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SharedDependency_PreservesDistinctOverrideContexts(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("D", "1.0.0"), new SimpleTestPackageContext("S", "1.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("S", "1.0.0")]
+            };
+            var s = new SimpleTestPackageContext("S", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("D", "2.0.0")]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                a,
+                b,
+                s,
+                new SimpleTestPackageContext("D", "1.0.0"),
+                new SimpleTestPackageContext("D", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec(
+                "Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "D")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> A -> C 2
+        //      -> P (project) -> B -> C [1,2)
+        //                     -> C 1 (PrivateAssets=All)
+        // P's private C is nearer to B's C than A's C, so B's range is overridden rather than a conflict.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_InheritedPrivateAssetsOverride_IsNotConflict(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = [new SimpleTestPackageContext("C", "2.0.0")] };
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, a, b, new SimpleTestPackageContext("C", "1.0.0"), new SimpleTestPackageContext("C", "2.0.0"));
+            PackageSpec p = ProjectTestHelpers.GetPackageSpec("P", pathContext.SolutionRoot, framework: "net10.0");
+            p.WithDependency(new LibraryDependency(new LibraryRange("B", VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            p.WithDependency(new LibraryDependency(new LibraryRange("C", VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package))
+            {
+                SuppressParent = LibraryIncludeFlags.All
+            });
+            PackageSpec root = ProjectTestHelpers.GetPackageSpec("Root", pathContext.SolutionRoot, framework: "net10.0");
+            LibraryDependency referenceA = new(new LibraryRange("A", VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package));
+            if (reverseRoots)
+            {
+                root = root.WithTestProjectReference(p);
+                root.WithDependency(referenceA);
+            }
+            else
+            {
+                root.WithDependency(referenceA);
+                root = root.WithTestProjectReference(p);
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, p);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, p);
+
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1608);
+            result.Success.Should().BeTrue();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1608);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> A -> B -> A, Root -> B: Root's B is nearer than A's B, so A -> B is never walked.
+        // Root -> X -> A -> B -> A, X -> B: X's B is nearer than A's B, so A -> B is never walked.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_CycleEdgeOverriddenByNearerReference_IsNotCycle(bool nested)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = [new SimpleTestPackageContext("B", "1.0.0")] };
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [new SimpleTestPackageContext("A", "1.0.0")] };
+            var x = new SimpleTestPackageContext("X", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("A", "1.0.0"), new SimpleTestPackageContext("B", "1.0.0")]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, a, b, x);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in nested ? new[] { "X" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Should().BeEmpty();
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> A -> X <-> Y, A -> Y
+        //      -> B -> C -> D -> X
+        // A declares both X and Y, so the cycle is eclipsed on the shortest path through A,
+        // but the longer path through B still walks X -> Y -> X.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_CycleReachableOnlyThroughLongerPath_IsCycle(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("X", "1.0.0"), new SimpleTestPackageContext("Y", "1.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [new SimpleTestPackageContext("C", "1.0.0")] };
+            var c = new SimpleTestPackageContext("C", "1.0.0") { Dependencies = [new SimpleTestPackageContext("D", "1.0.0")] };
+            var d = new SimpleTestPackageContext("D", "1.0.0") { Dependencies = [new SimpleTestPackageContext("X", "1.0.0")] };
+            var x = new SimpleTestPackageContext("X", "1.0.0") { Dependencies = [new SimpleTestPackageContext("Y", "1.0.0")] };
+            var y = new SimpleTestPackageContext("Y", "1.0.0") { Dependencies = [new SimpleTestPackageContext("X", "1.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, a, b, c, d, x, y);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeFalse();
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1108);
+            result.Success.Should().BeFalse();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1108);
+        }
+
+        // Root -> B 2 -> D 1 -> E 3
+        //             -> E 1
+        //      -> C 2 -> E 2
+        // B declares E, which eclipses D's E 3 even though B's E 1 loses to its cousin E 2.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_DependencyEclipsedByDeclarationOfLosingVersion_IsNotChosenOrDowngraded(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var b = new SimpleTestPackageContext("B", "2.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("D", "1.0.0"), new SimpleTestPackageContext("E", "1.0.0")]
+            };
+            var c = new SimpleTestPackageContext("C", "2.0.0") { Dependencies = [new SimpleTestPackageContext("E", "2.0.0")] };
+            var d = new SimpleTestPackageContext("D", "1.0.0") { Dependencies = [new SimpleTestPackageContext("E", "3.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                b,
+                c,
+                d,
+                new SimpleTestPackageContext("E", "1.0.0"),
+                new SimpleTestPackageContext("E", "2.0.0"),
+                new SimpleTestPackageContext("E", "3.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "C", "B" } : new[] { "B", "C" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("2.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Should().BeEmpty();
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "E").Version.Should().Be(new NuGetVersion("2.0.0"));
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "E").Version.Should().Be(new NuGetVersion("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> C 2
+        //      -> X -> C 1
+        //        X -> A -> C 3
+        // X's C 1 is eclipsed by the root's C 2, so A's C 3 is downgraded by the root's C 2.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_DowngradeBelowEclipsedDeclaration_ReportsDowngradeToFarthestDeclaration(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var x = new SimpleTestPackageContext("X", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "1.0.0"), new SimpleTestPackageContext("A", "1.0.0")]
+            };
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = [new SimpleTestPackageContext("C", "3.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                x,
+                a,
+                new SimpleTestPackageContext("C", "1.0.0"),
+                new SimpleTestPackageContext("C", "2.0.0"),
+                new SimpleTestPackageContext("C", "3.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach ((string id, string version) in reverseRoots ? new[] { ("X", "1.0.0"), ("C", "2.0.0") } : new[] { ("C", "2.0.0"), ("X", "1.0.0") })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse(version), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1605);
+            legacy.LogMessages[0].Message.Should().Contain("C from 3.0.0 to 2.0.0");
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1605);
+            result.LogMessages[0].Message.Should().Contain("C from 3.0.0 to 2.0.0");
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> D 2 -> E [1,2)
+        //      -> C 2 -> E 1 -> G 2
+        //        C 2 -> G 1
+        // Both ranges for E select E 1, and the path through D walks E's G 2 without C eclipsing it.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SameVersionSelectedByDifferentRanges_WalksEveryPath(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var d = new SimpleTestPackageContext("D", "2.0.0") { Dependencies = [new SimpleTestPackageContext("E", "[1.0.0, 2.0.0)")] };
+            var c = new SimpleTestPackageContext("C", "2.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("E", "1.0.0"), new SimpleTestPackageContext("G", "1.0.0")]
+            };
+            var e = new SimpleTestPackageContext("E", "1.0.0") { Dependencies = [new SimpleTestPackageContext("G", "2.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, d, c, e, new SimpleTestPackageContext("G", "1.0.0"), new SimpleTestPackageContext("G", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "C", "D" } : new[] { "D", "C" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("2.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Should().BeEmpty();
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "G").Version.Should().Be(new NuGetVersion("2.0.0"));
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "G").Version.Should().Be(new NuGetVersion("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> B 2 -> D 1 -> B [1,2) (cycle)
+        //                D 1 -> C 2 -> D [1,2) (cycle)
+        // Every cycle is reported as an error, so D's range for B does not also produce NU1608 regardless of which cycle is found first.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_MultipleCycles_DoNotReportUpperBoundWarnings(bool reverseDependencies)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var b = new SimpleTestPackageContext("B", "2.0.0") { Dependencies = [new SimpleTestPackageContext("D", "1.0.0")] };
+            var bRange = new SimpleTestPackageContext("B", "[1.0.0, 2.0.0)");
+            var c = new SimpleTestPackageContext("C", "2.0.0") { Dependencies = [new SimpleTestPackageContext("D", "[1.0.0, 2.0.0)")] };
+            var d = new SimpleTestPackageContext("D", "1.0.0")
+            {
+                Dependencies = reverseDependencies ? [new SimpleTestPackageContext("C", "2.0.0"), bRange] : [bRange, new SimpleTestPackageContext("C", "2.0.0")]
+            };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, b, c, d);
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            project.WithDependency(new LibraryDependency(new LibraryRange("B", VersionRange.Parse("2.0.0"), LibraryDependencyTarget.Package)));
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeFalse();
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1108);
+            result.Success.Should().BeFalse();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1108);
+        }
+
+        // Root -> A -> D 1
+        //        A -> S -> X -> D 2
+        //      -> B -> E 1 -> S
+        //      -> F -> G -> E 2
+        // E 1 is evicted by E 2, so the path through E 1 to S must not be requeued and D 2 stays eclipsed by A's D 1.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_AlternatePathThroughEvictedItem_IsNotRequeued(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("D", "1.0.0"), new SimpleTestPackageContext("S", "1.0.0")]
+            };
+            var s = new SimpleTestPackageContext("S", "1.0.0") { Dependencies = [new SimpleTestPackageContext("X", "1.0.0")] };
+            var x = new SimpleTestPackageContext("X", "1.0.0") { Dependencies = [new SimpleTestPackageContext("D", "2.0.0")] };
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [new SimpleTestPackageContext("E", "1.0.0")] };
+            var e1 = new SimpleTestPackageContext("E", "1.0.0") { Dependencies = [new SimpleTestPackageContext("S", "1.0.0")] };
+            var f = new SimpleTestPackageContext("F", "1.0.0") { Dependencies = [new SimpleTestPackageContext("G", "1.0.0")] };
+            var g = new SimpleTestPackageContext("G", "1.0.0") { Dependencies = [new SimpleTestPackageContext("E", "2.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                a,
+                s,
+                x,
+                b,
+                e1,
+                f,
+                g,
+                new SimpleTestPackageContext("D", "1.0.0"),
+                new SimpleTestPackageContext("D", "2.0.0"),
+                new SimpleTestPackageContext("E", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "F", "B", "A" } : new[] { "A", "B", "F" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1605);
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "D").Version.Should().Be(new NuGetVersion("1.0.0"));
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "E").Version.Should().Be(new NuGetVersion("2.0.0"));
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1605);
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "D").Version.Should().Be(new NuGetVersion("1.0.0"));
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "E").Version.Should().Be(new NuGetVersion("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> A -> X 1
+        //        A -> E 1 -> X 2
+        //      -> B -> C -> D -> E 1
+        // A's X 1 eclipses E's X 2 only on the path through A; the longer path through B is found after X 2 was skipped, so X 2 must still be walked under it.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_AlternatePathFoundAfterSkip_RequeuesSkippedItem(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("X", "1.0.0"), new SimpleTestPackageContext("E", "1.0.0")]
+            };
+            var e = new SimpleTestPackageContext("E", "1.0.0") { Dependencies = [new SimpleTestPackageContext("X", "2.0.0")] };
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [new SimpleTestPackageContext("C", "1.0.0")] };
+            var c = new SimpleTestPackageContext("C", "1.0.0") { Dependencies = [new SimpleTestPackageContext("D", "1.0.0")] };
+            var d = new SimpleTestPackageContext("D", "1.0.0") { Dependencies = [new SimpleTestPackageContext("E", "1.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, a, e, b, c, d, new SimpleTestPackageContext("X", "1.0.0"), new SimpleTestPackageContext("X", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Should().BeEmpty();
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "X").Version.Should().Be(new NuGetVersion("2.0.0"));
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "X").Version.Should().Be(new NuGetVersion("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> Z -> X
+        //        Z -> I 2
+        //      -> W -> X
+        // X -> M1 -> P -> I 4
+        //   M1 -> I 3
+        // X -> M2 -> P
+        // Z's I 2 eclipses I 4 only below Z, and M1's I 3 eclipses it only through M1, so the path W/X/M2/P must still be walked even though another copy of I 4 was queued under W through M1.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SkippedItemReachedThroughDifferentChildren_IsRequeuedForEachChild(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var z = new SimpleTestPackageContext("Z", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("X", "1.0.0"), new SimpleTestPackageContext("I", "2.0.0")]
+            };
+            var w = new SimpleTestPackageContext("W", "1.0.0") { Dependencies = [new SimpleTestPackageContext("X", "1.0.0")] };
+            var x = new SimpleTestPackageContext("X", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("M1", "1.0.0"), new SimpleTestPackageContext("M2", "1.0.0")]
+            };
+            var m1 = new SimpleTestPackageContext("M1", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("P", "1.0.0"), new SimpleTestPackageContext("I", "3.0.0")]
+            };
+            var m2 = new SimpleTestPackageContext("M2", "1.0.0") { Dependencies = [new SimpleTestPackageContext("P", "1.0.0")] };
+            var p = new SimpleTestPackageContext("P", "1.0.0") { Dependencies = [new SimpleTestPackageContext("I", "4.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                z,
+                w,
+                x,
+                m1,
+                m2,
+                p,
+                new SimpleTestPackageContext("I", "2.0.0"),
+                new SimpleTestPackageContext("I", "3.0.0"),
+                new SimpleTestPackageContext("I", "4.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "W", "Z" } : new[] { "Z", "W" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Should().BeEmpty();
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "I").Version.Should().Be(new NuGetVersion("4.0.0"));
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "I").Version.Should().Be(new NuGetVersion("4.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> B -> X 2 -> D 2
+        //        B -> D 1
+        //      -> A -> X 1
+        //        A -> Y -> X 2
+        // A's X 1 eclipses Y's X 2, so the path through A is not an alternate path for X 2 and D 2 stays downgraded by B's D 1.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_EclipsedPathToResolvedItem_IsNotUsedToRequeueChildren(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("X", "2.0.0"), new SimpleTestPackageContext("D", "1.0.0")]
+            };
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("X", "1.0.0"), new SimpleTestPackageContext("Y", "1.0.0")]
+            };
+            var y = new SimpleTestPackageContext("Y", "1.0.0") { Dependencies = [new SimpleTestPackageContext("X", "2.0.0")] };
+            var x2 = new SimpleTestPackageContext("X", "2.0.0") { Dependencies = [new SimpleTestPackageContext("D", "2.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                b,
+                a,
+                y,
+                x2,
+                new SimpleTestPackageContext("X", "1.0.0"),
+                new SimpleTestPackageContext("D", "1.0.0"),
+                new SimpleTestPackageContext("D", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "A", "B" } : new[] { "B", "A" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1605);
+            legacy.LogMessages[0].Message.Should().Contain("D from 2.0.0 to 1.0.0");
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "D").Version.Should().Be(new NuGetVersion("1.0.0"));
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "X").Version.Should().Be(new NuGetVersion("2.0.0"));
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1605);
+            result.LogMessages[0].Message.Should().Contain("D from 2.0.0 to 1.0.0");
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "D").Version.Should().Be(new NuGetVersion("1.0.0"));
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "X").Version.Should().Be(new NuGetVersion("2.0.0"));
+        }
+
+        // Root -> A -> Y 1.0
+        //        A -> X -> N -> M1 -> P -> Y 2.0
+        //                      M1 -> Y 1.5
+        //                 N -> M2 -> P
+        //      -> Z -> X
+        // Under A, the copies of Y below X are eclipsed by A's Y 1.0, so they must not be recorded as skipped items that block the copies reached through Z.
+        // Through Z, M1's Y 1.5 and M2's P -> Y 2.0 are cousins, so Y 2.0 is selected.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SkippedItemAboveNearerEclipse_DoesNotBlockOtherPaths(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("Y", "1.0.0"), new SimpleTestPackageContext("X", "1.0.0")]
+            };
+            var z = new SimpleTestPackageContext("Z", "1.0.0") { Dependencies = [new SimpleTestPackageContext("X", "1.0.0")] };
+            var x = new SimpleTestPackageContext("X", "1.0.0") { Dependencies = [new SimpleTestPackageContext("N", "1.0.0")] };
+            var n = new SimpleTestPackageContext("N", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("M1", "1.0.0"), new SimpleTestPackageContext("M2", "1.0.0")]
+            };
+            var m1 = new SimpleTestPackageContext("M1", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("P", "1.0.0"), new SimpleTestPackageContext("Y", "1.5.0")]
+            };
+            var m2 = new SimpleTestPackageContext("M2", "1.0.0") { Dependencies = [new SimpleTestPackageContext("P", "1.0.0")] };
+            var p = new SimpleTestPackageContext("P", "1.0.0") { Dependencies = [new SimpleTestPackageContext("Y", "2.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                a,
+                z,
+                x,
+                n,
+                m1,
+                m2,
+                p,
+                new SimpleTestPackageContext("Y", "1.0.0"),
+                new SimpleTestPackageContext("Y", "1.5.0"),
+                new SimpleTestPackageContext("Y", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "Z", "A" } : new[] { "A", "Z" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeTrue();
+            legacy.LockFile.Targets[0].Libraries.Single(l => l.Name == "Y").Version.Should().Be(new NuGetVersion("2.0.0"));
+            result.Success.Should().BeTrue();
+            result.LockFile.Targets[0].Libraries.Single(l => l.Name == "Y").Version.Should().Be(new NuGetVersion("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> A -> C 2
+        //        A -> X -> C [1,2)
+        //      -> B -> X
+        // A's C overrides X's range only on the path through A; the path through B is still a conflict.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SharedDependencyWithOverrideOnOnePath_ReportsConflict(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "2.0.0"), new SimpleTestPackageContext("X", "1.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [new SimpleTestPackageContext("X", "1.0.0")] };
+            var x = new SimpleTestPackageContext("X", "1.0.0") { Dependencies = [new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, a, b, x, new SimpleTestPackageContext("C", "1.0.0"), new SimpleTestPackageContext("C", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeFalse();
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1107);
+            result.Success.Should().BeFalse();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1107);
+        }
+
+        // Root -> A -> C 2
+        //      -> B -> C 1
+        //        B -> D -> C [1,2)
+        // B's C 1 is nearer to D's C, so D's range is overridden even though a cousin selected C 2.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_NearerOverrideWithDifferentRange_IsNotConflict(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0") { Dependencies = [new SimpleTestPackageContext("C", "2.0.0")] };
+            var b = new SimpleTestPackageContext("B", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("C", "1.0.0"), new SimpleTestPackageContext("D", "1.0.0")]
+            };
+            var d = new SimpleTestPackageContext("D", "1.0.0") { Dependencies = [new SimpleTestPackageContext("C", "[1.0.0, 2.0.0)")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, a, b, d, new SimpleTestPackageContext("C", "1.0.0"), new SimpleTestPackageContext("C", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1608);
+            result.Success.Should().BeTrue();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1608);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> A -> D 1
+        //        A -> S -> D 2
+        //      -> B -> S
+        // A's D 1 overrides S's D 2 only under A; under B, S's D 2 is a cousin of A's D 1 and wins.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_SharedDependencyInDifferentOverrideContexts_SelectsCousinVersion(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var a = new SimpleTestPackageContext("A", "1.0.0")
+            {
+                Dependencies = [new SimpleTestPackageContext("D", "1.0.0"), new SimpleTestPackageContext("S", "1.0.0")]
+            };
+            var b = new SimpleTestPackageContext("B", "1.0.0") { Dependencies = [new SimpleTestPackageContext("S", "1.0.0")] };
+            var s = new SimpleTestPackageContext("S", "1.0.0") { Dependencies = [new SimpleTestPackageContext("D", "2.0.0")] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource, a, b, s, new SimpleTestPackageContext("D", "1.0.0"), new SimpleTestPackageContext("D", "2.0.0"));
+            PackageSpec project = ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in reverseRoots ? new[] { "B", "A" } : new[] { "A", "B" })
+            {
+                project.WithDependency(new LibraryDependency(new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            legacy.LogMessages.Should().BeEmpty();
+            legacy.LockFile.Targets.Single().Libraries.Single(l => l.Name == "D")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "D")
+                .Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Repeated diamonds must be processed as a graph, not expanded into an exponential tree.
+        // https://github.com/NuGet/Home/issues/14025
+        // https://github.com/NuGet/Home/issues/14147
+        [Theory]
+        [InlineData(6, false)]
+        [InlineData(10, false)]
+        [InlineData(10, true)]
+        public async Task ResolverRegression_RepeatedDiamonds_QueuesBoundedWork(int depth, bool multipleGraphs)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var packages = new List<SimpleTestPackageContext>();
+            for (int level = 0; level < depth; level++)
+            {
+                foreach (string side in new[] { "A", "B" })
+                {
+                    var package = new SimpleTestPackageContext($"{side}{level}", "1.0.0");
+                    if (level + 1 < depth)
+                    {
+                        package.Dependencies.Add(new SimpleTestPackageContext($"A{level + 1}", "1.0.0"));
+                        package.Dependencies.Add(new SimpleTestPackageContext($"B{level + 1}", "1.0.0"));
+                    }
+                    packages.Add(package);
+                }
+            }
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, packages.ToArray());
+            PackageSpec project = multipleGraphs
+                ? ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec(
+                    "Project", pathContext.SolutionRoot, """
+                    {
+                      "runtimes": { "win-x64": {} },
+                      "frameworks": { "net10.0": {}, "net472": {} }
+                    }
+                    """)
+                : ProjectTestHelpers.GetPackageSpec("Project", pathContext.SolutionRoot, framework: "net10.0");
+            foreach (string id in new[] { "A0", "B0" })
+            {
+                project.WithDependency(new LibraryDependency(
+                    new LibraryRange(id, VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)));
+            }
+            using var listener = new ResolverWorkListener();
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
+
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets.Should().HaveCount(multipleGraphs ? 4 : 1);
+            foreach (LockFileTarget target in result.LockFile.Targets)
+            {
+                target.Libraries.Should().HaveCount(2 * depth);
+            }
+            EventWrittenEventArgs[] completed = listener.Completed.Where(e => Equals(e.Payload![0], project.FilePath)).ToArray();
+            completed.Should().HaveCount(result.LockFile.Targets.Count);
+            foreach (EventWrittenEventArgs graph in completed)
+            {
+                ((int)graph.Payload![4]!).Should().BeLessThanOrEqualTo(8 * depth);
+            }
+        }
+
+        // Project -> Intermediate -> B (package only) -> C 2
+        //                         -> Deeper -> B (project 2.0.0) -> C 1
+        // https://github.com/NuGet/Home/issues/13889
+        [Theory]
+        [InlineData("0.9.0")]
+        [InlineData("3.0.0")]
+        public async Task ResolverRegression_CloserPackageAndDeeperProject_MatchesLegacy(string packageVersion)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var c1 = new SimpleTestPackageContext("C", "1.0.0");
+            var c2 = new SimpleTestPackageContext("C", "2.0.0");
+            var b = new SimpleTestPackageContext("B", packageVersion) { Dependencies = [c2] };
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, b, c1, c2);
+            PackageSpec projectB = ProjectTestHelpers.GetPackageSpec(
+                "B", pathContext.SolutionRoot, framework: "net10.0", dependencyName: "C", dependencyVersion: "1.0.0");
+            projectB.Version = NuGetVersion.Parse("2.0.0");
+            PackageSpec deeper = ProjectTestHelpers.GetPackageSpec(
+                "Deeper", pathContext.SolutionRoot, framework: "net10.0").WithTestProjectReference(projectB);
+            PackageSpec intermediate = ProjectTestHelpers.GetPackageSpec(
+                "Intermediate", pathContext.SolutionRoot, framework: "net10.0")
+                .WithDependency(new LibraryDependency(new LibraryRange("B", VersionRange.Parse(packageVersion), LibraryDependencyTarget.Package)))
+                .WithTestProjectReference(deeper);
+            PackageSpec root = ProjectTestHelpers.GetPackageSpec(
+                "Root", pathContext.SolutionRoot, framework: "net10.0").WithTestProjectReference(intermediate);
+
+            intermediate.TargetFrameworks.Single().Dependencies.Single().LibraryRange.TypeConstraint
+                .Should().Be(LibraryDependencyTarget.Package, "the scenario requires a package-only reference to B");
+
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, intermediate, deeper, projectB);
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, intermediate, deeper, projectB);
+
+            string expectedBType = packageVersion == "0.9.0" ? "project" : "package";
+            NuGetVersion expectedCVersion = packageVersion == "0.9.0"
+                ? NuGetVersion.Parse("1.0.0")
+                : NuGetVersion.Parse("2.0.0");
+            result.LockFile.Targets.Single().Libraries.Should().Contain(l => l.Name == "B" && l.Type == expectedBType);
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C").Version.Should().Be(expectedCVersion);
+            result.LogMessages.Select(m => m.Code).Should().Equal(legacy.LogMessages.Select(m => m.Code));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        private sealed class ResolverWorkListener : EventListener
+        {
+            public ConcurrentQueue<EventWrittenEventArgs> Completed { get; } = new();
+
+            protected override void OnEventSourceCreated(EventSource eventSource)
+            {
+                if (eventSource.Name == "Microsoft-NuGet-Commands")
+                {
+                    EnableEvents(eventSource, EventLevel.Informational);
+                }
+            }
+
+            protected override void OnEventWritten(EventWrittenEventArgs eventData)
+            {
+                if (eventData.EventId == 22)
+                {
+                    Completed.Enqueue(eventData);
+                }
+            }
+        }
+
+        private static Task<RestoreResult> RunResolverRegressionAsync(
+            SimpleTestPathContext pathContext, bool useLegacy, params PackageSpec[] projects)
+        {
+            PackageSpec[] inputs = projects.Select(p => p.Clone()).ToArray();
+            foreach (PackageSpec project in inputs)
+            {
+                project.RestoreMetadata.UseLegacyDependencyResolver = useLegacy;
+            }
+
+            var logger = new TestLogger();
+            return new RestoreCommand(ProjectTestHelpers.CreateRestoreRequest(pathContext, logger, inputs)).ExecuteAsync();
         }
 
         // Here's why package driven dependencies should flow.

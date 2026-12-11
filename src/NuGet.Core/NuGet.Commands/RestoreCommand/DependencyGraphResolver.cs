@@ -344,6 +344,9 @@ namespace NuGet.Commands
             // Stores the list of downgrades
             Dictionary<LibraryRangeIndex, (LibraryRangeIndex FromParentLibraryRangeIndex, LibraryDependency FromLibraryDependency, LibraryRangeIndex ToParentLibraryRangeIndex, LibraryDependencyIndex ToLibraryDependencyIndex, bool IsCentralTransitive)> downgrades = new();
 
+            // Analyzes the paths through the resolved graph, which is only done when needed to determine if there are conflicts or cycles
+            ResolvedGraphAnalyzer resolvedGraphAnalyzer = new(resolvedDependencyGraphItems, resolvedDependencyGraphItems[LibraryDependencyIndex.Project], isCentralPackageTransitivePinningEnabled);
+
             // Get the resolved item for the project
             ResolvedDependencyGraphItem projectResolvedDependencyGraphItem = resolvedDependencyGraphItems[LibraryDependencyIndex.Project];
 
@@ -411,21 +414,9 @@ namespace NuGet.Commands
                     {
                         LibraryRangeIndex currentRangeIndex = resolvedDependencyGraphItem.GetRangeIndexForDependencyAt(i);
 
-                        if (resolvedDependencyGraphItem.Path.Contains(currentRangeIndex))
-                        {
-                            // If the dependency exists in the its own path, then a cycle exists
-                            analyzeResult.Cycles.Add(
-                                new GraphNode<RemoteResolveResult>(childLibraryDependency.LibraryRange)
-                                {
-                                    OuterNode = currentGraphNode,
-                                    Disposition = Disposition.Cycle
-                                });
-
-                            continue;
-                        }
-
                         // Verify downgrades only if the resolved dependency has a lower version than what was defined
-                        if (!RemoteDependencyWalker.IsGreaterThanOrEqualTo(
+                        if (childLibraryDependency.LibraryRange.VersionRange.MinVersion != null
+                            && !RemoteDependencyWalker.IsGreaterThanOrEqualTo(
                             childResolvedLibraryDependency.LibraryRange.VersionRange!,
                             childLibraryDependency.LibraryRange.VersionRange!))
                         {
@@ -451,6 +442,12 @@ namespace NuGet.Commands
                             // This lower version could be a downgrade if it hasn't already been seen
                             if (!downgrades.ContainsKey(childResolvedLibraryRangeIndex))
                             {
+                                // The farthest ancestor that declares this dependency determines what it is compared against, which is not a downgrade if that declaration was not selected
+                                if (resolvedGraphAnalyzer.IsEclipsedByUnselectedDeclaration(resolvedDependencyGraphItem.Path, childLibraryDependencyIndex, childResolvedDependencyGraphItem))
+                                {
+                                    continue;
+                                }
+
                                 // Determine if any parents have actually eclipsed this version
                                 if (childResolvedDependencyGraphItem.ParentPathsThatHaveBeenEclipsed != null)
                                 {
@@ -496,8 +493,7 @@ namespace NuGet.Commands
                                     }
                                 }
 
-                                // It is a downgrade if central transitive pinning is not being used or if the child is not a direct package reference
-                                if (!foundParentDowngrade && (!isCentralPackageTransitivePinningEnabled || !childResolvedDependencyGraphItem.IsRootPackageReference))
+                                if (!foundParentDowngrade)
                                 {
                                     downgrades.Add(
                                         childResolvedLibraryRangeIndex,
@@ -506,12 +502,17 @@ namespace NuGet.Commands
                                             FromLibraryDependency: childLibraryDependency,
                                             ToParentLibraryRangeIndex: childResolvedDependencyGraphItem.Path[childResolvedDependencyGraphItem.Path.Length - 1],
                                             ToLibraryDependencyIndex: childLibraryDependencyIndex,
-                                            IsCentralTransitive: isCentralPackageTransitivePinningEnabled ? childResolvedDependencyGraphItem.IsCentrallyPinnedTransitivePackage : false
+                                            IsCentralTransitive: isCentralPackageTransitivePinningEnabled && childResolvedDependencyGraphItem.IsCentrallyPinnedTransitivePackage && !childResolvedDependencyGraphItem.IsRootPackageReference
                                         ));
                                 }
                             }
 
                             // Ignore this child dependency since it was a downgrade
+                            continue;
+                        }
+
+                        if (TryDetectVersionConflict(currentGraphNode, currentLibraryDependencyIndex, childLibraryDependency, childLibraryDependencyIndex, childResolvedDependencyGraphItem))
+                        {
                             continue;
                         }
 
@@ -565,7 +566,7 @@ namespace NuGet.Commands
                         && isCentralPackageTransitivePinningEnabled
                         && childLibraryDependency.SuppressParent != LibraryIncludeFlags.All
                         && !downgrades.ContainsKey(childResolvedLibraryRangeIndex)
-                        && childLibraryDependency.LibraryRange.VersionRange != VersionRange.All
+                        && childLibraryDependency.LibraryRange.VersionRange.MinVersion != null
                         && !RemoteDependencyWalker.IsGreaterThanOrEqualTo(
                             childResolvedDependencyGraphItem.LibraryDependency.LibraryRange.VersionRange!,
                             childLibraryDependency.LibraryRange.VersionRange!))
@@ -587,43 +588,10 @@ namespace NuGet.Commands
                             ));
                     }
 
-                    // This is a version conflict if:
-                    // 1. The node is not a project and isn't unresolved
-                    // 2. The conflict has not already been detected
-                    // 3. The dependency is transitive and doesn't have PrivateAssets=All
-                    // 4. The dependency has a version specified
-                    // 5. The version range is not satisfied by the resolved version
-                    // 6. A corresponding downgrade was not detected
-                    if (newGraphNode.Item.Key.Type != LibraryType.Project
-                        && newGraphNode.Item.Key.Type != LibraryType.ExternalProject
-                        && newGraphNode.Item.Key.Type != LibraryType.Unresolved
-                        && !versionConflicts.ContainsKey(childResolvedLibraryRangeIndex)
-                        && childLibraryDependency.SuppressParent != LibraryIncludeFlags.All
-                        && childLibraryDependency.LibraryRange.VersionRange != null
-                        && !childLibraryDependency.LibraryRange.VersionRange!.Satisfies(newGraphNode.Item.Key.Version)
-                        && !downgrades.ContainsKey(childResolvedLibraryRangeIndex))
+                    if (TryDetectVersionConflict(currentGraphNode, currentLibraryDependencyIndex, childLibraryDependency, childLibraryDependencyIndex, childResolvedDependencyGraphItem))
                     {
-                        // Remove the existing node so it can be replaced with a node representing the conflict
-                        currentGraphNode.InnerNodes.Remove(newGraphNode);
-
-                        GraphNode<RemoteResolveResult> conflictingNode = new(childLibraryDependency.LibraryRange)
-                        {
-                            Disposition = Disposition.Acceptable,
-                            Item = new GraphItem<RemoteResolveResult>(
-                                new LibraryIdentity(
-                                    childLibraryDependency.Name,
-                                    childLibraryDependency.LibraryRange.VersionRange.MinVersion!,
-                                    LibraryType.Package)),
-                            OuterNode = currentGraphNode,
-                        };
-
-                        // Add the conflict node to the parent
-                        currentGraphNode.InnerNodes.Add(conflictingNode);
-
-                        // Track the version conflict for later
-                        versionConflicts.Add(childResolvedLibraryRangeIndex, conflictingNode);
-
-                        // Process the next child
+                        parentGraphNode.InnerNodes.Remove(newGraphNode);
+                        visitedItems.Remove(childLibraryDependencyIndex);
                         continue;
                     }
 
@@ -650,6 +618,8 @@ namespace NuGet.Commands
                     }
                 }
             } // End of walking all declared dependencies for cycles, downgrades, and conflicts
+
+            resolvedGraphAnalyzer.FindCycles(rootGraphNode, analyzeResult.Cycles);
 
             // Add applicable version conflicts to the analyze results
             if (versionConflicts.Count > 0)
@@ -758,6 +728,48 @@ namespace NuGet.Commands
                 resolvedDependencies: resolvedPackages);
 
             return (success, restoreTargetGraph);
+
+            bool TryDetectVersionConflict(
+                GraphNode<RemoteResolveResult> parent,
+                LibraryDependencyIndex parentIndex,
+                LibraryDependency dependency,
+                LibraryDependencyIndex dependencyIndex,
+                ResolvedDependencyGraphItem selected)
+            {
+                if (selected.Item.Key.Type != LibraryType.Package
+                    || selected.IsRootPackageReference
+                    || selected.IsCentrallyPinnedTransitivePackage
+                    || dependency.SuppressParent == LibraryIncludeFlags.All
+                    || dependency.LibraryRange.VersionRange == null
+                    || dependency.LibraryRange.VersionRange.Satisfies(selected.Item.Key.Version)
+                    || downgrades.ContainsKey(selected.LibraryRangeIndex))
+                {
+                    return false;
+                }
+
+                // A nearer item that declares the dependency overrides its range on that path, so it is only a conflict if some path reaches the parent without such an override
+                if (resolvedGraphAnalyzer.IsOverriddenOnAllPaths(parentIndex, dependencyIndex))
+                {
+                    return false;
+                }
+
+                if (!versionConflicts.ContainsKey(selected.LibraryRangeIndex))
+                {
+                    GraphNode<RemoteResolveResult> conflict = new(dependency.LibraryRange)
+                    {
+                        Disposition = Disposition.Acceptable,
+                        Item = new GraphItem<RemoteResolveResult>(new LibraryIdentity(
+                            dependency.Name,
+                            dependency.LibraryRange.VersionRange.MinVersion ?? selected.Item.Key.Version,
+                            LibraryType.Package)),
+                        OuterNode = parent
+                    };
+                    parent.InnerNodes.Add(conflict);
+                    versionConflicts.Add(selected.LibraryRangeIndex, conflict);
+                }
+
+                return true;
+            }
         }
 
         private static bool EvaluateRuntimeDependencies(ref LibraryDependency libraryDependency, RuntimeGraph? runtimeGraph, string? runtimeIdentifier, ref HashSet<LibraryDependency>? runtimeDependencies)
@@ -779,6 +791,31 @@ namespace NuGet.Commands
             };
 
             return true;
+        }
+
+        /// <summary>
+        /// Finds the position of the nearest ancestor in a path, other than the project and the direct parent, that declares the specified dependency.
+        /// </summary>
+        /// <returns>The position of the ancestor in the path, or -1 if no ancestor declares the dependency.</returns>
+        private static int FindDeclaringAncestor(Dictionary<LibraryRangeIndex, ResolvedDependencyGraphItem> itemsByRangeIndex, LibraryRangeIndex[] path, LibraryDependencyIndex dependencyIndex)
+        {
+            for (int position = path.Length - 2; position >= 0; position--)
+            {
+                if (path[position] == LibraryRangeIndex.Project || !itemsByRangeIndex.TryGetValue(path[position], out ResolvedDependencyGraphItem? ancestor))
+                {
+                    continue;
+                }
+
+                for (int i = 0; i < ancestor.Item.Data.Dependencies.Count; i++)
+                {
+                    if (ancestor.GetDependencyIndexForDependencyAt(i) == dependencyIndex)
+                    {
+                        return position;
+                    }
+                }
+            }
+
+            return -1;
         }
 
         private static bool HasCommonAncestor(LibraryRangeIndex[] left, LibraryRangeIndex[] right)
@@ -942,6 +979,12 @@ namespace NuGet.Commands
             // Stores any evictions to process
             Dictionary<LibraryRangeIndex, (LibraryRangeIndex[], LibraryDependencyIndex, LibraryDependencyTarget)> evictions = new Dictionary<LibraryRangeIndex, (LibraryRangeIndex[], LibraryDependencyIndex, LibraryDependencyTarget)>(EvictionsDictionarySize);
 
+            // Stores the other paths to items whose children were only queued once, since their descendants can be eclipsed on one path but not on another
+            AlternatePathTracker alternatePaths = new();
+
+            // Stores the chosen items whose children have been queued by their LibraryRangeIndex
+            Dictionary<LibraryRangeIndex, ResolvedDependencyGraphItem> itemsByRangeIndex = new(ResolvedDependencyGraphItemDictionarySize);
+
             // Keeps track of the number of times the entire walk is started over
             int restartCount = -1;
 
@@ -975,6 +1018,8 @@ namespace NuGet.Commands
 
             dependencyGraphItemQueue.Clear();
             resolvedDependencyGraphItems.Clear();
+            alternatePaths.Clear();
+            itemsByRangeIndex.Clear();
 
             dependencyGraphItemQueue.Enqueue(rootProjectDependencyGraphItem);
 
@@ -1042,50 +1087,44 @@ namespace NuGet.Commands
                     {
                         if (chosenResolvedItem.LibraryDependency.LibraryRange.TypeConstraintAllows(LibraryDependencyTarget.Package) && currentDependencyGraphItem.LibraryDependency.LibraryRange.TypeConstraintAllows(LibraryDependencyTarget.Package))
                         {
+                            // The current item is skipped if any ancestor eclipses it.  It is queued again only under alternate paths that replace the part of its path containing
+                            // the nearest of those ancestors, since any alternate path above that ancestor would still be eclipsed by it.
+                            int eclipsingAncestorPosition = -1;
+
                             if (chosenResolvedItem.Parents != null)
                             {
-                                bool atLeastOneCommonAncestor = false;
-
+                                // A parent of the chosen item is a common ancestor of the current item
                                 foreach (LibraryRangeIndex parentRangeIndex in chosenResolvedItem.Parents.NoAllocEnumerate())
                                 {
-                                    if (currentDependencyGraphItem.Path.Length > 2 && currentDependencyGraphItem.Path[currentDependencyGraphItem.Path.Length - 2] == parentRangeIndex)
+                                    if (parentRangeIndex != LibraryRangeIndex.Project)
                                     {
-                                        atLeastOneCommonAncestor = true;
-                                        break;
+                                        eclipsingAncestorPosition = Math.Max(eclipsingAncestorPosition, Array.LastIndexOf(currentDependencyGraphItem.Path, parentRangeIndex));
                                     }
-                                }
-
-                                if (atLeastOneCommonAncestor)
-                                {
-                                    // At least one of the parents of the chosen item is a common ancestor of the current item, so the current item should be skipped
-                                    continue;
                                 }
                             }
 
                             if (HasCommonAncestor(chosenResolvedItem.Path, currentDependencyGraphItem.Path))
                             {
                                 // The current item has a common ancestor of the chosen item and should not be chosen since children in the same leaf of the graph do not eclipse each other
-                                continue;
+                                eclipsingAncestorPosition = Math.Max(eclipsingAncestorPosition, Math.Min(chosenResolvedItem.Path.Length, currentDependencyGraphItem.Path.Length) - 1);
                             }
+
+                            // An ancestor that declares the same dependency eclipses the current item, even when the version it declared was not chosen
+                            eclipsingAncestorPosition = Math.Max(eclipsingAncestorPosition, FindDeclaringAncestor(itemsByRangeIndex, currentDependencyGraphItem.Path, currentDependencyGraphItem.LibraryDependencyIndex));
 
                             if (chosenResolvedItem.ParentPathsThatHaveBeenEclipsed != null)
                             {
-                                // Determine if the current item is under a parent that has already been eclipsed
-                                bool hasAlreadyBeenEclipsed = false;
-
+                                // The current item is under a parent that has already been eclipsed
                                 foreach (LibraryRangeIndex parentRangeIndex in chosenResolvedItem.ParentPathsThatHaveBeenEclipsed)
                                 {
-                                    if (currentDependencyGraphItem.Path.Contains(parentRangeIndex))
-                                    {
-                                        hasAlreadyBeenEclipsed = true;
-                                        break;
-                                    }
+                                    eclipsingAncestorPosition = Math.Max(eclipsingAncestorPosition, Array.LastIndexOf(currentDependencyGraphItem.Path, parentRangeIndex));
                                 }
+                            }
 
-                                if (hasAlreadyBeenEclipsed)
-                                {
-                                    continue;
-                                }
+                            if (eclipsingAncestorPosition >= 0)
+                            {
+                                totalQueuedItemCount += alternatePaths.Requeue(currentDependencyGraphItem, eclipsingAncestorPosition, dependencyGraphItemQueue, evictions);
+                                continue;
                             }
                         }
 
@@ -1140,6 +1179,8 @@ namespace NuGet.Commands
                             }
                         }
 
+                        itemsByRangeIndex.Remove(evictedLibraryRangeIndex);
+
                         // Add the eviction to be used later
                         evictions[evictedLibraryRangeIndex] = (DependencyGraphItemIndexer.CreatePathToRef(currentDependencyGraphItem.Path, currentDependencyGraphItem.LibraryRangeIndex), currentDependencyGraphItem.LibraryDependencyIndex, chosenResolvedItem.LibraryDependency.LibraryRange.TypeConstraint);
 
@@ -1173,7 +1214,8 @@ namespace NuGet.Commands
 
                         dependencyGraphItemQueue = newDependencyGraphItemQueue;
                     }
-                    else if (!VersionRangePreciseEquals(chosenVersionRange, currentVersionRange)) // The current item has a lower version
+                    // The current item has a lower version, unless its range resolved to the same version as the chosen item, in which case its path must still be tracked
+                    else if (!VersionRangePreciseEquals(chosenVersionRange, currentVersionRange) && !Equals(currentGraphItem.Key.Version, chosenResolvedItem.Item.Key.Version))
                     {
                         bool hasCommonAncestor = HasCommonAncestor(chosenResolvedItem.Path, currentDependencyGraphItem.Path);
 
@@ -1193,12 +1235,19 @@ namespace NuGet.Commands
                         if (!chosenResolvedItem.IsRootPackageReference)
                         {
                             // Keep track of the parents of this item
-                            chosenResolvedItem.Parents?.Add(currentDependencyGraphItem.Parent);
+                            chosenResolvedItem.AddParent(currentDependencyGraphItem.Parent);
                         }
 
-                        if (chosenResolvedItem.Suppressions.Count == 1 && chosenResolvedItem.Suppressions[0].Count == 0 && HasCommonAncestor(chosenResolvedItem.Path, currentDependencyGraphItem.Path))
+                        if (chosenResolvedItem.Suppressions.Count == 1 && chosenResolvedItem.Suppressions[0].Count == 0
+                            && currentDependencyGraphItem.Suppressions!.Count == 0)
                         {
-                            // Skip this item if it has no suppressions and has a common ancestor
+                            // Identical unsuppressed dependencies have already queued the same children, but remember this path in case it changes how they are resolved.
+                            // A path where an ancestor declares this dependency is eclipsed, so its children are never walked along it.
+                            if (FindDeclaringAncestor(itemsByRangeIndex, currentDependencyGraphItem.Path, currentDependencyGraphItem.LibraryDependencyIndex) < 0)
+                            {
+                                totalQueuedItemCount += alternatePaths.Add(chosenResolvedItem, currentDependencyGraphItem.Path, dependencyGraphItemQueue, evictions);
+                            }
+
                             continue;
                         }
                         else if (currentDependencyGraphItem.Suppressions!.Count == 0) // The current item has no suppressions
@@ -1253,11 +1302,13 @@ namespace NuGet.Commands
                     }
                 }
 
+                // Keep track of the items whose children are queued so that their declared dependencies can be found from a descendant's path
+                itemsByRangeIndex[chosenResolvedItem.LibraryRangeIndex] = chosenResolvedItem;
+
                 // Determine the list of root dependencies if the current item is the project, this is used for a faster lookup later to determine if a transitive dependency
                 // should be ignored when there is a direct dependency.
                 if (isRootProject)
                 {
-
                     directPackageReferences = new HashSet<LibraryDependencyIndex>(capacity: chosenResolvedItem.Item.Data.Dependencies.Count);
 
                     for (int i = 0; i < chosenResolvedItem.Item.Data.Dependencies.Count; i++)
@@ -1313,6 +1364,8 @@ namespace NuGet.Commands
                 }
 
                 // Loop through the dependencies now that we know which ones to suppress
+                LibraryRangeIndex[]? childPath = null;
+
                 for (int i = 0; i < chosenResolvedItem.Item.Data.Dependencies.Count; i++)
                 {
                     LibraryDependency childDependency = chosenResolvedItem.Item.Data.Dependencies[i];
@@ -1333,7 +1386,8 @@ namespace NuGet.Commands
                     // 2. It is not transitively pinned and PrivateAssets=All
                     // 3. This child is not a direct package reference and there is already a direct package reference to it
                     if (childDependency.LibraryRange.VersionRange == null
-                        || (!currentDependencyGraphItem.IsCentrallyPinnedTransitivePackage && suppressions!.Contains(childLibraryDependencyIndex))
+                        || ((!currentDependencyGraphItem.IsCentrallyPinnedTransitivePackage || currentGraphItem.Key.Type == LibraryType.Project || currentGraphItem.Key.Type == LibraryType.ExternalProject)
+                            && suppressions!.Contains(childLibraryDependencyIndex))
                         || (!isRootPackageReference && directPackageReferences?.Contains(childLibraryDependencyIndex) == true))
                     {
                         continue;
@@ -1348,7 +1402,18 @@ namespace NuGet.Commands
                         if (!childResolvedDependencyGraphItem.IsRootPackageReference)
                         {
                             // Keep track of the parents of this item
-                            childResolvedDependencyGraphItem.Parents?.Add(currentDependencyGraphItem.LibraryRangeIndex);
+                            childResolvedDependencyGraphItem.AddParent(currentDependencyGraphItem.LibraryRangeIndex);
+                        }
+
+                        if (suppressions == null || suppressions.Count == 0)
+                        {
+                            childPath ??= DependencyGraphItemIndexer.CreatePathToRef(currentDependencyGraphItem.Path, currentDependencyGraphItem.LibraryRangeIndex);
+
+                            // A path where an ancestor declares this dependency is eclipsed, so its children are never walked along it.
+                            if (FindDeclaringAncestor(itemsByRangeIndex, childPath, childLibraryDependencyIndex) < 0)
+                            {
+                                totalQueuedItemCount += alternatePaths.Add(childResolvedDependencyGraphItem, childPath, dependencyGraphItemQueue, evictions);
+                            }
                         }
 
                         continue;
@@ -1388,7 +1453,7 @@ namespace NuGet.Commands
                         LibraryDependency = childDependency,
                         LibraryDependencyIndex = childLibraryDependencyIndex,
                         LibraryRangeIndex = childLibraryRangeIndex,
-                        Path = isCentrallyPinnedTransitiveDependency || isRootPackageReference ? _rootedDependencyPath : DependencyGraphItemIndexer.CreatePathToRef(currentDependencyGraphItem.Path, currentDependencyGraphItem.LibraryRangeIndex),
+                        Path = isCentrallyPinnedTransitiveDependency || isRootPackageReference ? _rootedDependencyPath : childPath ??= DependencyGraphItemIndexer.CreatePathToRef(currentDependencyGraphItem.Path, currentDependencyGraphItem.LibraryRangeIndex),
                         Parent = currentDependencyGraphItem.LibraryRangeIndex,
                         Suppressions = suppressions,
                         IsRootPackageReference = isRootPackageReference,
