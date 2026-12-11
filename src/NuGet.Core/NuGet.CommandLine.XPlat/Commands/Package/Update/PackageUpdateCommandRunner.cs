@@ -837,14 +837,17 @@ internal static class PackageUpdateCommandRunner
     private static DependencyGraphSpec GetUpdatedDependencyGraphSpec(DependencyGraphSpec currentDgSpec, Dictionary<string, List<PackageUpdateResult>> projectPackageUpdates)
     {
         var updatedDgSpec = new DependencyGraphSpec();
+        Dictionary<string, Dictionary<VersionRange, VersionRange>> centralPackageVersionUpdates = GetCentralPackageVersionUpdates(currentDgSpec, projectPackageUpdates);
 
         // Add all projects from the current dgSpec, replacing those with updates
         foreach (var project in currentDgSpec.Projects)
         {
+            PackageSpec updatedPackageSpec = project;
+
             if (projectPackageUpdates.TryGetValue(project.FilePath, out var packagesToUpdate))
             {
                 // Clone and update this project
-                var updatedPackageSpec = project.Clone();
+                updatedPackageSpec = project.Clone();
 
                 foreach (var packageResult in packagesToUpdate)
                 {
@@ -853,14 +856,10 @@ internal static class PackageUpdateCommandRunner
                     PackageDependency packageDependency = new PackageDependency(packageResult.Package.Id, packageResult.Package.NewVersion);
                     PackageSpecOperations.AddOrUpdateDependency(updatedPackageSpec, packageDependency, packageResult.TargetFrameworkAliases);
                 }
+            }
 
-                updatedDgSpec.AddProject(updatedPackageSpec);
-            }
-            else
-            {
-                // Keep the original project unchanged
-                updatedDgSpec.AddProject(project);
-            }
+            updatedPackageSpec = UpdateSharedCentralPackageVersions(project, updatedPackageSpec, centralPackageVersionUpdates);
+            updatedDgSpec.AddProject(updatedPackageSpec);
         }
 
         // Add restore entries for all projects from the current dgSpec
@@ -870,6 +869,143 @@ internal static class PackageUpdateCommandRunner
         }
 
         return updatedDgSpec;
+    }
+
+    /// <summary>
+    /// Gets the central package versions that change because of the updates, as a map from package ID to a map from the
+    /// current central package version to the new version.
+    /// </summary>
+    /// <remarks>
+    /// Updating a package that is centrally managed changes its <c>PackageVersion</c> definition, which is usually shared by
+    /// other projects and target frameworks, including those that only pin the package transitively. Updates of packages
+    /// whose version is specified by <c>VersionOverride</c> don't change the central package version.
+    /// </remarks>
+    private static Dictionary<string, Dictionary<VersionRange, VersionRange>> GetCentralPackageVersionUpdates(
+        DependencyGraphSpec dgSpec,
+        Dictionary<string, List<PackageUpdateResult>> projectPackageUpdates)
+    {
+        var result = new Dictionary<string, Dictionary<VersionRange, VersionRange>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (projectPath, packagesToUpdate) in projectPackageUpdates)
+        {
+            PackageSpec? project = dgSpec.GetProjectSpec(projectPath);
+            if (project?.RestoreMetadata?.CentralPackageVersionsEnabled != true)
+            {
+                continue;
+            }
+
+            foreach (var packageResult in packagesToUpdate)
+            {
+                string packageId = packageResult.Package.Id;
+                VersionRange newVersion = packageResult.Package.NewVersion;
+
+                foreach (var targetFramework in project.TargetFrameworks)
+                {
+                    if (!packageResult.TargetFrameworkAliases.Contains(targetFramework.TargetAlias, StringComparer.OrdinalIgnoreCase)
+                        || !targetFramework.CentralPackageVersions.TryGetValue(packageId, out CentralPackageVersion? centralPackageVersion)
+                        || targetFramework.Dependencies.Any(d => string.Equals(d.Name, packageId, StringComparison.OrdinalIgnoreCase) && d.VersionOverride is not null))
+                    {
+                        continue;
+                    }
+
+                    if (!result.TryGetValue(packageId, out Dictionary<VersionRange, VersionRange>? versionUpdates))
+                    {
+                        versionUpdates = [];
+                        result.Add(packageId, versionUpdates);
+                    }
+
+                    // The same central package version can be updated to different versions by different projects.
+                    // Use the highest one, which is what the shared definition gets when the project files are updated.
+                    VersionRange currentVersion = centralPackageVersion.VersionRange;
+                    if (!versionUpdates.TryGetValue(currentVersion, out VersionRange? existingNewVersion)
+                        || IsHigherVersion(newVersion, existingNewVersion))
+                    {
+                        versionUpdates[currentVersion] = newVersion;
+                    }
+                }
+            }
+        }
+
+        return result;
+
+        static bool IsHigherVersion(VersionRange version, VersionRange other)
+            => version.MinVersion is not null && (other.MinVersion is null || version.MinVersion > other.MinVersion);
+    }
+
+    /// <summary>
+    /// Applies <paramref name="centralPackageVersionUpdates"/> to the target frameworks of a project that uses central package
+    /// management, and whose central package version for an updated package equals the version being updated.
+    /// This keeps the restore preview consistent with the shared <c>PackageVersion</c> definition after the update, for
+    /// example for projects that pin a package transitively.
+    /// </summary>
+    /// <param name="originalSpec">The project, as it is before any updates.</param>
+    /// <param name="spec">The project, after the updates of its package references. Can be <paramref name="originalSpec"/>.</param>
+    /// <param name="centralPackageVersionUpdates">Updates from <see cref="GetCentralPackageVersionUpdates"/>.</param>
+    /// <returns><paramref name="spec"/>, or an updated clone of it.</returns>
+    private static PackageSpec UpdateSharedCentralPackageVersions(
+        PackageSpec originalSpec,
+        PackageSpec spec,
+        Dictionary<string, Dictionary<VersionRange, VersionRange>> centralPackageVersionUpdates)
+    {
+        if (centralPackageVersionUpdates.Count == 0 || originalSpec.RestoreMetadata?.CentralPackageVersionsEnabled != true)
+        {
+            return spec;
+        }
+
+        PackageSpec result = spec;
+
+        for (int i = 0; i < originalSpec.TargetFrameworks.Count; i++)
+        {
+            TargetFrameworkInformation originalTargetFramework = originalSpec.TargetFrameworks[i];
+            TargetFrameworkInformation targetFramework = result.TargetFrameworks[i];
+            Dictionary<string, CentralPackageVersion>? newCentralPackageVersions = null;
+            Dictionary<string, (VersionRange CurrentVersion, VersionRange NewVersion)>? updatedPackages = null;
+
+            foreach (var (packageId, versionUpdates) in centralPackageVersionUpdates)
+            {
+                // Central package versions already changed by the updates of this project's package references are kept.
+                if (!originalTargetFramework.CentralPackageVersions.TryGetValue(packageId, out CentralPackageVersion? originalVersion)
+                    || !targetFramework.CentralPackageVersions.TryGetValue(packageId, out CentralPackageVersion? currentVersion)
+                    || !currentVersion.VersionRange.Equals(originalVersion.VersionRange)
+                    || !versionUpdates.TryGetValue(currentVersion.VersionRange, out VersionRange? newVersion))
+                {
+                    continue;
+                }
+
+                newCentralPackageVersions ??= new Dictionary<string, CentralPackageVersion>(targetFramework.CentralPackageVersions, StringComparer.OrdinalIgnoreCase);
+                newCentralPackageVersions[packageId] = new CentralPackageVersion(currentVersion.Name, newVersion);
+
+                updatedPackages ??= new Dictionary<string, (VersionRange, VersionRange)>(StringComparer.OrdinalIgnoreCase);
+                updatedPackages[packageId] = (currentVersion.VersionRange, newVersion);
+            }
+
+            if (newCentralPackageVersions is null)
+            {
+                continue;
+            }
+
+            // Package references that get their version from the updated central package versions are updated too.
+            var dependencies = targetFramework.Dependencies.Select(dependency =>
+                dependency.VersionCentrallyManaged
+                    && dependency.VersionOverride is null
+                    && updatedPackages!.TryGetValue(dependency.Name, out var update)
+                    && update.CurrentVersion.Equals(dependency.LibraryRange.VersionRange)
+                    ? new LibraryDependency(dependency) { LibraryRange = new LibraryRange(dependency.LibraryRange) { VersionRange = update.NewVersion } }
+                    : dependency);
+
+            if (ReferenceEquals(result, originalSpec))
+            {
+                result = originalSpec.Clone();
+            }
+
+            result.TargetFrameworks[i] = new TargetFrameworkInformation(targetFramework)
+            {
+                CentralPackageVersions = newCentralPackageVersions,
+                Dependencies = [.. dependencies],
+            };
+        }
+
+        return result;
     }
 
     private static bool NuGetAuditEnabled(PackageSpec projectSpec) =>
