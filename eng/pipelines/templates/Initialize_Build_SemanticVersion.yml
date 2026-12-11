@@ -1,10 +1,11 @@
 steps:
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Set Semantic Version"
   name: "setsemanticversion"
   inputs:
-    scriptType: "inlineScript"
-    inlineScript: |
+    targetType: "inline"
+    failOnStderr: true
+    script: |
       try {
         $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = 'true'
         $env:DOTNET_NOLOGO = '1'

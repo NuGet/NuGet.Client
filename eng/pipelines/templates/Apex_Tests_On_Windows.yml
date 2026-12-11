@@ -1,9 +1,10 @@
 steps:
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Print Environment Variables"
   inputs:
-    scriptType: "inlineScript"
-    inlineScript: |
+    targetType: "inline"
+    failOnStderr: true
+    script: |
       Write-Host "##vso[build.updatebuildnumber]$env:FullVstsBuildNumber"
       gci env:* | sort-object name
 
@@ -26,24 +27,26 @@ steps:
     nugetConfigPath: "NuGet.Config"
     restoreDirectory: "$(System.DefaultWorkingDirectory)/packages"
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Bootstrap.ps1"
   inputs:
-    scriptName: "$(System.DefaultWorkingDirectory)/scripts/e2etests/Bootstrap.ps1"
+    filePath: "$(System.DefaultWorkingDirectory)/scripts/e2etests/Bootstrap.ps1"
     arguments: "-NuGetDropPath $(Build.Repository.LocalPath)\\artifacts\\VS15 -FuncTestRoot $(System.DefaultWorkingDirectory)\\artifacts -verbose"
+    failOnStderr: true
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "SetupFunctionalTests.ps1"
   inputs:
-    scriptName: "$(System.DefaultWorkingDirectory)\\artifacts\\EndToEnd\\scripts\\SetupFunctionalTests.ps1"
+    filePath: "$(System.DefaultWorkingDirectory)\\artifacts\\EndToEnd\\scripts\\SetupFunctionalTests.ps1"
     arguments: "-VSVersion 15.0"
+    failOnStderr: true
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "InstallNuGetVSIX.ps1"
   inputs:
-    scriptName: "$(System.DefaultWorkingDirectory)\\artifacts\\EndToEnd\\scripts\\InstallNuGetVSIX.ps1"
+    filePath: "$(System.DefaultWorkingDirectory)\\artifacts\\EndToEnd\\scripts\\InstallNuGetVSIX.ps1"
     arguments: "-NuGetDropPath $(Build.Repository.LocalPath)\\artifacts\\VS15 -FuncTestRoot $(System.DefaultWorkingDirectory)\\artifacts -NuGetVSIXID $(NuGetVsixId) -ProcessExitTimeoutInSeconds 180 -VSVersion 15.0"
-    failOnStandardError: "false"
+    failOnStderr: false
 
 # - task: PowerShell@1
 #   displayName: "Collect VS Logs"
@@ -100,11 +103,12 @@ steps:
     testRunTitle: "NuGet.Client Apex Tests On Windows"
   condition: "succeededOrFailed()"
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Kill running instances of DevEnv"
   inputs:
-    scriptType: "inlineScript"
-    inlineScript: |
+    targetType: "inline"
+    failOnStderr: true
+    script: |
       . $(Build.Repository.LocalPath)\\scripts\\e2etests\\VSUtils.ps1
       KillRunningInstancesOfVS
   condition: "always()"

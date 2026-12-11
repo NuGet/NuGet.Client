@@ -6,19 +6,21 @@ parameters:
   type: string
 
 steps:
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Update Build Number"
   inputs:
-    scriptType: "inlineScript"
-    inlineScript: |
+    targetType: "inline"
+    failOnStderr: true
+    script: |
       Write-Host "##vso[build.updatebuildnumber]$env:FullVstsBuildNumber"
       gci env:* | sort-object name
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Install Repository Timestamp Certificate" #This is a workaround for the intermittent restore failure(NuGet/Home/issues/11099)
   inputs:
-    scriptType: "inlineScript"
-    inlineScript: |
+    targetType: "inline"
+    failOnStderr: true
+    script: |
       # CN=Symantec SHA256 TimeStamping Signer - G3
       # SHA-256 fingerprint:  C474CE76007D02394E0DA5E4DE7C14C680F9E282013CFEF653EF5DB71FDF61F8
       [string] $certificateBase64 = 'MIIFSzCCBDOgAwIBAgIQe9Tlr7rMBz+hASMEIkFNEjANBgkqhkiG9w0BAQsFADB3MQswCQYDVQQGEwJVUzEdMBsGA1UEChMUU3ltYW50ZWMgQ29ycG9yYXRpb24xHzAdBgNVBAsTFlN5bWFudGVjIFRydXN0IE5ldHdvcmsxKDAmBgNVBAMTH1N5bWFudGVjIFNIQTI1NiBUaW1lU3RhbXBpbmcgQ0EwHhcNMTcxMjIzMDAwMDAwWhcNMjkwMzIyMjM1OTU5WjCBgDELMAkGA1UEBhMCVVMxHTAbBgNVBAoTFFN5bWFudGVjIENvcnBvcmF0aW9uMR8wHQYDVQQLExZTeW1hbnRlYyBUcnVzdCBOZXR3b3JrMTEwLwYDVQQDEyhTeW1hbnRlYyBTSEEyNTYgVGltZVN0YW1waW5nIFNpZ25lciAtIEczMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArw6Kqvjcv2l7VBdxRwm9jTyB+HQVd2eQnP3eTgKeS3b25TY+ZdUkIG0w+d0dg+k/J0ozTm0WiuSNQI0iqr6nCxvSB7Y8tRokKPgbclE9yAmIJgg6+fpDI3VHcAyzX1uPCB1ySFdlTa8CPED39N0yOJM/5Sym81kjy4DeE035EMmqChhsVWFX0fECLMS1q/JsI9KfDQ8ZbK2FYmn9ToXBilIxq1vYyXRS41dsIr9Vf2/KBqs/SrcidmXs7DbylpWBJiz9u5iqATjTryVAmwlT8ClXhVhe6oVIQSGH5d600yaye0BTWHmOUjEGTZQDRcTOPAPstwDyOiLFtG/l77CKmwIDAQABo4IBxzCCAcMwDAYDVR0TAQH/BAIwADBmBgNVHSAEXzBdMFsGC2CGSAGG+EUBBxcDMEwwIwYIKwYBBQUHAgEWF2h0dHBzOi8vZC5zeW1jYi5jb20vY3BzMCUGCCsGAQUFBwICMBkaF2h0dHBzOi8vZC5zeW1jYi5jb20vcnBhMEAGA1UdHwQ5MDcwNaAzoDGGL2h0dHA6Ly90cy1jcmwud3Muc3ltYW50ZWMuY29tL3NoYTI1Ni10c3MtY2EuY3JsMBYGA1UdJQEB/wQMMAoGCCsGAQUFBwMIMA4GA1UdDwEB/wQEAwIHgDB3BggrBgEFBQcBAQRrMGkwKgYIKwYBBQUHMAGGHmh0dHA6Ly90cy1vY3NwLndzLnN5bWFudGVjLmNvbTA7BggrBgEFBQcwAoYvaHR0cDovL3RzLWFpYS53cy5zeW1hbnRlYy5jb20vc2hhMjU2LXRzcy1jYS5jZXIwKAYDVR0RBCEwH6QdMBsxGTAXBgNVBAMTEFRpbWVTdGFtcC0yMDQ4LTYwHQYDVR0OBBYEFKUTAamfhcwbbhYeXzsxqnk2AHsdMB8GA1UdIwQYMBaAFK9j1sqjToVy4Ke8QfMpojh/gHViMA0GCSqGSIb3DQEBCwUAA4IBAQBGnq/wuKJfoplIz6gnSyHNsrmmcnBjL+NVKXs5Rk7nfmUGWIu8V4qSDQjYELo2JPoKe/s702K/SpQV5oLbilRt/yj+Z89xP+YzCdmiWRD0Hkr+Zcze1GvjUil1AEorpczLm+ipTfe0F1mSQcO3P4bm9sB/RDxGXBda46Q71Wkm1SF94YBnfmKst04uFZrlnCOvWxHqcalB+Q15OKmhDc+0sdo+mnrHIsV0zd9HCYbE/JElshuW6YUI6N3qdGBuYKVWeg3IRFjc5vlIFJ7lv94AvXexmBRyFCTfxxEsHwA/w0sUxmcczB4Go5BfXFSLPuMzW4IPxbeGAk5xn+lmRT92'
@@ -63,23 +65,26 @@ steps:
   inputs:
     versionSpec: "4.6.2"
 
-- task: PowerShell@1
+- task: PowerShell@2
   inputs:
-    scriptName: "$(Build.Repository.LocalPath)\\configure.ps1"
+    filePath: "$(Build.Repository.LocalPath)\\configure.ps1"
     arguments: "-Force -CI"
+    failOnStderr: true
   displayName: "Run Configure.ps1"
 
-- task: PowerShell@1
+- task: PowerShell@2
   inputs:
-    scriptName: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\ConfigureVstsBuild.ps1"
+    filePath: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\ConfigureVstsBuild.ps1"
     arguments: "-BuildRTM $(BuildRTM)"
+    failOnStderr: true
   displayName: "Configure VSTS CI Environment"
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Print Environment Variables"
   inputs:
-    scriptType: "inlineScript"
-    inlineScript: |
+    targetType: "inline"
+    failOnStderr: true
+    script: |
       gci env:* | sort-object name
 
 - task: MSBuild@1
@@ -144,12 +149,13 @@ steps:
     configuration: "$(BuildConfiguration)"
     msbuildArguments: "/t:Pack /p:BuildRTM=$(BuildRTM) /p:ExcludeTestProjects=$(BuildRTM) /p:BuildNumber=$(BuildNumber) /binarylogger:$(Build.StagingDirectory)\\binlog\\05.PackNupkgs.binlog"
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "Check expected packages exist for publishing"
   name: "EnsureAllPackagesExist"
   inputs:
-    scriptName: "$(Build.Repository.LocalPath)\\scripts\\utils\\EnsureAllPackagesExist.ps1"
+    filePath: "$(Build.Repository.LocalPath)\\scripts\\utils\\EnsureAllPackagesExist.ps1"
     arguments: "-BuildRTM:$$(BuildRTM) -NupkgOutputPath '$(Build.Repository.LocalPath)\\artifacts\\$(NupkgOutputDir)'"
+    failOnStderr: true
 
 - task: MSBuild@1
   displayName: "Pack VSIX"
@@ -218,17 +224,19 @@ steps:
     msbuildArguments: "/p:IsSymbolBuild=true /p:BuildRTM=$(BuildRTM) /binarylogger:$(Build.StagingDirectory)\\binlog\\11.CollectBuildSymbols.binlog"
   condition: " and(succeeded(), eq(variables['IsOfficialBuild'], 'true')) "
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "LocValidation: Verify VSIX"
   inputs:
-    scriptName: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\BuildValidator.ps1"
+    filePath: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\BuildValidator.ps1"
     arguments: "-BuildRTM $(BuildRTM) -RepoRoot $(Build.Repository.LocalPath) -OutputLogsBasePath $(Build.Repository.LocalPath)\\logs -TmpPath $(Agent.TempDirectory) -ValidateVsix"
+    failOnStderr: true
   condition: "and(succeeded(), eq(variables['BuildRTM'], 'false'))"
 
-- task: PowerShell@1
+- task: PowerShell@2
   displayName: "LocValidation: Verify Artifacts"
   inputs:
-    scriptName: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\BuildValidator.ps1"
+    filePath: "$(Build.Repository.LocalPath)\\scripts\\cibuild\\BuildValidator.ps1"
     arguments: "-BuildRTM $(BuildRTM) -RepoRoot $(Build.Repository.LocalPath) -OutputLogsBasePath $(Build.Repository.LocalPath)\\logs"
+    failOnStderr: true
   condition: "and(succeeded(), eq(variables['BuildRTM'], 'false'))"
 

@@ -11,19 +11,22 @@ phases:
   
   steps:
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     inputs:
-      scriptName: "$(Build.Repository.LocalPath)\\configure.ps1"
+      filePath: "$(Build.Repository.LocalPath)\\configure.ps1"
       arguments: "-Force -CI"
+      failOnStderr: true
     displayName: "Run Configure.ps1"
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "Find NuGet.Client Build"
     inputs:
-      scriptType: "inlineScript"
-      arguments: "-PersonalAccessToken $(VstsPersonalAccessToken) -RootUrl $(VstsRestApiRootUrl) -DefinitionId $(NuGetClientDefinitionId)"
-      inlineScript: |
-        Param([string]$PersonalAccessToken, [string]$RootUrl, [string]$DefinitionId)
+      targetType: "inline"
+      failOnStderr: true
+      script: |
+        $PersonalAccessToken = $env:VSTS_PERSONAL_ACCESS_TOKEN
+        $RootUrl = $env:VSTS_REST_API_ROOT_URL
+        $DefinitionId = $env:NUGET_CLIENT_DEFINITION_ID
         $branchName = $env:NUGET_CLIENT_BRANCH
         $buildNumber = $env:NUGET_CLIENT_BUILD_NUMBER
         $url = '{0}/build/builds?definitions={1}&statusFilter=completed&resultFilter=succeeded,partiallySucceeded&$top=1&tagFilters={2}&buildNumber={3}&api-version=2.0' -f $RootUrl, $definitionId, $branchName, $buildNumber
@@ -41,12 +44,17 @@ phases:
         Write-Host "##vso[task.setvariable variable=NUGET_CLIENT_NUPKGDIRECTORY]$NupkgDirectory"
         Write-Host $sourceVersion, $branchName, $buildNumber
         Write-Host $NupkgDirectory
+    env:
+      VSTS_PERSONAL_ACCESS_TOKEN: $(VstsPersonalAccessToken)
+      VSTS_REST_API_ROOT_URL: $(VstsRestApiRootUrl)
+      NUGET_CLIENT_DEFINITION_ID: $(NuGetClientDefinitionId)
   
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "Print Environment Variables"
     inputs:
-      scriptType: "inlineScript"
-      inlineScript: |
+      targetType: "inline"
+      failOnStderr: true
+      script: |
         gci env:* | sort-object name
 
   - task: MSBuild@1
@@ -57,11 +65,12 @@ phases:
       configuration: '$(BuildConfiguration)'
       msbuildArguments: '/p:FeedUrl=$(PB_PublishBlobFeedUrl) /p:FeedApiKey=$(PB_PublishBlobFeedKey) /p:ManifestBranch=$(NUGET_CLIENT_BRANCH) /p:ManifestCommit=$(NUGET_CLIENT_SOURCEVERSION) /p:ManifestBuildId=$(NUGET_CLIENT_BUILD_NUMBER)'
 
-  - task: PowerShell@1
+  - task: PowerShell@2
     displayName: "Add Build Tags"
     inputs:
-      scriptType: "inlineScript"
-      inlineScript: |
+      targetType: "inline"
+      failOnStderr: true
+      script: |
         Write-Host "##vso[build.addbuildtag]$env:NUGET_CLIENT_BUILD_NUMBER"
         Write-Host "##vso[build.addbuildtag]$env:NUGET_CLIENT_BRANCH"
         Write-Host "##vso[build.addbuildtag]$env:NUGET_CLIENT_SOURCEVERSION"
