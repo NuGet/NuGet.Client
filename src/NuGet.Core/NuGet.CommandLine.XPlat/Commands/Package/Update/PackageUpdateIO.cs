@@ -213,19 +213,8 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
             packageDependency,
             resolvedVersion);
 
-        // MSBuildUtility only updated CPM Directory.Packages.props when "noVersion" is false.
-        const bool noVersion = false;
-
-        // Determine whether to add package reference conditionally or unconditionally
-        if (packageTfmAliases.Count == updatedPackageSpec.TargetFrameworks.Count)
-        {
-            // package is used by all project TFMs (no condition)
-            _msbuildUtility.AddPackageReference(updatedPackageSpec.FilePath, libraryDependency, noVersion);
-        }
-        else
-        {
-            _msbuildUtility.AddPackageReferencePerTFM(updatedPackageSpec.FilePath, libraryDependency, packageTfmAliases, noVersion);
-        }
+        bool isAllFrameworks = packageTfmAliases.Count == updatedPackageSpec.TargetFrameworks.Count;
+        _msbuildUtility.UpdatePackageReference(updatedPackageSpec.FilePath, libraryDependency, packageTfmAliases, isAllFrameworks);
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.GetLatestVersionAsync(string, bool, IReadOnlyList{string}?, ILogger, CancellationToken)"/>

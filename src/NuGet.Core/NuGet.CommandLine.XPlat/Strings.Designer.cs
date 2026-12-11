@@ -2719,15 +2719,6 @@ namespace NuGet.CommandLine.XPlat {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1}).
-        /// </summary>
-        internal static string Unsupported_UpdatePackageWithDifferentPerTfmVersions {
-            get {
-                return ResourceManager.GetString("Unsupported_UpdatePackageWithDifferentPerTfmVersions", resourceCulture);
-            }
-        }
-        
-        /// <summary>
         ///   Looks up a localized string similar to Unsupported: Updating more than one project is not yet supported.
         /// </summary>
         internal static string Unsupported_UpdatingMoreThanOneProject {

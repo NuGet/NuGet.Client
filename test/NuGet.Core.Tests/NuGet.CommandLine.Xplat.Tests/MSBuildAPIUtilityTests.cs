@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
@@ -542,6 +543,257 @@ namespace NuGet.CommandLine.Xplat.Tests
 
             // .csproj should contain PackageReference with version
             Assert.Contains(@"<PackageReference Include=""X"" Version=""1.0.0""", updatedProjectFile);
+        }
+
+        /// <summary>
+        /// A project without CPM references different versions of a package in conditional item groups. Updating the
+        /// package for one target framework only changes the item that applies to that target framework, and doesn't
+        /// add or flatten references.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithoutCPM_ConditionalReferencesWithDifferentVersions_UpdatesOnlyGivenFramework()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            string projectContent =
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    </PropertyGroup>
+    <ItemGroup Condition=""'$(TargetFramework)' == 'netstandard2.0'"">
+        <PackageReference Include=""X"" Version=""6.3.4"" />
+    </ItemGroup>
+    <ItemGroup Condition=""'$(TargetFramework)' == 'net8.0'"">
+        <PackageReference Include=""X"" Version=""6.14.3"" />
+    </ItemGroup>
+</Project>";
+            var projectPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "7.0.0"), ["netstandard2.0"], isAllFrameworks: false);
+
+            // Assert
+            string expectedProjectContent = projectContent.Replace(@"Version=""6.3.4""", @"Version=""7.0.0""");
+            File.ReadAllText(projectPath).Should().Be(expectedProjectContent);
+        }
+
+        /// <summary>
+        /// A project with CPM gets a package's version from a property that has a different definition per target framework,
+        /// like dotnet/roslyn's NuGet package references. Updating each target framework to a different version changes
+        /// the property definition that applies to each target framework, and keeps the property reference in the
+        /// PackageVersion item.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithCPM_VersionFromConditionalProperty_UpdatesPropertyDefinitionPerFramework()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            var propsFile =
+@"<Project>
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <XVersion Condition=""'$(TargetFramework)' == 'net8.0'"">6.14.3</XVersion>
+        <XVersion Condition=""'$(XVersion)' == ''"">6.3.4</XVersion>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageVersion Include=""X"" Version=""$(XVersion)"" />
+    </ItemGroup>
+</Project>";
+            var propsPath = Path.Combine(testDirectory, "Directory.Packages.props");
+            File.WriteAllText(propsPath, propsFile);
+
+            string projectContent =
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""X"" />
+    </ItemGroup>
+</Project>";
+            var projectPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "6.15.0"), ["netstandard2.0"], isAllFrameworks: false);
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "7.0.0"), ["net8.0"], isAllFrameworks: false);
+
+            // Assert
+            XDocument propsDocument = XDocument.Load(propsPath);
+            propsDocument.Descendants("XVersion")
+                .Select(e => (e.Attribute("Condition")?.Value, e.Value))
+                .Should().Equal(
+                    ("'$(TargetFramework)' == 'net8.0'", "7.0.0"),
+                    ("'$(XVersion)' == ''", "6.15.0"));
+            propsDocument.Descendants("PackageVersion").Single().Attribute("Version").Value.Should().Be("$(XVersion)");
+            File.ReadAllText(projectPath).Should().Be(projectContent);
+        }
+
+        /// <summary>
+        /// A project with CPM gets the versions of two packages from the same property. Updating the packages to different
+        /// versions using the same <see cref="MSBuildAPIUtility"/> sets the property to the highest of the versions,
+        /// regardless of the order of the updates.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithCPM_PropertySharedByPackages_KeepsHighestVersion()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+            var propsPath = WriteSharedVersionPropertyProps(testDirectory);
+            var projectPath = WriteProjectReferencingXAndY(testDirectory);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "2.0.0"), ["net8.0"], isAllFrameworks: true);
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("Y", "1.5.0"), ["net8.0"], isAllFrameworks: true);
+
+            // Assert
+            XDocument propsDocument = XDocument.Load(propsPath);
+            propsDocument.Descendants("SharedVersion").Single().Value.Should().Be("2.0.0");
+            propsDocument.Descendants("PackageVersion").Select(e => e.Attribute("Version").Value)
+                .Should().Equal("$(SharedVersion)", "$(SharedVersion)");
+        }
+
+        /// <summary>
+        /// A project with CPM gets the versions of two packages from the same property. A separate update operation, using
+        /// a different <see cref="MSBuildAPIUtility"/>, can set the property to a lower version than a previous operation.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithCPM_PropertySharedByPackages_SeparateOperationCanSetLowerVersion()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+            var propsPath = WriteSharedVersionPropertyProps(testDirectory);
+            var projectPath = WriteProjectReferencingXAndY(testDirectory);
+
+            // Act
+            new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null)
+                .UpdatePackageReference(projectPath, CreateLibraryDependency("X", "2.0.0"), ["net8.0"], isAllFrameworks: true);
+            new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null)
+                .UpdatePackageReference(projectPath, CreateLibraryDependency("Y", "1.5.0"), ["net8.0"], isAllFrameworks: true);
+
+            // Assert
+            XDocument.Load(propsPath).Descendants("SharedVersion").Single().Value.Should().Be("1.5.0");
+        }
+
+        private static string WriteSharedVersionPropertyProps(string directory)
+        {
+            var propsPath = Path.Combine(directory, "Directory.Packages.props");
+            File.WriteAllText(propsPath,
+@"<Project>
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <SharedVersion>1.0.0</SharedVersion>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageVersion Include=""X"" Version=""$(SharedVersion)"" />
+        <PackageVersion Include=""Y"" Version=""$(SharedVersion)"" />
+    </ItemGroup>
+</Project>");
+            return propsPath;
+        }
+
+        private static string WriteProjectReferencingXAndY(string directory)
+        {
+            var projectPath = Path.Combine(directory, "projectA.csproj");
+            File.WriteAllText(projectPath,
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""X"" />
+        <PackageReference Include=""Y"" />
+    </ItemGroup>
+</Project>");
+            return projectPath;
+        }
+        /// <summary>
+        /// A project without CPM gets a package's version from a property, which gets its value from another property.
+        /// Updating the package changes the property definition that has the literal version, and keeps both property
+        /// references.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithoutCPM_VersionFromPropertyChain_UpdatesLiteralPropertyDefinition()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            string projectContent =
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+        <SharedVersion>1.0.0</SharedVersion>
+        <XVersion>$(SharedVersion)</XVersion>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""X"" Version=""$(XVersion)"" />
+    </ItemGroup>
+</Project>";
+            var projectPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "2.0.0"), ["netstandard2.0", "net8.0"], isAllFrameworks: true);
+
+            // Assert
+            string expectedProjectContent = projectContent.Replace(">1.0.0<", ">2.0.0<");
+            File.ReadAllText(projectPath).Should().Be(expectedProjectContent);
+        }
+
+        /// <summary>
+        /// A project without CPM gets a package's version from a property whose value isn't a literal version. The property
+        /// can't be updated, so the package reference's version is replaced with the literal version.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithoutCPM_VersionFromNonLiteralProperty_ReplacesPackageReferenceVersion()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            string projectContent =
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <XMajorVersion>1</XMajorVersion>
+        <XVersion>$(XMajorVersion).0.0</XVersion>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""X"" Version=""$(XVersion)"" />
+    </ItemGroup>
+</Project>";
+            var projectPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "2.0.0"), ["net8.0"], isAllFrameworks: true);
+
+            // Assert
+            string expectedProjectContent = projectContent.Replace(@"Version=""$(XVersion)""", @"Version=""2.0.0""");
+            File.ReadAllText(projectPath).Should().Be(expectedProjectContent);
+        }
+
+        private static LibraryDependency CreateLibraryDependency(string packageId, string version)
+        {
+            return new LibraryDependency
+            {
+                LibraryRange = new LibraryRange(
+                    name: packageId,
+                    versionRange: VersionRange.Parse(version),
+                    typeConstraint: LibraryDependencyTarget.Package)
+            };
         }
 
         [Fact]

@@ -1484,12 +1484,6 @@ La ricerca viene eseguita in un confronto di stringhe senza distinzione tra maiu
         <target state="translated">Nome del firmatario attendibile esistente da rimuovere.</target>
         <note />
       </trans-unit>
-      <trans-unit id="Unsupported_UpdatePackageWithDifferentPerTfmVersions">
-        <source>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</source>
-        <target state="translated">Il pacchetto {0} fa riferimento a versioni diverse del pacchetto per framework di destinazione diversi. Ciò non è supportato da questo comando. Modificare direttamente il file di progetto. ({1})</target>
-        <note>0 - The package id
-1 - The project path</note>
-      </trans-unit>
       <trans-unit id="Unsupported_UpdatingMoreThanOneProject">
         <source>Unsupported: Updating more than one project is not yet supported</source>
         <target state="translated">Non supportato: l'aggiornamento di più progetti non è ancora supportato</target>

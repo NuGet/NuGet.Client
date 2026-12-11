@@ -1484,12 +1484,6 @@ La recherche est une comparaison de chaînes qui ne respecte pas la casse à l�
         <target state="translated">Nom du signataire approuvé existant à supprimer.</target>
         <note />
       </trans-unit>
-      <trans-unit id="Unsupported_UpdatePackageWithDifferentPerTfmVersions">
-        <source>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</source>
-        <target state="translated">Le package {0} fait référence à différentes versions du package pour différentes infrastructures cibles. Ceci n’est pas pris en charge par cette commande. Modifiez directement le fichier de projet. ({1})</target>
-        <note>0 - The package id
-1 - The project path</note>
-      </trans-unit>
       <trans-unit id="Unsupported_UpdatingMoreThanOneProject">
         <source>Unsupported: Updating more than one project is not yet supported</source>
         <target state="translated">Non pris en charge : La mise à jour de plusieurs projets n’est pas encore prise en charge</target>
