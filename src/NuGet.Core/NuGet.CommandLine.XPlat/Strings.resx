@@ -1063,11 +1063,6 @@ NuGet requires HTTPS sources. To use HTTP sources, you must explicitly set 'allo
     <comment>0 - a package name
 Do not translate "PackageVersion"</comment>
   </data>
-  <data name="Unsupported_UpdatePackageWithDifferentPerTfmVersions" xml:space="preserve">
-    <value>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</value>
-    <comment>0 - The package id
-1 - The project path</comment>
-  </data>
   <data name="PackageUpdateCommand_Description" xml:space="preserve">
     <value>Update referenced packages in a project or solution.</value>
   </data>
