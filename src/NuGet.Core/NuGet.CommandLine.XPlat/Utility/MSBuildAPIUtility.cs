@@ -14,7 +14,9 @@ using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Build.Construction;
+using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
+using Microsoft.Build.Evaluation.Context;
 using Microsoft.Build.Execution;
 using NuGet.Common;
 using NuGet.LibraryModel;
@@ -59,8 +61,20 @@ namespace NuGet.CommandLine.XPlat
 
         /// <summary>
         /// Imported files reloaded with their formatting preserved by <see cref="PreserveFormattingOfImports"/>.
+        /// Created on first use, so that constructing this type doesn't load MSBuild.
         /// </summary>
-        private readonly HashSet<ProjectRootElement> _formattingPreservedImports = new();
+        private HashSet<ProjectRootElement> _formattingPreservedImports;
+
+        /// <summary>
+        /// Evaluation context shared by the evaluations of projects opened for editing, so that SDK resolution, file system
+        /// lookups and glob expansions are reused across them instead of being repeated for every evaluation.
+        /// Editing only changes the content of existing project and props files, which isn't part of the shared state.
+        /// Created on first use, so that constructing this type doesn't load MSBuild.
+        /// </summary>
+        private EvaluationContext _editingEvaluationContext;
+
+        private EvaluationContext EditingEvaluationContext
+            => _editingEvaluationContext ??= EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
 
         public MSBuildAPIUtility(ILogger logger, IVirtualProjectBuilder virtualProjectBuilder)
         {
@@ -100,7 +114,14 @@ namespace NuGet.CommandLine.XPlat
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, Strings.Error_MsBuildUnableToOpenProject, projectCSProjPath));
             }
-            var project = new Project(projectRootElement, globalProperties, toolsVersion: null);
+            var project = Project.FromProjectRootElement(projectRootElement, new ProjectOptions
+            {
+                GlobalProperties = globalProperties,
+                ProjectCollection = ProjectCollection.GlobalProjectCollection,
+                EvaluationContext = EditingEvaluationContext,
+                // Editing only looks at items whose conditions are true, so false-conditioned items, such as disabled globs, aren't expanded.
+                LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition,
+            });
             PreserveFormattingOfImports(project);
             return new SaveableProject { Project = project, VirtualProject = isVirtual ? (projectCSProjPath, VirtualProjectBuilder) : null };
         }
@@ -131,14 +152,14 @@ namespace NuGet.CommandLine.XPlat
                 }
 
                 importedProject.Reload(throwIfUnsavedChanges: true, preserveFormatting: true);
-                _formattingPreservedImports.Add(importedProject);
+                (_formattingPreservedImports ??= new()).Add(importedProject);
                 reloaded = true;
             }
 
             if (reloaded)
             {
                 project.MarkDirty();
-                project.ReevaluateIfNecessary();
+                project.ReevaluateIfNecessary(EditingEvaluationContext);
             }
         }
 
