@@ -1146,13 +1146,88 @@ internal static class PackageUpdateCommandRunner
         DowngradedPackageVersionResolver versionResolver,
         CancellationToken cancellationToken)
     {
+        // The versions that the downgrades need are looked up concurrently. The downgrades are then processed in order, which
+        // can change the updates, so a downgrade might need a version that wasn't looked up yet, or not need one that was.
+        foreach (PackageDowngrade downgrade in downgrades)
+        {
+            if (GetDowngradeFix(downgrade) is { } fix)
+            {
+                versionResolver.StartLookup(downgrade.PackageId, downgrade.RequiredVersion, fix.IncludePrerelease, cancellationToken);
+            }
+        }
+
         var updatedPackages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (PackageDowngrade downgrade in downgrades)
         {
-            if (packagesWithSpecifiedVersion.Contains(downgrade.PackageId))
+            if (GetDowngradeFix(downgrade) is not { } fix)
             {
                 continue;
+            }
+
+            NuGetVersion? resolvedVersion = await versionResolver.GetVersionAsync(downgrade.PackageId, downgrade.RequiredVersion, fix.IncludePrerelease, cancellationToken);
+            if (resolvedVersion is null)
+            {
+                continue;
+            }
+
+            VersionRange newVersion = ToVersionRange(resolvedVersion);
+            string targetFrameworkAlias = fix.TargetFramework.TargetAlias;
+            projectPackageUpdates.TryGetValue(fix.Project.FilePath, out List<PackageUpdateResult>? results);
+
+            if (fix.ExistingIndex >= 0)
+            {
+                PackageUpdateResult existing = results![fix.ExistingIndex];
+                results[fix.ExistingIndex] = existing with { Package = existing.Package with { NewVersion = newVersion } };
+                updatedPackages.Add(downgrade.PackageId);
+                continue;
+            }
+
+            if (results is null)
+            {
+                results = [];
+                projectPackageUpdates.Add(fix.Project.FilePath, results);
+            }
+
+            int mergeIndex = results.FindIndex(result =>
+                string.Equals(result.Package.Id, downgrade.PackageId, StringComparison.OrdinalIgnoreCase)
+                && result.Package.CurrentVersion.Equals(fix.CurrentVersion)
+                && result.TransitivePin == fix.TransitivePin);
+            if (mergeIndex >= 0)
+            {
+                PackageUpdateResult existing = results[mergeIndex];
+                results[mergeIndex] = existing with
+                {
+                    Package = IsLowerThan(existing.Package.NewVersion, resolvedVersion) ? existing.Package with { NewVersion = newVersion } : existing.Package,
+                    TargetFrameworkAliases = [.. existing.TargetFrameworkAliases, targetFrameworkAlias],
+                };
+            }
+            else
+            {
+                results.Add(new PackageUpdateResult
+                {
+                    Package = new PackageToUpdate
+                    {
+                        Id = downgrade.PackageId,
+                        CurrentVersion = fix.CurrentVersion,
+                        NewVersion = newVersion,
+                    },
+                    TargetFrameworkAliases = [targetFrameworkAlias],
+                    TransitivePin = fix.TransitivePin,
+                });
+            }
+
+            updatedPackages.Add(downgrade.PackageId);
+        }
+
+        return updatedPackages.Count;
+
+        // Determines how the downgrade is fixed given the current updates, or returns null when it isn't fixed.
+        DowngradeFix? GetDowngradeFix(PackageDowngrade downgrade)
+        {
+            if (packagesWithSpecifiedVersion.Contains(downgrade.PackageId))
+            {
+                return null;
             }
 
             PackageSpec? project = dgSpec.GetProjectSpec(downgrade.ProjectPath);
@@ -1160,11 +1235,10 @@ internal static class PackageUpdateCommandRunner
                 tfm => string.Equals(tfm.TargetAlias, downgrade.TargetFrameworkAlias, StringComparison.OrdinalIgnoreCase));
             if (project is null || targetFramework is null)
             {
-                continue;
+                return null;
             }
 
             NuGetVersion requiredVersion = downgrade.RequiredVersion;
-            NuGetVersion? resolvedVersion;
             projectPackageUpdates.TryGetValue(project.FilePath, out List<PackageUpdateResult>? results);
 
             int existingIndex = results?.FindIndex(result =>
@@ -1173,21 +1247,10 @@ internal static class PackageUpdateCommandRunner
             if (existingIndex >= 0)
             {
                 PackageUpdateResult existing = results![existingIndex];
-                if (IsLowerThan(existing.Package.NewVersion, requiredVersion))
-                {
-                    resolvedVersion = await versionResolver.GetVersionAsync(
-                        downgrade.PackageId,
-                        requiredVersion,
-                        includePrerelease: IsPrerelease(existing.Package.CurrentVersion) || IsPrerelease(existing.Package.NewVersion),
-                        cancellationToken);
-                    if (resolvedVersion is not null)
-                    {
-                        results[existingIndex] = existing with { Package = existing.Package with { NewVersion = ToVersionRange(resolvedVersion) } };
-                        updatedPackages.Add(downgrade.PackageId);
-                    }
-                }
-
-                continue;
+                return IsLowerThan(existing.Package.NewVersion, requiredVersion)
+                    ? new DowngradeFix(project, targetFramework, existingIndex, existing.Package.CurrentVersion, existing.TransitivePin,
+                        IncludePrerelease: IsPrerelease(existing.Package.CurrentVersion) || IsPrerelease(existing.Package.NewVersion))
+                    : null;
             }
 
             VersionRange currentVersion;
@@ -1198,7 +1261,7 @@ internal static class PackageUpdateCommandRunner
             {
                 if (dependency.AutoReferenced)
                 {
-                    continue;
+                    return null;
                 }
 
                 currentVersion = project.RestoreMetadata.CentralPackageFloatingVersionsEnabled
@@ -1216,60 +1279,13 @@ internal static class PackageUpdateCommandRunner
             }
             else
             {
-                continue;
+                return null;
             }
 
-            if (!IsLowerThan(currentVersion, requiredVersion))
-            {
-                continue;
-            }
-
-            resolvedVersion = await versionResolver.GetVersionAsync(downgrade.PackageId, requiredVersion, includePrerelease: IsPrerelease(currentVersion), cancellationToken);
-            if (resolvedVersion is null)
-            {
-                continue;
-            }
-
-            VersionRange newVersion = ToVersionRange(resolvedVersion);
-
-            if (results is null)
-            {
-                results = [];
-                projectPackageUpdates.Add(project.FilePath, results);
-            }
-
-            int mergeIndex = results.FindIndex(result =>
-                string.Equals(result.Package.Id, downgrade.PackageId, StringComparison.OrdinalIgnoreCase)
-                && result.Package.CurrentVersion.Equals(currentVersion)
-                && result.TransitivePin == transitivePin);
-            if (mergeIndex >= 0)
-            {
-                PackageUpdateResult existing = results[mergeIndex];
-                results[mergeIndex] = existing with
-                {
-                    Package = IsLowerThan(existing.Package.NewVersion, resolvedVersion) ? existing.Package with { NewVersion = newVersion } : existing.Package,
-                    TargetFrameworkAliases = [.. existing.TargetFrameworkAliases, targetFramework.TargetAlias],
-                };
-            }
-            else
-            {
-                results.Add(new PackageUpdateResult
-                {
-                    Package = new PackageToUpdate
-                    {
-                        Id = downgrade.PackageId,
-                        CurrentVersion = currentVersion,
-                        NewVersion = newVersion,
-                    },
-                    TargetFrameworkAliases = [targetFramework.TargetAlias],
-                    TransitivePin = transitivePin,
-                });
-            }
-
-            updatedPackages.Add(downgrade.PackageId);
+            return IsLowerThan(currentVersion, requiredVersion)
+                ? new DowngradeFix(project, targetFramework, ExistingIndex: -1, currentVersion, transitivePin, IncludePrerelease: IsPrerelease(currentVersion))
+                : null;
         }
-
-        return updatedPackages.Count;
 
         static bool IsLowerThan(VersionRange version, NuGetVersion other)
             => version.MinVersion is null || version.MinVersion < other;
@@ -1280,6 +1296,18 @@ internal static class PackageUpdateCommandRunner
         static VersionRange ToVersionRange(NuGetVersion version)
             => VersionRange.Parse(version.OriginalVersion ?? version.ToNormalizedString());
     }
+
+    /// <summary>
+    /// How a downgrade is fixed: by raising the update at <paramref name="ExistingIndex"/> in the updates of
+    /// <paramref name="Project"/>, or, when it's -1, by adding or merging an update from <paramref name="CurrentVersion"/>.
+    /// </summary>
+    private readonly record struct DowngradeFix(
+        PackageSpec Project,
+        TargetFrameworkInformation TargetFramework,
+        int ExistingIndex,
+        VersionRange CurrentVersion,
+        bool TransitivePin,
+        bool IncludePrerelease);
 
     /// <summary>
     /// Finds the versions that downgraded packages are updated to. The same restrictions apply as to the versions that
@@ -1294,15 +1322,31 @@ internal static class PackageUpdateCommandRunner
         private readonly ILoggerWithColor _logger;
         private readonly Dictionary<string, Dictionary<(NuGetVersion RequiredVersion, bool IncludePrerelease), NuGetVersion?>> _versions =
             new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Dictionary<(NuGetVersion RequiredVersion, bool IncludePrerelease), Task<VersionLookup>>> _lookups =
+            new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _packagesAwaitingCooldown = new(StringComparer.OrdinalIgnoreCase);
         private PackageSourceMapping? _sourceMapping;
-        private IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>? _knownVulnerabilities;
+        private Task<IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>?>? _knownVulnerabilities;
 
         public DowngradedPackageVersionResolver(IPackageUpdateIO packageUpdateIO, bool excludeVulnerableVersions, ILoggerWithColor logger)
         {
             _packageUpdateIO = packageUpdateIO;
             _excludeVulnerableVersions = excludeVulnerableVersions;
             _logger = logger;
+        }
+
+        /// <summary>Starts looking up the lowest allowed version of a package that is at least the required version,
+        /// so that <see cref="GetVersionAsync"/> doesn't wait for the lookup, or not as long. Nothing is logged
+        /// until <see cref="GetVersionAsync"/> gets the version.</summary>
+        /// <param name="packageId">The ID of the package.</param>
+        /// <param name="requiredVersion">The version that the dependents of the package require.</param>
+        /// <param name="includePrerelease">Whether prerelease versions are allowed, which they also are when
+        /// <paramref name="requiredVersion"/> is a prerelease version.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        public void StartLookup(string packageId, NuGetVersion requiredVersion, bool includePrerelease, CancellationToken cancellationToken)
+        {
+            includePrerelease |= requiredVersion.IsPrerelease;
+            GetOrStartLookup(packageId, requiredVersion, includePrerelease, cancellationToken);
         }
 
         /// <summary>Gets the lowest allowed version of a package that is at least the required version.</summary>
@@ -1325,7 +1369,8 @@ internal static class PackageUpdateCommandRunner
 
             if (!packageVersions.TryGetValue((requiredVersion, includePrerelease), out NuGetVersion? version))
             {
-                version = await FindVersionAsync(packageId, requiredVersion, includePrerelease, cancellationToken);
+                VersionLookup lookup = await GetOrStartLookup(packageId, requiredVersion, includePrerelease, cancellationToken);
+                version = GetVersion(packageId, requiredVersion, lookup);
                 packageVersions.Add((requiredVersion, includePrerelease), version);
             }
 
@@ -1342,48 +1387,79 @@ internal static class PackageUpdateCommandRunner
             }
         }
 
-        private async Task<NuGetVersion?> FindVersionAsync(string packageId, NuGetVersion requiredVersion, bool includePrerelease, CancellationToken cancellationToken)
+        private Task<VersionLookup> GetOrStartLookup(string packageId, NuGetVersion requiredVersion, bool includePrerelease, CancellationToken cancellationToken)
+        {
+            if (!_lookups.TryGetValue(packageId, out Dictionary<(NuGetVersion, bool), Task<VersionLookup>>? packageLookups))
+            {
+                packageLookups = [];
+                _lookups.Add(packageId, packageLookups);
+            }
+
+            if (!packageLookups.TryGetValue((requiredVersion, includePrerelease), out Task<VersionLookup>? lookup))
+            {
+                lookup = LookUpVersionAsync(packageId, requiredVersion, includePrerelease, cancellationToken);
+                packageLookups.Add((requiredVersion, includePrerelease), lookup);
+            }
+
+            return lookup;
+        }
+
+        private async Task<VersionLookup> LookUpVersionAsync(string packageId, NuGetVersion requiredVersion, bool includePrerelease, CancellationToken cancellationToken)
         {
             _sourceMapping ??= _packageUpdateIO.GetPackageSourceMapping();
             IReadOnlyList<string>? mappedSources = _sourceMapping.IsEnabled ? _sourceMapping.GetConfiguredPackageSources(packageId) : null;
             if (mappedSources is not null && mappedSources.Count == 0)
             {
-                _logger.LogError(Messages.Error_PackageSourceMappingNotFound(packageId));
-                return null;
+                return new VersionLookup(Result: default, Error: Messages.Error_PackageSourceMappingNotFound(packageId));
             }
 
-            if (_excludeVulnerableVersions && _knownVulnerabilities is null)
+            IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>? knownVulnerabilities = null;
+            if (_excludeVulnerableVersions)
             {
-                var remappedLogger = new RemappedLevelLogger(
-                    _logger,
-                    new RemappedLevelLogger.Mapping
-                    {
-                        Information = LogLevel.Verbose,
-                    });
-                _knownVulnerabilities = await _packageUpdateIO.GetKnownVulnerabilitiesAsync(remappedLogger, cancellationToken);
+                _knownVulnerabilities ??= GetKnownVulnerabilitiesAsync(cancellationToken);
+                knownVulnerabilities = await _knownVulnerabilities;
             }
 
-            PackageVersionLookupResult versionLookup;
             try
             {
-                versionLookup = await _packageUpdateIO.GetLowestVersionAsync(
+                PackageVersionLookupResult result = await _packageUpdateIO.GetLowestVersionAsync(
                     packageId,
                     requiredVersion,
                     includePrerelease,
                     mappedSources,
-                    _knownVulnerabilities,
+                    knownVulnerabilities,
                     NullLogger.Instance,
                     cancellationToken);
+                return new VersionLookup(result, Error: null);
             }
             catch (PackageUpdateException exception)
             {
-                _logger.LogError(exception.Message);
+                return new VersionLookup(Result: default, exception.Message);
+            }
+        }
+
+        private async Task<IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>?> GetKnownVulnerabilitiesAsync(CancellationToken cancellationToken)
+        {
+            var remappedLogger = new RemappedLevelLogger(
+                _logger,
+                new RemappedLevelLogger.Mapping
+                {
+                    Information = LogLevel.Verbose,
+                });
+            return await _packageUpdateIO.GetKnownVulnerabilitiesAsync(remappedLogger, cancellationToken);
+        }
+
+        private NuGetVersion? GetVersion(string packageId, NuGetVersion requiredVersion, VersionLookup lookup)
+        {
+            if (lookup.Error is not null)
+            {
+                _logger.LogError(lookup.Error);
                 return null;
             }
 
-            if (versionLookup.Version is null)
+            if (lookup.Result.Version is null)
             {
-                if (versionLookup.VersionInCooldown is not null)
+                if (lookup.Result.VersionInCooldown is not null)
                 {
                     _packagesAwaitingCooldown.Add(packageId);
                 }
@@ -1393,8 +1469,11 @@ internal static class PackageUpdateCommandRunner
                 }
             }
 
-            return versionLookup.Version;
+            return lookup.Result.Version;
         }
+
+        /// <summary>The result of looking up a version, or the error that the lookup failed with.</summary>
+        private readonly record struct VersionLookup(PackageVersionLookupResult Result, string? Error);
     }
 
     /// <summary>

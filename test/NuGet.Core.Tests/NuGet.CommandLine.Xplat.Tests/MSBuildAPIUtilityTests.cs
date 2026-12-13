@@ -1046,6 +1046,50 @@ namespace NuGet.CommandLine.Xplat.Tests
                 });
         }
 
+        /// <summary>
+        /// A project references a package with a version from a property that is defined in
+        /// <c>obj\projectA.csproj.nuget.g.props</c>, which MSBuild imports from the project extensions path and restore
+        /// generates. Updating the package sets the version on the package reference and leaves the generated file unchanged.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_VersionPropertyInProjectExtensionFile_UpdatesPackageReference()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            Directory.CreateDirectory(Path.Combine(testDirectory, "obj"));
+            var generatedPropsPath = Path.Combine(testDirectory, "obj", "projectA.csproj.nuget.g.props");
+            string generatedPropsContent =
+@"<Project>
+    <PropertyGroup>
+        <XVersion>1.0.0</XVersion>
+    </PropertyGroup>
+</Project>";
+            File.WriteAllText(generatedPropsPath, generatedPropsContent);
+
+            var projectPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectPath,
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""X"" Version=""$(XVersion)"" />
+    </ItemGroup>
+</Project>");
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "2.0.0"), ["net8.0"], isAllFrameworks: true);
+
+            // Assert
+            File.ReadAllText(generatedPropsPath).Should().Be(generatedPropsContent);
+            XDocument.Load(projectPath).Descendants("PackageReference")
+                .Select(e => (e.Attribute("Include").Value, e.Attribute("Version").Value))
+                .Should().Equal(("X", "2.0.0"));
+        }
+
         private static LibraryDependency CreateLibraryDependency(string packageId, string version)
         {
             return new LibraryDependency

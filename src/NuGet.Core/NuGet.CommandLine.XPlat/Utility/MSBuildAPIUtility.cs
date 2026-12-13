@@ -983,7 +983,8 @@ namespace NuGet.CommandLine.XPlat
         private static readonly Regex SinglePropertyReferenceRegex = new(@"^\s*\$\(\s*([A-Za-z_][A-Za-z0-9_\-]*)\s*\)\s*$", RegexOptions.CultureInvariant);
 
         /// <summary>
-        /// Determines whether the file is part of the user's sources, rather than the .NET SDK, MSBuild, or an MSBuild SDK package.
+        /// Determines whether the file is part of the user's sources, rather than the .NET SDK, MSBuild, an MSBuild SDK package, or
+        /// a project extension file, such as the props and targets files that restore generates.
         /// </summary>
         private static bool IsUserEditableFile(Project project, ProjectRootElement projectRootElement)
         {
@@ -1008,7 +1009,29 @@ namespace NuGet.CommandLine.XPlat
                 }
             }
 
-            return true;
+            return !IsProjectExtensionFile(project, fullPath);
+        }
+
+        /// <summary>
+        /// Determines whether the file is one of the files that MSBuild imports from <c>$(MSBuildProjectExtensionsPath)</c>, named
+        /// <c>$(MSBuildProjectFile).*.props</c> or <c>$(MSBuildProjectFile).*.targets</c>, such as the props and targets files that
+        /// restore generates.
+        /// </summary>
+        private static bool IsProjectExtensionFile(Project project, string fullPath)
+        {
+            string projectExtensionsPath = project.GetPropertyValue("MSBuildProjectExtensionsPath");
+            if (string.IsNullOrEmpty(projectExtensionsPath))
+            {
+                return false;
+            }
+
+            string projectExtensionsDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(project.DirectoryPath, projectExtensionsPath)));
+            string fileName = Path.GetFileName(fullPath);
+            string extension = Path.GetExtension(fileName);
+
+            return string.Equals(Path.GetDirectoryName(fullPath), projectExtensionsDirectory, PathUtility.GetStringComparisonBasedOnOS())
+                && fileName.StartsWith(Path.GetFileName(project.FullPath) + ".", PathUtility.GetStringComparisonBasedOnOS())
+                && (string.Equals(extension, ".props", StringComparison.OrdinalIgnoreCase) || string.Equals(extension, ".targets", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>

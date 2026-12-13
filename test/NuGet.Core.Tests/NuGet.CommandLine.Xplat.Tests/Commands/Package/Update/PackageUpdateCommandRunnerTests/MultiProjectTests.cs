@@ -1127,6 +1127,90 @@ public class MultiProjectTests
     }
 
     /// <summary>
+    /// With <c>--update-dependencies</c>, when the preview restore reports several downgraded packages, the versions they
+    /// are updated to are looked up concurrently: the lookup for <c>Contoso.Dep</c> only completes once the lookup for
+    /// <c>Contoso.Lib</c> has started. Both packages are updated to their required versions.
+    /// </summary>
+    [Fact]
+    public async Task UpdateDependencies_SeveralDowngradedPackages_LooksUpVersionsConcurrently()
+    {
+        // Arrange
+        string projectPath = Path.Combine(GetSolutionDirectory(), "App", "App.csproj");
+        PackageSpec project = CreateProjectWithDependency(projectPath, centralPackageManagement: false, referenceDependency: true);
+
+        DependencyGraphSpec dgSpec = new DependencyGraphSpec();
+        dgSpec.AddProject(project);
+        dgSpec.AddRestore(projectPath);
+
+        TestData testData = InitTest(projectPath, [], dgSpec);
+        testData = testData with { CommandArgs = testData.CommandArgs with { UpdateDependencies = true } };
+
+        var failedResult = new Mock<IPackageUpdateIO.RestoreResult>();
+        failedResult.SetupGet(x => x.Success).Returns(false);
+        failedResult.SetupGet(x => x.Downgrades).Returns(
+        [
+            new PackageDowngrade(projectPath, "net9.0", "Contoso.Dep", NuGetVersion.Parse("1.2.0")),
+            new PackageDowngrade(projectPath, "net9.0", "Contoso.Lib", NuGetVersion.Parse("1.5.0")),
+        ]);
+
+        int previewCount = 0;
+        testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
+            It.IsAny<DependencyGraphSpec>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++previewCount == 1 ? failedResult.Object : Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success));
+
+        var libLookupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        testData.IoMock.Setup(x => x.GetLowestVersionAsync(
+            "Contoso.Dep",
+            It.IsAny<NuGetVersion>(),
+            It.IsAny<bool>(),
+            It.IsAny<IReadOnlyList<string>?>(),
+            It.IsAny<IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>?>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await libLookupStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                return new PackageVersionLookupResult(NuGetVersion.Parse("1.2.0"), null);
+            });
+        testData.IoMock.Setup(x => x.GetLowestVersionAsync(
+            "Contoso.Lib",
+            It.IsAny<NuGetVersion>(),
+            It.IsAny<bool>(),
+            It.IsAny<IReadOnlyList<string>?>(),
+            It.IsAny<IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>?>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                libLookupStarted.SetResult();
+                return Task.FromResult(new PackageVersionLookupResult(NuGetVersion.Parse("1.5.0"), null));
+            });
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
+        previewCount.Should().Be(2);
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
+            It.Is<PackageSpec>(p => p.FilePath == projectPath),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Contoso.Dep" && p.NewVersion.ToString() == "[1.2.0, )"),
+            It.IsAny<ILogger>()),
+            Times.Once);
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
+            It.Is<PackageSpec>(p => p.FilePath == projectPath),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Contoso.Lib" && p.NewVersion.ToString() == "[1.5.0, )"),
+            It.IsAny<ILogger>()),
+            Times.Once);
+    }
+
+    /// <summary>
     /// Creates a project that references <c>Contoso.Lib</c> 1.0.0, and either references <c>Contoso.Dep</c> 1.0.0, or with
     /// central package management, only pins it transitively.
     /// </summary>

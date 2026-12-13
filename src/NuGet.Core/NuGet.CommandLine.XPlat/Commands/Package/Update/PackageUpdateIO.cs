@@ -182,10 +182,12 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
     public async Task CommitAsync(IPackageUpdateIO.RestoreResult restorePreviewResult, CancellationToken none)
     {
         var restoreResult = (RestoreResult)restorePreviewResult;
-        foreach (var restoreResultPair in restoreResult.RestoreResultPairs)
-        {
-            await RestoreRunner.CommitAsync(restoreResultPair, CancellationToken.None);
-        }
+
+        // Each result writes the outputs of its own project, so the results are committed concurrently, as restore does.
+        await Parallel.ForEachAsync(
+            restoreResult.RestoreResultPairs,
+            new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+            async (restoreResultPair, _) => await RestoreRunner.CommitAsync(restoreResultPair, CancellationToken.None));
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.UpdatePackages(PackageSpec, IPackageUpdateIO.RestoreResult, IReadOnlyList{PackageUpdateResult}, ILogger)"/>
