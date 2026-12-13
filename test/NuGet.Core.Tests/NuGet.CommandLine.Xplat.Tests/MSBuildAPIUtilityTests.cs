@@ -931,6 +931,50 @@ namespace NuGet.CommandLine.Xplat.Tests
             File.ReadAllText(projectBPath).Should().Be(projectContent);
         }
 
+        /// <summary>
+        /// A project with CPM gets package versions from a <c>Directory.Packages.props</c> file that has blank lines, comments,
+        /// and a trailing new line. Updating a package version defined by an item and a package version defined by a property
+        /// changes only the versions, and preserves the blank lines, comments and trailing new line of the file.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithCPM_PropsFileFormatting_IsPreserved()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            string propsContent =
+                "<Project>\r\n" +
+                "\r\n" +
+                "  <!-- Central package management -->\r\n" +
+                "  <PropertyGroup>\r\n" +
+                "    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>\r\n" +
+                "\r\n" +
+                "    <YVersion>1.0.0</YVersion>\r\n" +
+                "  </PropertyGroup>\r\n" +
+                "\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <PackageVersion Include=\"X\" Version=\"1.0.0\" />\r\n" +
+                "    <PackageVersion Include=\"Y\" Version=\"$(YVersion)\" />\r\n" +
+                "  </ItemGroup>\r\n" +
+                "\r\n" +
+                "</Project>\r\n";
+            var propsPath = Path.Combine(testDirectory, "Directory.Packages.props");
+            File.WriteAllText(propsPath, propsContent);
+
+            var projectPath = WriteProjectReferencingXAndY(testDirectory);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "2.0.0"), ["net8.0"], isAllFrameworks: true);
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("Y", "3.0.0"), ["net8.0"], isAllFrameworks: true);
+
+            // Assert
+            File.ReadAllText(propsPath).Should().Be(propsContent
+                .Replace("Version=\"1.0.0\"", "Version=\"2.0.0\"")
+                .Replace("<YVersion>1.0.0</YVersion>", "<YVersion>3.0.0</YVersion>"));
+        }
+
         private static LibraryDependency CreateLibraryDependency(string packageId, string version)
         {
             return new LibraryDependency

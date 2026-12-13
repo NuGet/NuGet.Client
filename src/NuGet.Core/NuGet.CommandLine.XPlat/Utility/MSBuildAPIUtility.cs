@@ -57,6 +57,11 @@ namespace NuGet.CommandLine.XPlat
         /// </summary>
         private readonly VersionDefinitionUpdates _versionDefinitionUpdates = new();
 
+        /// <summary>
+        /// Imported files reloaded with their formatting preserved by <see cref="PreserveFormattingOfImports"/>.
+        /// </summary>
+        private readonly HashSet<ProjectRootElement> _formattingPreservedImports = new();
+
         public MSBuildAPIUtility(ILogger logger, IVirtualProjectBuilder virtualProjectBuilder)
         {
             Logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -83,7 +88,8 @@ namespace NuGet.CommandLine.XPlat
         }
 
         /// <summary>
-        /// Opens an MSBuild.Evaluation.Project type from a csproj file with the given global properties.
+        /// Opens an MSBuild.Evaluation.Project type from a csproj file with the given global properties, for editing the
+        /// project or the files it imports. The formatting of the files is preserved when they are saved.
         /// </summary>
         /// <param name="projectCSProjPath">CSProj file which needs to be evaluated</param>
         /// <param name="globalProperties">Global properties that should be used to evaluate the project while opening.</param>
@@ -94,7 +100,46 @@ namespace NuGet.CommandLine.XPlat
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, Strings.Error_MsBuildUnableToOpenProject, projectCSProjPath));
             }
-            return new SaveableProject { Project = new Project(projectRootElement, globalProperties, toolsVersion: null), VirtualProject = isVirtual ? (projectCSProjPath, VirtualProjectBuilder) : null };
+            var project = new Project(projectRootElement, globalProperties, toolsVersion: null);
+            PreserveFormattingOfImports(project);
+            return new SaveableProject { Project = project, VirtualProject = isVirtual ? (projectCSProjPath, VirtualProjectBuilder) : null };
+        }
+
+        /// <summary>
+        /// Reloads the user-editable files imported by <paramref name="project"/> with their formatting preserved, and
+        /// re-evaluates the project when any file is reloaded.
+        /// </summary>
+        /// <remarks>
+        /// The project file itself is opened with its formatting preserved, but evaluation loads imported files, such as
+        /// <c>Directory.Packages.props</c>, without preserving their formatting, so saving changes to them would remove blank
+        /// lines and reformat the files. The project root element cache reuses the reloaded files for later evaluations as
+        /// long as they're referenced, so they're kept in <see cref="_formattingPreservedImports"/>.
+        /// This must be called before any element of the imported files is looked up, since reloading replaces the elements.
+        /// </remarks>
+        private void PreserveFormattingOfImports(Project project)
+        {
+            bool reloaded = false;
+
+            foreach (ProjectRootElement importedProject in project.Imports.Select(import => import.ImportedProject).Distinct().ToList())
+            {
+                if (importedProject.PreserveFormatting
+                    || importedProject.HasUnsavedChanges
+                    || !IsUserEditableFile(project, importedProject)
+                    || !File.Exists(importedProject.FullPath))
+                {
+                    continue;
+                }
+
+                importedProject.Reload(throwIfUnsavedChanges: true, preserveFormatting: true);
+                _formattingPreservedImports.Add(importedProject);
+                reloaded = true;
+            }
+
+            if (reloaded)
+            {
+                project.MarkDirty();
+                project.ReevaluateIfNecessary();
+            }
         }
 
         private static bool IsCentralPackageManagementEnabled(Project project)
@@ -300,6 +345,7 @@ namespace NuGet.CommandLine.XPlat
         public void AddPackageReference(string projectPath, LibraryDependency libraryDependency, bool noVersion)
         {
             var project = GetProject(projectPath);
+            PreserveFormattingOfImports(project.Project);
 
             // Here we get package references for any framework.
             // If the project has a conditional reference, then an unconditional reference is not added.
