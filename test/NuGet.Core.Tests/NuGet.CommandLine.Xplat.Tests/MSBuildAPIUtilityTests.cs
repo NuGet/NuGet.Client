@@ -716,6 +716,7 @@ namespace NuGet.CommandLine.Xplat.Tests
 </Project>");
             return projectPath;
         }
+
         /// <summary>
         /// A project without CPM gets a package's version from a property, which gets its value from another property.
         /// Updating the package changes the property definition that has the literal version, and keeps both property
@@ -783,6 +784,151 @@ namespace NuGet.CommandLine.Xplat.Tests
             // Assert
             string expectedProjectContent = projectContent.Replace(@"Version=""$(XVersion)""", @"Version=""2.0.0""");
             File.ReadAllText(projectPath).Should().Be(expectedProjectContent);
+        }
+
+        /// <summary>
+        /// A project with CPM specifies a package's version by <c>VersionOverride</c>, and a targets file imported after the
+        /// project updates metadata of all package references, like dotnet/roslyn does. Updating the package changes the
+        /// <c>VersionOverride</c> in the project file and leaves the targets file unchanged.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithCPM_VersionOverrideAndItemUpdateInTargets_UpdatesVersionOverride()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            File.WriteAllText(Path.Combine(testDirectory, "Directory.Packages.props"),
+@"<Project>
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageVersion Include=""X"" Version=""1.0.0"" />
+    </ItemGroup>
+</Project>");
+
+            string targetsContent =
+@"<Project>
+    <ItemGroup>
+        <PackageReference Update=""@(PackageReference)"" PrivateAssets=""all"" />
+    </ItemGroup>
+</Project>";
+            var targetsPath = Path.Combine(testDirectory, "Directory.Build.targets");
+            File.WriteAllText(targetsPath, targetsContent);
+
+            string projectContent =
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""X"" VersionOverride=""1.5.0"" />
+    </ItemGroup>
+</Project>";
+            var projectPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("X", "2.0.0"), ["net8.0"], isAllFrameworks: true);
+
+            // Assert
+            File.ReadAllText(projectPath).Should().Be(projectContent.Replace(@"VersionOverride=""1.5.0""", @"VersionOverride=""2.0.0"""));
+            File.ReadAllText(targetsPath).Should().Be(targetsContent);
+        }
+
+        /// <summary>
+        /// A project with CPM references a package with an ID whose casing differs from the package's canonical ID. Updating
+        /// the package using the canonical ID updates the existing PackageVersion item instead of adding another one.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageReference_WithCPM_PackageIdCasingDiffers_UpdatesExistingPackageVersion()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            var propsPath = Path.Combine(testDirectory, "Directory.Packages.props");
+            File.WriteAllText(propsPath,
+@"<Project>
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageVersion Include=""Contoso.SDK.Tools"" Version=""1.0.0"" />
+    </ItemGroup>
+</Project>");
+
+            string projectContent =
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""Contoso.SDK.Tools"" />
+    </ItemGroup>
+</Project>";
+            var projectPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageReference(projectPath, CreateLibraryDependency("Contoso.Sdk.Tools", "2.0.0"), ["net8.0"], isAllFrameworks: true);
+
+            // Assert
+            XDocument.Load(propsPath).Descendants("PackageVersion")
+                .Select(e => (e.Attribute("Include").Value, e.Attribute("Version").Value))
+                .Should().Equal(("Contoso.SDK.Tools", "2.0.0"));
+            File.ReadAllText(projectPath).Should().Be(projectContent);
+        }
+
+        /// <summary>
+        /// Two projects with CPM don't reference a package, but pin it transitively with a <c>PackageVersion</c> item that
+        /// they share. Updating the central package version for both projects, to different versions, sets the shared item
+        /// to the highest version, and doesn't add package references to the projects.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdateCentralPackageVersion_SharedPackageVersion_KeepsHighestVersionAndAddsNoPackageReference()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            var propsPath = Path.Combine(testDirectory, "Directory.Packages.props");
+            File.WriteAllText(propsPath,
+@"<Project>
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageVersion Include=""X"" Version=""1.0.0"" />
+    </ItemGroup>
+</Project>");
+
+            string projectContent =
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+    </PropertyGroup>
+</Project>";
+            var projectAPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectAPath, projectContent);
+            var projectBPath = Path.Combine(testDirectory, "projectB.csproj");
+            File.WriteAllText(projectBPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdateCentralPackageVersion(projectAPath, "x", VersionRange.Parse("1.2.0"), ["net8.0"]);
+            msObject.UpdateCentralPackageVersion(projectBPath, "X", VersionRange.Parse("1.1.0"), ["net8.0"]);
+
+            // Assert
+            XDocument.Load(propsPath).Descendants("PackageVersion")
+                .Select(e => (e.Attribute("Include").Value, e.Attribute("Version").Value))
+                .Should().Equal(("X", "1.2.0"));
+            File.ReadAllText(projectAPath).Should().Be(projectContent);
+            File.ReadAllText(projectBPath).Should().Be(projectContent);
         }
 
         private static LibraryDependency CreateLibraryDependency(string packageId, string version)

@@ -1770,6 +1770,24 @@ namespace NuGet.CommandLine.XPlat {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}..
+        /// </summary>
+        internal static string PackageUpdate_DowngradedPackagesAwaitingCooldown {
+            get {
+                return ResourceManager.GetString("PackageUpdate_DowngradedPackagesAwaitingCooldown", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Unable to update downgraded package {0} because no eligible version {1} or higher was found..
+        /// </summary>
+        internal static string PackageUpdate_NoVersionForDowngradedPackage {
+            get {
+                return ResourceManager.GetString("PackageUpdate_NoVersionForDowngradedPackage", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Updated {0} packages in {1} scanned packages..
         /// </summary>
         internal static string PackageUpdate_FinalSummary {
@@ -1851,6 +1869,24 @@ namespace NuGet.CommandLine.XPlat {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents..
+        /// </summary>
+        internal static string PackageUpdate_UpdatingDowngradedPackages {
+            get {
+                return ResourceManager.GetString("PackageUpdate_UpdatingDowngradedPackages", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Updating downgraded packages in {0}..
+        /// </summary>
+        internal static string PackageUpdate_UpdatingDowngradedPackagesInProject {
+            get {
+                return ResourceManager.GetString("PackageUpdate_UpdatingDowngradedPackagesInProject", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Updating outdated packages in {0}..
         /// </summary>
         internal static string PackageUpdate_UpdatingOutdatedPackages {
@@ -1883,6 +1919,15 @@ namespace NuGet.CommandLine.XPlat {
         internal static string PackageUpdateCommand_ProjectOptionDescription {
             get {
                 return ResourceManager.GetString("PackageUpdateCommand_ProjectOptionDescription", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated..
+        /// </summary>
+        internal static string PackageUpdateCommand_UpdateDependenciesOptionDescription {
+            get {
+                return ResourceManager.GetString("PackageUpdateCommand_UpdateDependenciesOptionDescription", resourceCulture);
             }
         }
         

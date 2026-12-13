@@ -65,6 +65,18 @@ internal interface IPackageUpdateIO
         ILogger logger);
 
     /// <summary>
+    /// Updates the central package version (<c>PackageVersion</c>) of a package that the project doesn't reference, but
+    /// pins transitively, for the given target frameworks. No package reference is added.
+    /// </summary>
+    /// <param name="updatedPackageSpec">The updated project specification.</param>
+    /// <param name="packageTfmAliases">Target frameworks where the package version is pinned.</param>
+    /// <param name="package">The package and its new version.</param>
+    void UpdateCentralPackageVersion(
+        PackageSpec updatedPackageSpec,
+        List<string> packageTfmAliases,
+        PackageToUpdate package);
+
+    /// <summary>
     /// Gets the latest version of a package from package sources.
     /// </summary>
     /// <param name="packageId">The package name to check.</param>
@@ -107,6 +119,27 @@ internal interface IPackageUpdateIO
         IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>> knownVulnerabilities,
         CancellationToken cancellationToken);
 
+    /// <summary>Finds the lowest listed package version that is at least a minimum version, optionally excluding
+    /// versions with known vulnerabilities.</summary>
+    /// <param name="packageId">The package name to check.</param>
+    /// <param name="minVersion">The minimum version to accept.</param>
+    /// <param name="includePrerelease">Whether prerelease versions should be considered.</param>
+    /// <param name="allowedSources">Package source mapping sources configured for this package name.
+    /// <see langword="null"/> if package source mapping is not configured.</param>
+    /// <param name="knownVulnerabilities">The known vulnerabilities, whose affected versions aren't accepted.
+    /// <see langword="null"/> to accept versions regardless of vulnerabilities.</param>
+    /// <param name="logger">Output logger</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The lowest eligible version and the lowest version still in cooldown.</returns>
+    Task<PackageVersionLookupResult> GetLowestVersionAsync(
+        string packageId,
+        NuGetVersion minVersion,
+        bool includePrerelease,
+        IReadOnlyList<string>? allowedSources,
+        IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>? knownVulnerabilities,
+        ILogger logger,
+        CancellationToken cancellationToken);
+
     /// <summary>Gets the assets file for a project.</summary>
     /// <param name="dgSpec">The restore inputs for the project.</param>
     /// <param name="projectPath">The path to the project to get the assets file for.</param>
@@ -128,9 +161,28 @@ internal interface IPackageUpdateIO
         /// Was the preview restore operation successful
         /// </summary>
         public abstract bool Success { get; }
+
+        /// <summary>
+        /// The package downgrades (NU1109, NU1605) that the preview restore detected, with the highest version required
+        /// for each package, project, and target framework.
+        /// </summary>
+        public abstract IReadOnlyList<PackageDowngrade> Downgrades { get; }
     }
 
 }
+
+/// <summary>
+/// A package that a restore resolved to a lower version than a dependency in the graph requires.
+/// </summary>
+/// <param name="ProjectPath">The path of the project whose restore graph has the downgrade.</param>
+/// <param name="TargetFrameworkAlias">The target framework alias of the restore graph.</param>
+/// <param name="PackageId">The downgraded package.</param>
+/// <param name="RequiredVersion">The minimum version required by the dependency that was downgraded.</param>
+internal sealed record PackageDowngrade(
+    string ProjectPath,
+    string TargetFrameworkAlias,
+    string PackageId,
+    NuGetVersion RequiredVersion);
 
 /// <summary>
 /// Contains the results of "get package versions" lookup operation. For "get latest", Version represents the

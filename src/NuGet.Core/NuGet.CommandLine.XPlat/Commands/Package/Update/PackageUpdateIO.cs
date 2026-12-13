@@ -217,6 +217,12 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         _msbuildUtility.UpdatePackageReference(updatedPackageSpec.FilePath, libraryDependency, packageTfmAliases, isAllFrameworks);
     }
 
+    /// <inheritdoc cref="IPackageUpdateIO.UpdateCentralPackageVersion(PackageSpec, List{string}, PackageToUpdate)"/>
+    public void UpdateCentralPackageVersion(PackageSpec updatedPackageSpec, List<string> packageTfmAliases, PackageToUpdate package)
+    {
+        _msbuildUtility.UpdateCentralPackageVersion(updatedPackageSpec.FilePath, package.Id, package.NewVersion, packageTfmAliases);
+    }
+
     /// <inheritdoc cref="IPackageUpdateIO.GetLatestVersionAsync(string, bool, IReadOnlyList{string}?, ILogger, CancellationToken)"/>
     public async Task<PackageVersionLookupResult> GetLatestVersionAsync(
         string packageId,
@@ -315,12 +321,25 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.GetNonVulnerableAsync(string, IReadOnlyList{string}?, NuGetVersion, ILogger, IReadOnlyList{IReadOnlyDictionary{string, IReadOnlyList{PackageVulnerabilityInfo}}}, CancellationToken)"/>
-    public async Task<PackageVersionLookupResult> GetNonVulnerableAsync(
+    public Task<PackageVersionLookupResult> GetNonVulnerableAsync(
         string packageId,
         IReadOnlyList<string>? allowedSources,
         NuGetVersion minVersion,
         ILogger logger,
         IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>> knownVulnerabilities,
+        CancellationToken cancellationToken)
+    {
+        return GetLowestVersionAsync(packageId, minVersion, includePrerelease: false, allowedSources, knownVulnerabilities, logger, cancellationToken);
+    }
+
+    /// <inheritdoc cref="IPackageUpdateIO.GetLowestVersionAsync(string, NuGetVersion, bool, IReadOnlyList{string}?, IReadOnlyList{IReadOnlyDictionary{string, IReadOnlyList{PackageVulnerabilityInfo}}}?, ILogger, CancellationToken)"/>
+    public async Task<PackageVersionLookupResult> GetLowestVersionAsync(
+        string packageId,
+        NuGetVersion minVersion,
+        bool includePrerelease,
+        IReadOnlyList<string>? allowedSources,
+        IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>? knownVulnerabilities,
+        ILogger logger,
         CancellationToken cancellationToken)
     {
         var sources = GetSourcesForPackage(packageId, allowedSources);
@@ -331,10 +350,11 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         {
             SourceRepository sourceRepository = sources[source];
             // If package source is a local folder feed, it might not actually be async
-            lookups[source] = Task.Run(() => FindLowestNonVulnerablePackageVersionAsync(
+            lookups[source] = Task.Run(() => FindLowestPackageVersionAsync(
                 sourceRepository,
                 packageId,
                 minVersion,
+                includePrerelease,
                 isCooldownExempt,
                 utcNow,
                 knownVulnerabilities,
@@ -344,29 +364,29 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
         await Task.WhenAll(lookups);
 
-        NuGetVersion? lowestNonVulnerableVersion = null;
-        NuGetVersion? lowestNonVulnerableVersionInCooldown = null;
+        NuGetVersion? lowestVersion = null;
+        NuGetVersion? lowestVersionInCooldown = null;
         foreach (var task in lookups)
         {
             if (task.Result.Version is not null &&
-                (lowestNonVulnerableVersion is null || task.Result.Version < lowestNonVulnerableVersion))
+                (lowestVersion is null || task.Result.Version < lowestVersion))
             {
-                lowestNonVulnerableVersion = task.Result.Version;
+                lowestVersion = task.Result.Version;
             }
 
             if (task.Result.VersionInCooldown is not null &&
-                (lowestNonVulnerableVersionInCooldown is null || task.Result.VersionInCooldown < lowestNonVulnerableVersionInCooldown))
+                (lowestVersionInCooldown is null || task.Result.VersionInCooldown < lowestVersionInCooldown))
             {
-                lowestNonVulnerableVersionInCooldown = task.Result.VersionInCooldown;
+                lowestVersionInCooldown = task.Result.VersionInCooldown;
             }
         }
 
-        if (lowestNonVulnerableVersion is not null && lowestNonVulnerableVersionInCooldown >= lowestNonVulnerableVersion)
+        if (lowestVersion is not null && lowestVersionInCooldown >= lowestVersion)
         {
-            lowestNonVulnerableVersionInCooldown = null;
+            lowestVersionInCooldown = null;
         }
 
-        return new PackageVersionLookupResult(lowestNonVulnerableVersion, lowestNonVulnerableVersionInCooldown);
+        return new PackageVersionLookupResult(lowestVersion, lowestVersionInCooldown);
     }
 
     public PackageSourceMapping GetPackageSourceMapping()
@@ -404,13 +424,14 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         return sources;
     }
 
-    private async Task<PackageVersionLookupResult> FindLowestNonVulnerablePackageVersionAsync(
+    private async Task<PackageVersionLookupResult> FindLowestPackageVersionAsync(
         SourceRepository source,
         string packageId,
         NuGetVersion minVersion,
+        bool includePrerelease,
         bool isCooldownExempt,
         DateTimeOffset utcNow,
-        IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>> knownVulnerabilities,
+        IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>? knownVulnerabilities,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -422,7 +443,7 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
         var packageDetails = await packageMetadataResource.GetMetadataAsync(
             packageId,
-            includePrerelease: false,
+            includePrerelease: includePrerelease,
             includeUnlisted: false,
             _sourceCacheContext,
             logger,
@@ -465,6 +486,11 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
         bool PackageHasKnownVulnerability(PackageIdentity package)
         {
+            if (knownVulnerabilities is null)
+            {
+                return false;
+            }
+
             foreach (var sourceVulnerabilities in knownVulnerabilities)
             {
                 if (sourceVulnerabilities.TryGetValue(packageId, out var vulnerabilities))
@@ -598,8 +624,95 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
     internal class RestoreResult : IPackageUpdateIO.RestoreResult
     {
+        private IReadOnlyList<PackageDowngrade>? _downgrades;
+
         internal required IReadOnlyList<RestoreResultPair> RestoreResultPairs { get; init; }
 
         public override bool Success => RestoreResultPairs.All(pair => pair.Result.Success);
+
+        public override IReadOnlyList<PackageDowngrade> Downgrades => _downgrades ??= GetDowngrades();
+
+        private List<PackageDowngrade> GetDowngrades()
+        {
+            var downgrades = new Dictionary<(string ProjectPath, string TargetFrameworkAlias, string PackageId), NuGetVersion>(
+                ProjectTargetFrameworkPackageComparer.Instance);
+
+            foreach (RestoreResultPair pair in RestoreResultPairs)
+            {
+                PackageSpec project = pair.SummaryRequest.Request.Project;
+
+                // Downgrades whose warnings are suppressed, for example with NoWarn, don't have log messages and aren't reported.
+                List<IAssetsLogMessage> downgradeMessages = pair.Result.LogMessages
+                    .Where(message => (message.Code == NuGetLogCode.NU1605 || message.Code == NuGetLogCode.NU1109) && message.LibraryId is not null)
+                    .ToList();
+                if (downgradeMessages.Count == 0)
+                {
+                    continue;
+                }
+
+                foreach (RestoreTargetGraph graph in pair.Result.RestoreGraphs)
+                {
+                    if (graph.AnalyzeResult.Downgrades.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    string? targetFrameworkAlias = graph.TargetAlias ?? AddPackageReferenceCommandRunner.GetAliasForFramework(project, graph.Framework);
+                    if (targetFrameworkAlias is null)
+                    {
+                        continue;
+                    }
+
+                    // Restore doesn't report downgrades of dependencies that resolve to projects.
+                    var nonPackageIds = new HashSet<string>(
+                        graph.Flattened.Where(item => item.Key.Type != LibraryModel.LibraryType.Package).Select(item => item.Key.Name),
+                        StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var downgrade in graph.AnalyzeResult.Downgrades)
+                    {
+                        string packageId = downgrade.DowngradedFrom.Key.Name;
+                        NuGetVersion? requiredVersion = downgrade.DowngradedFrom.Key.VersionRange?.MinVersion;
+                        if (requiredVersion is null
+                            || nonPackageIds.Contains(packageId)
+                            || !downgradeMessages.Any(message => IsMessageForGraph(message, packageId, graph.TargetGraphName)))
+                        {
+                            continue;
+                        }
+
+                        var key = (project.FilePath, targetFrameworkAlias, packageId);
+                        if (!downgrades.TryGetValue(key, out NuGetVersion? existingVersion) || requiredVersion > existingVersion)
+                        {
+                            downgrades[key] = requiredVersion;
+                        }
+                    }
+                }
+            }
+
+            return downgrades
+                .Select(downgrade => new PackageDowngrade(downgrade.Key.ProjectPath, downgrade.Key.TargetFrameworkAlias, downgrade.Key.PackageId, downgrade.Value))
+                .ToList();
+
+            static bool IsMessageForGraph(IAssetsLogMessage message, string packageId, string targetGraphName)
+                => string.Equals(message.LibraryId, packageId, StringComparison.OrdinalIgnoreCase)
+                    && (message.TargetGraphs is null
+                        || message.TargetGraphs.Count == 0
+                        || message.TargetGraphs.Contains(targetGraphName, StringComparer.OrdinalIgnoreCase));
+        }
+
+        private sealed class ProjectTargetFrameworkPackageComparer : IEqualityComparer<(string ProjectPath, string TargetFrameworkAlias, string PackageId)>
+        {
+            public static readonly ProjectTargetFrameworkPackageComparer Instance = new();
+
+            public bool Equals((string ProjectPath, string TargetFrameworkAlias, string PackageId) x, (string ProjectPath, string TargetFrameworkAlias, string PackageId) y)
+                => StringComparer.OrdinalIgnoreCase.Equals(x.ProjectPath, y.ProjectPath)
+                    && StringComparer.OrdinalIgnoreCase.Equals(x.TargetFrameworkAlias, y.TargetFrameworkAlias)
+                    && StringComparer.OrdinalIgnoreCase.Equals(x.PackageId, y.PackageId);
+
+            public int GetHashCode((string ProjectPath, string TargetFrameworkAlias, string PackageId) obj)
+                => HashCode.Combine(
+                    StringComparer.OrdinalIgnoreCase.GetHashCode(obj.ProjectPath),
+                    StringComparer.OrdinalIgnoreCase.GetHashCode(obj.TargetFrameworkAlias),
+                    StringComparer.OrdinalIgnoreCase.GetHashCode(obj.PackageId));
+        }
     }
 }

@@ -983,6 +983,11 @@ For more information, visit https://docs.nuget.org/docs/reference/command-line-r
         <target state="translated">プロジェクト、ソリューション ファイル、ファイルベースのアプリ、またはプロジェクト ディレクトリへのパス。</target>
         <note />
       </trans-unit>
+      <trans-unit id="PackageUpdateCommand_UpdateDependenciesOptionDescription">
+        <source>Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</source>
+        <target state="new">Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="PackageUpdateCommand_VulnerableOptionDescription">
         <source>Upgrade packages with known vulnerabilities.</source>
         <target state="translated">既知の脆弱性があるパッケージをアップグレードします。</target>
@@ -1013,6 +1018,11 @@ For more information, visit https://docs.nuget.org/docs/reference/command-line-r
         <target state="translated">NuGetAuditMode が direct に設定されています。これは、既知の脆弱性がある推移的なパッケージは更新されないことを意味しています。詳細については、https://aka.ms/nuget/audit を参照してください。</target>
         <note>{Locked="NuGetAuditMode"}</note>
       </trans-unit>
+      <trans-unit id="PackageUpdate_DowngradedPackagesAwaitingCooldown">
+        <source>Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</source>
+        <target state="new">Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</target>
+        <note>{0}: Comma-separated package IDs</note>
+      </trans-unit>
       <trans-unit id="PackageUpdate_FinalSummary">
         <source>Updated {0} packages in {1} scanned packages.</source>
         <target state="translated">{1} 個のスキャンされたパッケージで {0} 個のパッケージを更新しました。</target>
@@ -1028,6 +1038,12 @@ For more information, visit https://docs.nuget.org/docs/reference/command-line-r
         <source>Loading Project(s).</source>
         <target state="translated">プロジェクトを読み込んでいます。</target>
         <note />
+      </trans-unit>
+      <trans-unit id="PackageUpdate_NoVersionForDowngradedPackage">
+        <source>Unable to update downgraded package {0} because no eligible version {1} or higher was found.</source>
+        <target state="new">Unable to update downgraded package {0} because no eligible version {1} or higher was found.</target>
+        <note>{0}: package id
+{1}: the version that dependents of the package require</note>
       </trans-unit>
       <trans-unit id="PackageUpdate_NoVulnerablePackages">
         <source>No upgradable packages have known vulnerabilities.</source>
@@ -1060,6 +1076,16 @@ For more information, visit https://docs.nuget.org/docs/reference/command-line-r
         <note>{0}: package id
 {1}: existing version
 {2}: new version</note>
+      </trans-unit>
+      <trans-unit id="PackageUpdate_UpdatingDowngradedPackages">
+        <source>The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</source>
+        <target state="new">The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</target>
+        <note>{0}: Number of downgraded packages being updated</note>
+      </trans-unit>
+      <trans-unit id="PackageUpdate_UpdatingDowngradedPackagesInProject">
+        <source>Updating downgraded packages in {0}.</source>
+        <target state="new">Updating downgraded packages in {0}.</target>
+        <note>{0}: the project or solution that is being updated</note>
       </trans-unit>
       <trans-unit id="PackageUpdate_UpdatingOutdatedPackages">
         <source>Updating outdated packages in {0}.</source>

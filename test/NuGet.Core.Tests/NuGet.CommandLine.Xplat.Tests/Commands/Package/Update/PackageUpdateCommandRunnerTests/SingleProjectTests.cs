@@ -414,6 +414,62 @@ public class SingleProjectTests
     }
 
     /// <summary>
+    /// When an explicit version is requested for a package that target frameworks reference with equal version ranges
+    /// written differently, the target frameworks are updated together by a single update.
+    /// </summary>
+    [Fact]
+    public async Task MultiTargeting_SpecificPackageWithVersion_EqualVersionRangesWrittenDifferently_UpdatesTfmsTogether()
+    {
+        // Arrange
+        PackageSpec packageSpec = CreateMultiTargetingPackageSpecWithPerTfmVersions("1.0.0", "[1.0.0, )");
+
+        TestData testData = InitTest([new Pkg { Id = "Contoso.Lib", VersionRange = VersionRange.Parse("2.0.0") }], packageSpec);
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
+        VerifyUpdatePackageReference(testData, ["netstandard2.0", "net9.0"], currentVersion: "[1.0.0, )", newVersion: "[2.0.0, )");
+        testData.IoMock.Verify(x => x.UpdatePackageReference(
+            It.IsAny<PackageSpec>(),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
+            It.IsAny<ILogger>()),
+            Times.Once);
+    }
+
+    /// <summary>
+    /// When an explicit version is requested that equals the referenced version range but is written differently, the
+    /// package isn't updated and the "already using the same version" warning is logged.
+    /// </summary>
+    [Fact]
+    public async Task MultiTargeting_SpecificPackageWithVersion_EqualVersionRangeWrittenDifferently_DoesNotUpdate()
+    {
+        // Arrange
+        PackageSpec packageSpec = CreateMultiTargetingPackageSpecWithPerTfmVersions("2.0.0", "2.0.0");
+
+        TestData testData = InitTest([new Pkg { Id = "Contoso.Lib", VersionRange = VersionRange.Parse("[2.0.0, )") }], packageSpec);
+
+        // Act
+        await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        testData.IoMock.Verify(x => x.UpdatePackageReference(
+            It.IsAny<PackageSpec>(),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
+            It.IsAny<ILogger>()),
+            Times.Never);
+        testData.LoggerMock.Verify(x => x.LogMinimal(
+            string.Format(Strings.Warning_AlreadyUsingSameVersion, "Contoso.Lib", "[2.0.0, )"),
+            It.IsAny<ConsoleColor>()),
+            Times.Once);
+    }
+
+    /// <summary>
     /// When the latest version is requested for a package whose version in one target framework is already the
     /// latest, only the other target framework is updated, and no "already highest version" warning is logged.
     /// </summary>

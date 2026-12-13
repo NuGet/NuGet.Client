@@ -52,9 +52,10 @@ namespace NuGet.CommandLine.XPlat
         public IVirtualProjectBuilder VirtualProjectBuilder { get; }
 
         /// <summary>
-        /// Versions written to MSBuild property definitions by <see cref="UpdatePackageReference"/> using this instance.
+        /// Versions written to MSBuild property definitions and version metadata by <see cref="UpdatePackageReference"/> and
+        /// <see cref="UpdateCentralPackageVersion"/> using this instance.
         /// </summary>
-        private readonly VersionPropertyUpdates _versionPropertyUpdates = new();
+        private readonly VersionDefinitionUpdates _versionDefinitionUpdates = new();
 
         public MSBuildAPIUtility(ILogger logger, IVirtualProjectBuilder virtualProjectBuilder)
         {
@@ -365,7 +366,7 @@ namespace NuGet.CommandLine.XPlat
                         continue;
                     }
 
-                    AddPackageReference(project, libraryDependency, existingPackageReferences, noVersion: false, framework, _versionPropertyUpdates);
+                    AddPackageReference(project, libraryDependency, existingPackageReferences, noVersion: false, framework, _versionDefinitionUpdates);
                 }
                 finally
                 {
@@ -389,6 +390,47 @@ namespace NuGet.CommandLine.XPlat
         }
 
         /// <summary>
+        /// Updates the version of the <c>PackageVersion</c> item that provides the central package version of a package for the
+        /// given target frameworks of a project that uses central package management. No package reference is added, so this
+        /// updates the version that a project that doesn't reference the package pins transitively.
+        /// </summary>
+        /// <remarks>
+        /// When the version is specified by an MSBuild property, the property definition is updated. A version definition that
+        /// is shared, for example by several projects, keeps the highest version written to it by this instance.
+        /// </remarks>
+        /// <param name="projectPath">Path to the project file.</param>
+        /// <param name="packageId">The package ID.</param>
+        /// <param name="newVersion">The new version.</param>
+        /// <param name="frameworks">Target framework aliases for which the central package version should be updated.</param>
+        public void UpdateCentralPackageVersion(string projectPath, string packageId, VersionRange newVersion, IReadOnlyList<string> frameworks)
+        {
+            ArgumentNullException.ThrowIfNull(packageId);
+            ArgumentNullException.ThrowIfNull(newVersion);
+            ArgumentNullException.ThrowIfNull(frameworks);
+
+            string packageVersion = newVersion.OriginalString ?? newVersion.MinVersion.ToString();
+
+            foreach (var framework in frameworks)
+            {
+                var globalProperties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                { { "TargetFramework", framework } };
+                var project = GetProject(projectPath, globalProperties);
+                try
+                {
+                    ProjectItem packageVersionItem = project.Project.Items.LastOrDefault(i => i.ItemType == PACKAGE_VERSION_TYPE_TAG && i.EvaluatedInclude.Equals(packageId, StringComparison.OrdinalIgnoreCase));
+                    if (packageVersionItem is not null)
+                    {
+                        UpdatePackageVersion(project, packageVersionItem, packageVersion, _versionDefinitionUpdates);
+                    }
+                }
+                finally
+                {
+                    ProjectCollection.GlobalProjectCollection.UnloadProject(project.Project);
+                }
+            }
+        }
+
+        /// <summary>
         /// Add package version/package reference to the solution/project based on if the project has been onboarded to CPM or not.
         /// </summary>
         /// <param name="project">Project that needs to be modified.</param>
@@ -396,13 +438,13 @@ namespace NuGet.CommandLine.XPlat
         /// <param name="existingPackageReferences">Package references that already exist in the project.</param>
         /// <param name="noVersion">If a version is passed in as a CLI argument.</param>
         /// <param name="framework">Target Framework for which the package reference should be added.</param>
-        /// <param name="versionPropertyUpdates">When not null and the existing version is specified by an MSBuild property, the property definition is updated instead of the property reference being replaced. Tracks the versions written to property definitions.</param>
+        /// <param name="versionDefinitionUpdates">When not null and the existing version is specified by an MSBuild property, the property definition is updated instead of the property reference being replaced. Tracks the versions written to property definitions.</param>
         private void AddPackageReference(SaveableProject project,
             LibraryDependency libraryDependency,
             IEnumerable<ProjectItem> existingPackageReferences,
             bool noVersion,
             string framework = null,
-            VersionPropertyUpdates versionPropertyUpdates = null)
+            VersionDefinitionUpdates versionDefinitionUpdates = null)
         {
             // Determine CPM status from the loaded project so callers don't need to check separately.
             bool isCentralPackageManagementEnabled = IsCentralPackageManagementEnabled(project.Project);
@@ -419,13 +461,13 @@ namespace NuGet.CommandLine.XPlat
                 else
                 {
                     // If the package already has a reference then try to update the reference.
-                    UpdatePackageReferenceItems(project, existingPackageReferences, libraryDependency, versionPropertyUpdates);
+                    UpdatePackageReferenceItems(project, existingPackageReferences, libraryDependency, versionDefinitionUpdates);
                 }
             }
             else
             {
                 // Get package version and VersionOverride if it already exists in the props file. Returns null if there is no matching package version.
-                ProjectItem packageReferenceInProps = project.Project.Items.LastOrDefault(i => i.ItemType == PACKAGE_REFERENCE_TYPE_TAG && i.EvaluatedInclude.Equals(libraryDependency.Name));
+                ProjectItem packageReferenceInProps = project.Project.Items.LastOrDefault(i => i.ItemType == PACKAGE_REFERENCE_TYPE_TAG && i.EvaluatedInclude.Equals(libraryDependency.Name, StringComparison.OrdinalIgnoreCase));
                 var versionOverrideExists = packageReferenceInProps?.Metadata.FirstOrDefault(i => i.Name.Equals("VersionOverride") && !string.IsNullOrWhiteSpace(i.EvaluatedValue));
 
                 if (!existingPackageReferences.Any())
@@ -439,12 +481,12 @@ namespace NuGet.CommandLine.XPlat
                 {
                     // Update if VersionOverride instead of Directory.Packages.props file
                     string packageVersion = libraryDependency.LibraryRange.VersionRange.OriginalString;
-                    UpdateVersionOverride(project, packageReferenceInProps, packageVersion, versionPropertyUpdates);
+                    UpdateVersionOverride(project, packageReferenceInProps, packageVersion, versionDefinitionUpdates);
                 }
                 else
                 {
                     // Get package version if it already exists in the props file. Returns null if there is no matching package version.
-                    ProjectItem packageVersionInProps = project.Project.Items.LastOrDefault(i => i.ItemType == PACKAGE_VERSION_TYPE_TAG && i.EvaluatedInclude.Equals(libraryDependency.Name));
+                    ProjectItem packageVersionInProps = project.Project.Items.LastOrDefault(i => i.ItemType == PACKAGE_VERSION_TYPE_TAG && i.EvaluatedInclude.Equals(libraryDependency.Name, StringComparison.OrdinalIgnoreCase));
 
                     // If no <PackageVersion /> exists in the Directory.Packages.props file.
                     if (packageVersionInProps == null)
@@ -458,7 +500,7 @@ namespace NuGet.CommandLine.XPlat
                         if (!noVersion)
                         {
                             string packageVersion = libraryDependency.LibraryRange.VersionRange.OriginalString;
-                            UpdatePackageVersion(project, packageVersionInProps, packageVersion, versionPropertyUpdates);
+                            UpdatePackageVersion(project, packageVersionInProps, packageVersion, versionDefinitionUpdates);
                         }
 
                     }
@@ -657,11 +699,11 @@ namespace NuGet.CommandLine.XPlat
         /// <param name="project">Project that contains the package references.</param>
         /// <param name="packageReferencesItems">Existing package references.</param>
         /// <param name="libraryDependency">Package Dependency of the package to be added.</param>
-        /// <param name="versionPropertyUpdates">When not null and the existing version is specified by an MSBuild property, the property definition is updated instead of the property reference being replaced. Tracks the versions written to property definitions.</param>
+        /// <param name="versionDefinitionUpdates">When not null and the existing version is specified by an MSBuild property, the property definition is updated instead of the property reference being replaced. Tracks the versions written to property definitions.</param>
         private void UpdatePackageReferenceItems(SaveableProject project,
            IEnumerable<ProjectItem> packageReferencesItems,
            LibraryDependency libraryDependency,
-           VersionPropertyUpdates versionPropertyUpdates)
+           VersionDefinitionUpdates versionDefinitionUpdates)
         {
             // We validate that the operation does not update any imported items
             // If it does then we throw a user friendly exception without making any changes
@@ -673,7 +715,7 @@ namespace NuGet.CommandLine.XPlat
                     libraryDependency.LibraryRange.VersionRange.MinVersion.ToString();
 
                 string existingVersion = packageReferenceItem.GetMetadata(VERSION_TAG)?.UnevaluatedValue;
-                if (versionPropertyUpdates is null || !TryUpdateVersionProperty(project, existingVersion, packageVersion, versionPropertyUpdates))
+                if (versionDefinitionUpdates is null || !TryUpdateVersionProperty(project, existingVersion, packageVersion, versionDefinitionUpdates))
                 {
                     packageReferenceItem.SetMetadataValue(VERSION_TAG, packageVersion);
                 }
@@ -694,23 +736,23 @@ namespace NuGet.CommandLine.XPlat
         /// <param name="project"></param>
         /// <param name="packageReference"></param>
         /// <param name="versionCLIArgument"></param>
-        /// <param name="versionPropertyUpdates">When not null and the existing version is specified by an MSBuild property, the property definition is updated instead of the property reference being replaced. Tracks the versions written to property definitions.</param>
-        internal static void UpdateVersionOverride(SaveableProject project, ProjectItem packageReference, string versionCLIArgument, VersionPropertyUpdates versionPropertyUpdates = null)
+        /// <param name="versionDefinitionUpdates">When not null and the existing version is specified by an MSBuild property, the property definition is updated instead of the property reference being replaced. Tracks the versions written to property definitions and to <c>VersionOverride</c> metadata, so that a definition shared by several updates keeps the highest version written to it.</param>
+        internal static void UpdateVersionOverride(SaveableProject project, ProjectItem packageReference, string versionCLIArgument, VersionDefinitionUpdates versionDefinitionUpdates = null)
         {
-            // Determine where the <PackageVersion /> item is decalred
-            ProjectItemElement packageReferenceItemElement = project.Project.GetItemProvenance(packageReference).LastOrDefault()?.ItemElement;
+            // The element that defines the effective VersionOverride, which might not be the last element that includes or
+            // updates the item, e.g. when a targets file updates metadata of all package references.
+            ProjectMetadataElement versionOverrideAttribute = GetDefiningMetadataElement(project, packageReference, "VersionOverride");
 
-            // Get the Version attribute on the packageVersionItemElement.
-            ProjectMetadataElement versionOverrideAttribute = packageReferenceItemElement.Metadata.FirstOrDefault(i => i.Name.Equals("VersionOverride"));
-
-            if (versionPropertyUpdates is not null && TryUpdateVersionProperty(project, versionOverrideAttribute.Value, versionCLIArgument, versionPropertyUpdates))
+            if (versionDefinitionUpdates is not null
+                && (TryUpdateVersionProperty(project, versionOverrideAttribute.Value, versionCLIArgument, versionDefinitionUpdates)
+                    || !versionDefinitionUpdates.TryRecord(versionOverrideAttribute, versionCLIArgument)))
             {
                 return;
             }
 
             // Update the version
             versionOverrideAttribute.Value = versionCLIArgument;
-            project.Save(packageReferenceItemElement.ContainingProject);
+            project.Save(versionOverrideAttribute.ContainingProject);
         }
 
         /// <summary>
@@ -719,35 +761,52 @@ namespace NuGet.CommandLine.XPlat
         /// <param name="project"></param>
         /// <param name="packageVersion"><PackageVersion /> item with a matching package ID.</param>
         /// <param name="versionCLIArgument">Version that is passed in as a CLI argument.</param>
-        /// <param name="versionPropertyUpdates">When not null and the existing version is specified by an MSBuild property, the property definition is updated instead of the property reference being replaced. Tracks the versions written to property definitions.</param>
-        internal static void UpdatePackageVersion(SaveableProject project, ProjectItem packageVersion, string versionCLIArgument, VersionPropertyUpdates versionPropertyUpdates = null)
+        /// <param name="versionDefinitionUpdates">When not null and the existing version is specified by an MSBuild property, the property definition is updated instead of the property reference being replaced. Tracks the versions written to property definitions and to <c>PackageVersion</c> metadata, so that a definition shared by several updates, for example by several projects, keeps the highest version written to it.</param>
+        internal static void UpdatePackageVersion(SaveableProject project, ProjectItem packageVersion, string versionCLIArgument, VersionDefinitionUpdates versionDefinitionUpdates = null)
         {
-            // Determine where the <PackageVersion /> item is decalred
-            ProjectItemElement packageVersionItemElement = project.Project.GetItemProvenance(packageVersion).LastOrDefault()?.ItemElement;
+            // The element that defines the effective Version, which might not be the last element that includes or updates the item.
+            ProjectMetadataElement versionAttribute = GetDefiningMetadataElement(project, packageVersion, "Version");
 
-            // Get the Version attribute on the packageVersionItemElement.
-            ProjectMetadataElement versionAttribute = packageVersionItemElement.Metadata.FirstOrDefault(i => i.Name.Equals("Version", StringComparison.OrdinalIgnoreCase));
-
-            if (versionPropertyUpdates is not null && TryUpdateVersionProperty(project, versionAttribute.Value, versionCLIArgument, versionPropertyUpdates))
+            if (versionDefinitionUpdates is not null
+                && (TryUpdateVersionProperty(project, versionAttribute.Value, versionCLIArgument, versionDefinitionUpdates)
+                    || !versionDefinitionUpdates.TryRecord(versionAttribute, versionCLIArgument)))
             {
                 return;
             }
 
             // Update the version
             versionAttribute.Value = versionCLIArgument;
-            project.Save(packageVersionItemElement.ContainingProject);
+            project.Save(versionAttribute.ContainingProject);
+        }
+
+        /// <summary>
+        /// Gets the metadata element that defines the effective value of the metadata of <paramref name="item"/>.
+        /// When the metadata of the item doesn't reference its defining element, gets the metadata element of
+        /// the last element that includes or updates the item and has the metadata.
+        /// </summary>
+        private static ProjectMetadataElement GetDefiningMetadataElement(SaveableProject project, ProjectItem item, string metadataName)
+        {
+            ProjectMetadataElement metadataElement = item.GetMetadata(metadataName)?.Xml;
+            if (metadataElement is not null)
+            {
+                return metadataElement;
+            }
+
+            return project.Project.GetItemProvenance(item)
+                .Select(provenance => provenance.ItemElement?.Metadata.LastOrDefault(m => m.Name.Equals(metadataName, StringComparison.OrdinalIgnoreCase)))
+                .LastOrDefault(m => m is not null);
         }
 
         /// <summary>
         /// When <paramref name="unevaluatedVersion"/> is a reference to an MSBuild property whose effective definition in
         /// <paramref name="project"/> is a literal value in a user-editable file, sets that property definition to
         /// <paramref name="newVersion"/> and saves the file containing it. The property definition is left unchanged when
-        /// <paramref name="versionPropertyUpdates"/> has already written a higher version to it, for example for another
+        /// <paramref name="versionDefinitionUpdates"/> has already written a higher version to it, for example for another
         /// package that uses the same property.
         /// </summary>
         /// <returns><see langword="true"/> if the version is provided by a property definition, which now has
         /// <paramref name="newVersion"/> or a higher version; otherwise <see langword="false"/>.</returns>
-        private static bool TryUpdateVersionProperty(SaveableProject project, string unevaluatedVersion, string newVersion, VersionPropertyUpdates versionPropertyUpdates)
+        private static bool TryUpdateVersionProperty(SaveableProject project, string unevaluatedVersion, string newVersion, VersionDefinitionUpdates versionDefinitionUpdates)
         {
             ProjectPropertyElement propertyElement = FindVersionPropertyElement(project.Project, unevaluatedVersion);
             if (propertyElement is null)
@@ -755,7 +814,7 @@ namespace NuGet.CommandLine.XPlat
                 return false;
             }
 
-            if (versionPropertyUpdates.TryRecord(propertyElement, newVersion))
+            if (versionDefinitionUpdates.TryRecord(propertyElement, newVersion))
             {
                 propertyElement.Value = newVersion;
                 project.Save(propertyElement.ContainingProject);
@@ -1302,11 +1361,13 @@ namespace NuGet.CommandLine.XPlat
 
         /// <summary>
         /// Tracks the versions written to MSBuild property definitions, so that a property definition that provides the
-        /// version of several package references keeps the highest version written to it.
+        /// version of several package references keeps the highest version written to it. The versions written to version
+        /// metadata, such as the <c>Version</c> of a <c>PackageVersion</c> item that several projects share, are tracked the
+        /// same way.
         /// </summary>
-        internal sealed class VersionPropertyUpdates
+        internal sealed class VersionDefinitionUpdates
         {
-            private readonly Dictionary<(string FilePath, string PropertyName, int Index), NuGetVersion> _writtenVersions = new();
+            private readonly Dictionary<(string FilePath, string Name, int Index), NuGetVersion> _writtenVersions = new();
 
             /// <summary>
             /// Records that <paramref name="newVersion"/> is written to <paramref name="propertyElement"/>, unless a higher or
@@ -1315,9 +1376,19 @@ namespace NuGet.CommandLine.XPlat
             /// <returns><see langword="true"/> if the property definition should be set to <paramref name="newVersion"/>;
             /// <see langword="false"/> if it already has a higher or equal version.</returns>
             public bool TryRecord(ProjectPropertyElement propertyElement, string newVersion)
-            {
-                var key = GetKey(propertyElement);
+                => TryRecord(GetKey(propertyElement), newVersion);
 
+            /// <summary>
+            /// Records that <paramref name="newVersion"/> is written to <paramref name="metadataElement"/>, unless a higher or
+            /// equal version has already been written to it.
+            /// </summary>
+            /// <returns><see langword="true"/> if the metadata should be set to <paramref name="newVersion"/>;
+            /// <see langword="false"/> if it already has a higher or equal version.</returns>
+            public bool TryRecord(ProjectMetadataElement metadataElement, string newVersion)
+                => TryRecord(GetKey(metadataElement), newVersion);
+
+            private bool TryRecord((string FilePath, string Name, int Index) key, string newVersion)
+            {
                 if (!NuGetVersion.TryParse(newVersion, out NuGetVersion version))
                 {
                     _writtenVersions.Remove(key);
@@ -1338,7 +1409,7 @@ namespace NuGet.CommandLine.XPlat
             /// that file. Unlike the element instance and its line number, this identity is preserved when the file is
             /// reevaluated or reformatted on save.
             /// </summary>
-            private static (string FilePath, string PropertyName, int Index) GetKey(ProjectPropertyElement propertyElement)
+            private static (string FilePath, string Name, int Index) GetKey(ProjectPropertyElement propertyElement)
             {
                 ProjectRootElement containingProject = propertyElement.ContainingProject;
                 int index = 0;
@@ -1356,6 +1427,37 @@ namespace NuGet.CommandLine.XPlat
                 }
 
                 return (containingProject.FullPath, propertyElement.Name.ToUpperInvariant(), index);
+            }
+
+            /// <summary>
+            /// Identifies item metadata by its file, its item type, include, update, and name, and its position among the
+            /// metadata with the same identity in that file, which is preserved when the file is reevaluated or reformatted on save.
+            /// </summary>
+            private static (string FilePath, string Name, int Index) GetKey(ProjectMetadataElement metadataElement)
+            {
+                ProjectRootElement containingProject = metadataElement.ContainingProject;
+                string name = GetName(metadataElement);
+                int index = 0;
+                foreach (ProjectMetadataElement element in containingProject.AllChildren.OfType<ProjectMetadataElement>())
+                {
+                    if (element == metadataElement)
+                    {
+                        break;
+                    }
+
+                    if (string.Equals(GetName(element), name, StringComparison.Ordinal))
+                    {
+                        index++;
+                    }
+                }
+
+                return (containingProject.FullPath, name, index);
+
+                static string GetName(ProjectMetadataElement element)
+                {
+                    var item = element.Parent as ProjectItemElement;
+                    return string.Join("|", item?.ItemType, item?.Include, item?.Update, element.Name).ToUpperInvariant();
+                }
             }
         }
     }

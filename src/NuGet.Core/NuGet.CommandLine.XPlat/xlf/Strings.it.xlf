@@ -983,6 +983,11 @@ Per altre informazioni, visitare https://docs.nuget.org/docs/reference/command-l
         <target state="translated">Percorso di un progetto o di un file di soluzione, un'app basata su file o una directory di progetto.</target>
         <note />
       </trans-unit>
+      <trans-unit id="PackageUpdateCommand_UpdateDependenciesOptionDescription">
+        <source>Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</source>
+        <target state="new">Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="PackageUpdateCommand_VulnerableOptionDescription">
         <source>Upgrade packages with known vulnerabilities.</source>
         <target state="translated">Aggiornare i pacchetti con vulnerabilità note.</target>
@@ -1013,6 +1018,11 @@ Per altre informazioni, visitare https://docs.nuget.org/docs/reference/command-l
         <target state="translated">NuGetAuditMode è impostato su Diretto, il che significa che i pacchetti transitivi con vulnerabilità note non verranno aggiornati. Per altre informazioni, vedere https://aka.ms/nuget/audit.</target>
         <note>{Locked="NuGetAuditMode"}</note>
       </trans-unit>
+      <trans-unit id="PackageUpdate_DowngradedPackagesAwaitingCooldown">
+        <source>Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</source>
+        <target state="new">Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</target>
+        <note>{0}: Comma-separated package IDs</note>
+      </trans-unit>
       <trans-unit id="PackageUpdate_FinalSummary">
         <source>Updated {0} packages in {1} scanned packages.</source>
         <target state="translated">{0} Pacchetti aggiornati nei {1} pacchetti analizzati.</target>
@@ -1028,6 +1038,12 @@ Per altre informazioni, visitare https://docs.nuget.org/docs/reference/command-l
         <source>Loading Project(s).</source>
         <target state="translated">Caricamento dei progetti in corso.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="PackageUpdate_NoVersionForDowngradedPackage">
+        <source>Unable to update downgraded package {0} because no eligible version {1} or higher was found.</source>
+        <target state="new">Unable to update downgraded package {0} because no eligible version {1} or higher was found.</target>
+        <note>{0}: package id
+{1}: the version that dependents of the package require</note>
       </trans-unit>
       <trans-unit id="PackageUpdate_NoVulnerablePackages">
         <source>No upgradable packages have known vulnerabilities.</source>
@@ -1060,6 +1076,16 @@ Per altre informazioni, visitare https://docs.nuget.org/docs/reference/command-l
         <note>{0}: package id
 {1}: existing version
 {2}: new version</note>
+      </trans-unit>
+      <trans-unit id="PackageUpdate_UpdatingDowngradedPackages">
+        <source>The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</source>
+        <target state="new">The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</target>
+        <note>{0}: Number of downgraded packages being updated</note>
+      </trans-unit>
+      <trans-unit id="PackageUpdate_UpdatingDowngradedPackagesInProject">
+        <source>Updating downgraded packages in {0}.</source>
+        <target state="new">Updating downgraded packages in {0}.</target>
+        <note>{0}: the project or solution that is being updated</note>
       </trans-unit>
       <trans-unit id="PackageUpdate_UpdatingOutdatedPackages">
         <source>Updating outdated packages in {0}.</source>
