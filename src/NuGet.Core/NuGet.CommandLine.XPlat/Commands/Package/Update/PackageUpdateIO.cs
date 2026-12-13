@@ -188,39 +188,52 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         }
     }
 
-    /// <inheritdoc cref="IPackageUpdateIO.UpdatePackageReference(PackageSpec, IPackageUpdateIO.RestoreResult, List{string}, PackageToUpdate, ILogger)"/>
-    public void UpdatePackageReference(PackageSpec updatedPackageSpec, IPackageUpdateIO.RestoreResult restorePreviewResult, List<string> packageTfmAliases, PackageToUpdate packageToUpdate, ILogger logger)
+    /// <inheritdoc cref="IPackageUpdateIO.UpdatePackages(PackageSpec, IPackageUpdateIO.RestoreResult, IReadOnlyList{PackageUpdateResult}, ILogger)"/>
+    public void UpdatePackages(PackageSpec updatedPackageSpec, IPackageUpdateIO.RestoreResult restorePreviewResult, IReadOnlyList<PackageUpdateResult> packages, ILogger logger)
     {
-        PackageDependency packageDependency = new PackageDependency(packageToUpdate.Id, packageToUpdate.NewVersion);
+        var updates = new List<PackageVersionUpdate>(packages.Count);
+        RestoreResultPair? restoreResultPair = null;
 
-        var restoreResult = (RestoreResult)restorePreviewResult;
-        var restoreResultPair = restoreResult.RestoreResultPairs.Single(pair =>
-            string.Equals(pair.SummaryRequest.Request.Project.FilePath, updatedPackageSpec.FilePath, StringComparison.OrdinalIgnoreCase));
-
-        if (!AddPackageReferenceCommandRunner.TryFindResolvedVersion(packageTfmAliases,
-            packageDependency.Id,
-            restoreResultPair.Result,
-            logger,
-            out NuGetVersion resolvedVersion))
+        foreach (PackageUpdateResult package in packages)
         {
-            return;
+            PackageToUpdate packageToUpdate = package.Package;
+            List<string> packageTfmAliases = package.TargetFrameworkAliases;
+
+            if (package.TransitivePin)
+            {
+                updates.Add(new CentralPackageVersionUpdate(packageToUpdate.Id, packageToUpdate.NewVersion, packageTfmAliases));
+                continue;
+            }
+
+            PackageDependency packageDependency = new PackageDependency(packageToUpdate.Id, packageToUpdate.NewVersion);
+
+            restoreResultPair ??= ((RestoreResult)restorePreviewResult).RestoreResultPairs.Single(pair =>
+                string.Equals(pair.SummaryRequest.Request.Project.FilePath, updatedPackageSpec.FilePath, StringComparison.OrdinalIgnoreCase));
+
+            if (!AddPackageReferenceCommandRunner.TryFindResolvedVersion(packageTfmAliases,
+                packageDependency.Id,
+                restoreResultPair.Result,
+                logger,
+                out NuGetVersion resolvedVersion))
+            {
+                continue;
+            }
+
+            // Generate the LibraryDependency using the same logic as AddPackageReferenceCommandRunner
+            var libraryDependency = AddPackageReferenceCommandRunner.GenerateLibraryDependency(
+                updatedPackageSpec,
+                customPackagesPath: null,
+                packageDependency,
+                resolvedVersion);
+
+            bool isAllFrameworks = packageTfmAliases.Count == updatedPackageSpec.TargetFrameworks.Count;
+            updates.Add(new PackageReferenceVersionUpdate(libraryDependency, packageTfmAliases, isAllFrameworks));
         }
 
-        // Generate the LibraryDependency using the same logic as AddPackageReferenceCommandRunner
-        var libraryDependency = AddPackageReferenceCommandRunner.GenerateLibraryDependency(
-            updatedPackageSpec,
-            customPackagesPath: null,
-            packageDependency,
-            resolvedVersion);
-
-        bool isAllFrameworks = packageTfmAliases.Count == updatedPackageSpec.TargetFrameworks.Count;
-        _msbuildUtility.UpdatePackageReference(updatedPackageSpec.FilePath, libraryDependency, packageTfmAliases, isAllFrameworks);
-    }
-
-    /// <inheritdoc cref="IPackageUpdateIO.UpdateCentralPackageVersion(PackageSpec, List{string}, PackageToUpdate)"/>
-    public void UpdateCentralPackageVersion(PackageSpec updatedPackageSpec, List<string> packageTfmAliases, PackageToUpdate package)
-    {
-        _msbuildUtility.UpdateCentralPackageVersion(updatedPackageSpec.FilePath, package.Id, package.NewVersion, packageTfmAliases);
+        if (updates.Count > 0)
+        {
+            _msbuildUtility.UpdatePackageVersions(updatedPackageSpec.FilePath, updates);
+        }
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.GetLatestVersionAsync(string, bool, IReadOnlyList{string}?, ILogger, CancellationToken)"/>

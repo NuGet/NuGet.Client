@@ -398,15 +398,101 @@ namespace NuGet.CommandLine.XPlat
         }
 
         /// <summary>
-        /// Updates the version of a package reference for the given target frameworks.
+        /// Updates the versions of packages in a project for their target frameworks. The project is evaluated once for each
+        /// target framework, and all updates for that target framework are made to that evaluation.
         /// </summary>
         /// <remarks>
-        /// The project is evaluated for each target framework, and the version that applies to that target framework is updated.
-        /// This allows a package to reference different versions in different target frameworks, for example via conditional
-        /// item groups. When the version is specified by an MSBuild property, the definition of the property that applies to
-        /// the target framework is updated, and the property reference is preserved.
-        /// Target frameworks that don't reference the package get a new package reference.
+        /// <para>The version that applies to each target framework is updated. This allows a package to reference different
+        /// versions in different target frameworks, for example via conditional item groups. When the version is specified by an
+        /// MSBuild property, the definition of the property that applies to the target framework is updated, and the property
+        /// reference is preserved. A version definition that is shared, for example by several packages or projects, keeps the
+        /// highest version written to it by this instance.</para>
+        /// <para>The project isn't re-evaluated between the updates for a target framework, so an update doesn't see changes to
+        /// the evaluation caused by an earlier update for the same target framework, such as a condition that depends on a
+        /// version property that was updated.</para>
+        /// <para>For a <see cref="PackageReferenceVersionUpdate"/>, target frameworks that don't reference the package get a new
+        /// package reference. A <see cref="CentralPackageVersionUpdate"/> doesn't add a package reference.</para>
         /// </remarks>
+        /// <param name="projectPath">Path to the project file.</param>
+        /// <param name="updates">The package version updates.</param>
+        public void UpdatePackageVersions(string projectPath, IReadOnlyList<PackageVersionUpdate> updates)
+        {
+            ArgumentNullException.ThrowIfNull(updates);
+
+            var frameworksWithoutReference = new List<string>[updates.Count];
+            var frameworks = updates.SelectMany(update => update.Frameworks).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            foreach (var framework in frameworks)
+            {
+                var globalProperties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                { { "TargetFramework", framework } };
+                var project = GetProject(projectPath, globalProperties);
+                try
+                {
+                    for (int i = 0; i < updates.Count; i++)
+                    {
+                        if (!updates[i].Frameworks.Contains(framework, StringComparer.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        switch (updates[i])
+                        {
+                            case PackageReferenceVersionUpdate packageReferenceUpdate:
+                                var existingPackageReferences = GetPackageReferences(project.Project, packageReferenceUpdate.LibraryDependency).ToList();
+                                if (existingPackageReferences.Count == 0)
+                                {
+                                    (frameworksWithoutReference[i] ??= new List<string>()).Add(framework);
+                                }
+                                else
+                                {
+                                    AddPackageReference(project, packageReferenceUpdate.LibraryDependency, existingPackageReferences, noVersion: false, framework, _versionDefinitionUpdates);
+                                }
+                                break;
+
+                            case CentralPackageVersionUpdate centralPackageVersionUpdate:
+                                ProjectItem packageVersionItem = project.Project.Items.LastOrDefault(item => item.ItemType == PACKAGE_VERSION_TYPE_TAG && item.EvaluatedInclude.Equals(centralPackageVersionUpdate.PackageId, StringComparison.OrdinalIgnoreCase));
+                                if (packageVersionItem is not null)
+                                {
+                                    VersionRange newVersion = centralPackageVersionUpdate.NewVersion;
+                                    UpdatePackageVersion(project, packageVersionItem, newVersion.OriginalString ?? newVersion.MinVersion.ToString(), _versionDefinitionUpdates);
+                                }
+                                break;
+
+                            default:
+                                throw new ArgumentException($"Unexpected update type: {updates[i].GetType()}", nameof(updates));
+                        }
+                    }
+                }
+                finally
+                {
+                    ProjectCollection.GlobalProjectCollection.UnloadProject(project.Project);
+                }
+            }
+
+            for (int i = 0; i < updates.Count; i++)
+            {
+                if (frameworksWithoutReference[i] is not { } frameworksToAdd)
+                {
+                    continue;
+                }
+
+                var packageReferenceUpdate = (PackageReferenceVersionUpdate)updates[i];
+                if (packageReferenceUpdate.IsAllFrameworks && frameworksToAdd.Count == packageReferenceUpdate.Frameworks.Count)
+                {
+                    AddPackageReference(projectPath, packageReferenceUpdate.LibraryDependency, noVersion: false);
+                }
+                else
+                {
+                    AddPackageReferencePerTFM(projectPath, packageReferenceUpdate.LibraryDependency, frameworksToAdd, noVersion: false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Updates the version of a package reference for the given target frameworks.
+        /// See <see cref="UpdatePackageVersions"/> for details.
+        /// </summary>
         /// <param name="projectPath">Path to the project file.</param>
         /// <param name="libraryDependency">Package dependency with the new version.</param>
         /// <param name="frameworks">Target framework aliases for which the package reference should be updated.</param>
@@ -417,54 +503,15 @@ namespace NuGet.CommandLine.XPlat
             ArgumentNullException.ThrowIfNull(libraryDependency);
             ArgumentNullException.ThrowIfNull(frameworks);
 
-            var frameworksWithoutReference = new List<string>();
-
-            foreach (var framework in frameworks)
-            {
-                var globalProperties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                { { "TargetFramework", framework } };
-                var project = GetProject(projectPath, globalProperties);
-                try
-                {
-                    var existingPackageReferences = GetPackageReferences(project.Project, libraryDependency).ToList();
-                    if (existingPackageReferences.Count == 0)
-                    {
-                        frameworksWithoutReference.Add(framework);
-                        continue;
-                    }
-
-                    AddPackageReference(project, libraryDependency, existingPackageReferences, noVersion: false, framework, _versionDefinitionUpdates);
-                }
-                finally
-                {
-                    ProjectCollection.GlobalProjectCollection.UnloadProject(project.Project);
-                }
-            }
-
-            if (frameworksWithoutReference.Count == 0)
-            {
-                return;
-            }
-
-            if (isAllFrameworks && frameworksWithoutReference.Count == frameworks.Count)
-            {
-                AddPackageReference(projectPath, libraryDependency, noVersion: false);
-            }
-            else
-            {
-                AddPackageReferencePerTFM(projectPath, libraryDependency, frameworksWithoutReference, noVersion: false);
-            }
+            UpdatePackageVersions(projectPath, [new PackageReferenceVersionUpdate(libraryDependency, frameworks, isAllFrameworks)]);
         }
 
         /// <summary>
         /// Updates the version of the <c>PackageVersion</c> item that provides the central package version of a package for the
         /// given target frameworks of a project that uses central package management. No package reference is added, so this
         /// updates the version that a project that doesn't reference the package pins transitively.
+        /// See <see cref="UpdatePackageVersions"/> for details.
         /// </summary>
-        /// <remarks>
-        /// When the version is specified by an MSBuild property, the property definition is updated. A version definition that
-        /// is shared, for example by several projects, keeps the highest version written to it by this instance.
-        /// </remarks>
         /// <param name="projectPath">Path to the project file.</param>
         /// <param name="packageId">The package ID.</param>
         /// <param name="newVersion">The new version.</param>
@@ -475,26 +522,7 @@ namespace NuGet.CommandLine.XPlat
             ArgumentNullException.ThrowIfNull(newVersion);
             ArgumentNullException.ThrowIfNull(frameworks);
 
-            string packageVersion = newVersion.OriginalString ?? newVersion.MinVersion.ToString();
-
-            foreach (var framework in frameworks)
-            {
-                var globalProperties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                { { "TargetFramework", framework } };
-                var project = GetProject(projectPath, globalProperties);
-                try
-                {
-                    ProjectItem packageVersionItem = project.Project.Items.LastOrDefault(i => i.ItemType == PACKAGE_VERSION_TYPE_TAG && i.EvaluatedInclude.Equals(packageId, StringComparison.OrdinalIgnoreCase));
-                    if (packageVersionItem is not null)
-                    {
-                        UpdatePackageVersion(project, packageVersionItem, packageVersion, _versionDefinitionUpdates);
-                    }
-                }
-                finally
-                {
-                    ProjectCollection.GlobalProjectCollection.UnloadProject(project.Project);
-                }
-            }
+            UpdatePackageVersions(projectPath, [new CentralPackageVersionUpdate(packageId, newVersion, frameworks)]);
         }
 
         /// <summary>
@@ -1568,4 +1596,30 @@ namespace NuGet.CommandLine.XPlat
             return this with { Project = new Project(Project.Xml, globalProperties, toolsVersion: null) };
         }
     }
+
+    /// <summary>
+    /// A package version update made by <see cref="MSBuildAPIUtility.UpdatePackageVersions"/>.
+    /// </summary>
+    /// <param name="Frameworks">Target framework aliases for which the version should be updated.</param>
+    internal abstract record PackageVersionUpdate(IReadOnlyList<string> Frameworks);
+
+    /// <summary>
+    /// Updates the version of a package reference.
+    /// </summary>
+    /// <param name="LibraryDependency">Package dependency with the new version.</param>
+    /// <param name="Frameworks">Target framework aliases for which the package reference should be updated.</param>
+    /// <param name="IsAllFrameworks">Whether <paramref name="Frameworks"/> contains all target frameworks of the project.
+    /// When none of the target frameworks reference the package, an unconditional package reference is added in this case.</param>
+    internal sealed record PackageReferenceVersionUpdate(LibraryDependency LibraryDependency, IReadOnlyList<string> Frameworks, bool IsAllFrameworks)
+        : PackageVersionUpdate(Frameworks);
+
+    /// <summary>
+    /// Updates the version of the <c>PackageVersion</c> item that provides the central package version of a package in a project
+    /// that uses central package management, without adding a package reference.
+    /// </summary>
+    /// <param name="PackageId">The package ID.</param>
+    /// <param name="NewVersion">The new version.</param>
+    /// <param name="Frameworks">Target framework aliases for which the central package version should be updated.</param>
+    internal sealed record CentralPackageVersionUpdate(string PackageId, VersionRange NewVersion, IReadOnlyList<string> Frameworks)
+        : PackageVersionUpdate(Frameworks);
 }

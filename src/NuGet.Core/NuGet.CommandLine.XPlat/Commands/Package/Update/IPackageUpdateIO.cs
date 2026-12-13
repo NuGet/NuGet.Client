@@ -48,33 +48,25 @@ internal interface IPackageUpdateIO
     Task CommitAsync(RestoreResult restorePreviewResult, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Updates the package reference in the project for the given target frameworks, automatically generating the
-    /// LibraryDependency. The version that applies to each target framework is updated independently, so packages
-    /// can reference different versions in different target frameworks.
+    /// Updates the versions of packages in a project. The project is evaluated once for each target framework, and all
+    /// updates for that target framework are made to that evaluation.
     /// </summary>
+    /// <remarks>
+    /// For a package the project references, the package reference is updated for the package's target frameworks, and the
+    /// LibraryDependency is generated automatically. The version that applies to each target framework is updated
+    /// independently, so packages can reference different versions in different target frameworks.
+    /// For a package the project doesn't reference, but pins transitively (<see cref="PackageUpdateResult.TransitivePin"/>),
+    /// the central package version (<c>PackageVersion</c>) is updated, and no package reference is added.
+    /// </remarks>
     /// <param name="updatedPackageSpec">The updated project specification containing target framework information.</param>
-    /// <param name="packageTfmAliases">Target frameworks where the package is used.</param>
     /// <param name="restorePreviewResult">The restore preview result containing resolved package information.</param>
-    /// <param name="packageDependency">Package dependency information.</param>
+    /// <param name="packages">The packages to update, with their new versions and target frameworks.</param>
     /// <param name="logger">Logger for the operation.</param>
-    void UpdatePackageReference(
+    void UpdatePackages(
         PackageSpec updatedPackageSpec,
         RestoreResult restorePreviewResult,
-        List<string> packageTfmAliases,
-        PackageToUpdate packageDependency,
+        IReadOnlyList<PackageUpdateResult> packages,
         ILogger logger);
-
-    /// <summary>
-    /// Updates the central package version (<c>PackageVersion</c>) of a package that the project doesn't reference, but
-    /// pins transitively, for the given target frameworks. No package reference is added.
-    /// </summary>
-    /// <param name="updatedPackageSpec">The updated project specification.</param>
-    /// <param name="packageTfmAliases">Target frameworks where the package version is pinned.</param>
-    /// <param name="package">The package and its new version.</param>
-    void UpdateCentralPackageVersion(
-        PackageSpec updatedPackageSpec,
-        List<string> packageTfmAliases,
-        PackageToUpdate package);
 
     /// <summary>
     /// Gets the latest version of a package from package sources.

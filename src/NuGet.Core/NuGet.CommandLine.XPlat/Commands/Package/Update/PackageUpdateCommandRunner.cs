@@ -174,17 +174,10 @@ internal static class PackageUpdateCommandRunner
             foreach (var packageResult in packagesToUpdate)
             {
                 logger.LogInformation($"    {Format.PackageUpdate_UpdatedMessage(packageResult.Package.Id, packageResult.Package.CurrentVersion.ToShortString(), packageResult.Package.NewVersion.ToShortString())}");
-                if (packageResult.TransitivePin)
-                {
-                    packageUpdateIO.UpdateCentralPackageVersion(updatedPackageSpec, packageResult.TargetFrameworkAliases, packageResult.Package);
-                }
-                else
-                {
-                    packageUpdateIO.UpdatePackageReference(updatedPackageSpec, restorePreviewResult, packageResult.TargetFrameworkAliases, packageResult.Package, logger);
-                }
-
                 uniquePackagesUpdated.Add(packageResult.Package.Id);
             }
+
+            packageUpdateIO.UpdatePackages(updatedPackageSpec, restorePreviewResult, packagesToUpdate, logger);
         }
 
         // 5. Commit restore if everything successful

@@ -173,7 +173,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -218,7 +218,7 @@ public class SingleProjectTests
 
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -256,7 +256,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -264,7 +264,7 @@ public class SingleProjectTests
             It.IsAny<ILogger>()),
             Times.Once);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -310,7 +310,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -400,7 +400,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
         VerifyUpdatePackageReference(testData, ["netstandard2.0"], currentVersion: "[1.0.0, )", newVersion: "[2.0.0, )");
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -431,7 +431,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
         VerifyUpdatePackageReference(testData, ["netstandard2.0", "net9.0"], currentVersion: "[1.0.0, )", newVersion: "[2.0.0, )");
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -456,7 +456,7 @@ public class SingleProjectTests
         await RunCommand(testData, CancellationToken.None);
 
         // Assert
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -488,7 +488,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
         VerifyUpdatePackageReference(testData, ["netstandard2.0"], currentVersion: "[1.0.0, )", newVersion: "[2.0.0, )");
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -532,7 +532,7 @@ public class SingleProjectTests
 
     private static void VerifyUpdatePackageReference(TestData testData, string[] targetFrameworkAliases, string currentVersion, string newVersion)
     {
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(aliases => aliases.SequenceEqual(targetFrameworkAliases)),
@@ -592,7 +592,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(p => p.Count == 1 && p[0] == "dev"),
@@ -627,7 +627,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -683,7 +683,7 @@ public class SingleProjectTests
         exitCode.Should().Be(0);
 
         // Unconditional package (in all TFMs) - updated with both framework aliases
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(p => p.Count == 2),
@@ -692,7 +692,7 @@ public class SingleProjectTests
             Times.Once);
 
         // Conditional package (only in "apple") - updated with specific framework alias
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(p => p.Count == 1 && p[0] == "apple"),
@@ -732,7 +732,7 @@ public class SingleProjectTests
             It.IsAny<ILogger>(),
             It.IsAny<CancellationToken>()), Times.Never);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -766,7 +766,7 @@ public class SingleProjectTests
             It.IsAny<ILogger>(),
             It.IsAny<CancellationToken>()), Times.Once);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -799,6 +799,7 @@ public class SingleProjectTests
         {
             CommandArgs = commandArgs,
             IoMock = ioMock,
+            UpdatesMock = PackageUpdateRecorder.Setup(ioMock),
             LoggerMock = loggerMock
         };
 
@@ -872,7 +873,7 @@ public class SingleProjectTests
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Error);
         testData.LoggerMock.Verify(x => x.LogError(Messages.Error_PackageSourceMappingNotFound("Test.Package")),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -911,7 +912,7 @@ public class SingleProjectTests
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Error);
         testData.LoggerMock.Verify(x => x.LogError(Messages.Error_PackageSourceMappingNotFound("Test.Package")),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -1028,7 +1029,7 @@ public class SingleProjectTests
                 Times.Once);
         }
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -1036,7 +1037,7 @@ public class SingleProjectTests
             It.IsAny<ILogger>()),
             Times.Once);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -1046,7 +1047,7 @@ public class SingleProjectTests
 
         if (auditMode.Equals("all", StringComparison.OrdinalIgnoreCase))
         {
-            testData.IoMock.Verify(x => x.UpdatePackageReference(
+            testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
                 It.IsAny<PackageSpec>(),
                 It.IsAny<IPackageUpdateIO.RestoreResult>(),
                 It.IsAny<List<string>>(),
@@ -1101,7 +1102,7 @@ public class SingleProjectTests
 
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -1180,7 +1181,7 @@ public class SingleProjectTests
             It.IsAny<IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>>(),
             It.IsAny<CancellationToken>()),
             Times.Never);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -1284,14 +1285,6 @@ public class SingleProjectTests
             It.IsAny<ILogger>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(restoreResult);
-
-        ioMock.Setup(x => x.UpdatePackageReference(
-            It.IsAny<PackageSpec>(),
-            It.IsAny<IPackageUpdateIO.RestoreResult>(),
-            It.IsAny<List<string>>(),
-            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
-            It.IsAny<ILogger>()));
-
         ioMock.Setup(x => x.CommitAsync(
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<CancellationToken>()))
@@ -1313,6 +1306,7 @@ public class SingleProjectTests
         {
             CommandArgs = commandArgs,
             IoMock = ioMock,
+            UpdatesMock = PackageUpdateRecorder.Setup(ioMock),
             LoggerMock = loggerMock
         };
         return testData;
@@ -1448,6 +1442,7 @@ public class SingleProjectTests
     {
         public required PackageUpdateArgs CommandArgs { get; init; }
         public required Mock<IPackageUpdateIO> IoMock { get; init; }
+        public required Mock<IPackageUpdateRecorder> UpdatesMock { get; init; }
         public required Mock<ILoggerWithColor> LoggerMock { get; init; }
     }
 }

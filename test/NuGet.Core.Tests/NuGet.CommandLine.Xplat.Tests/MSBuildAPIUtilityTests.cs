@@ -975,6 +975,77 @@ namespace NuGet.CommandLine.Xplat.Tests
                 .Replace("<YVersion>1.0.0</YVersion>", "<YVersion>3.0.0</YVersion>"));
         }
 
+        /// <summary>
+        /// A multi-targeting project with CPM updates several packages in one batch: a package whose version comes from a
+        /// property with a different definition per target framework, a package that only one target framework references,
+        /// and a package that the project pins transitively. Each property definition and <c>PackageVersion</c> item that
+        /// applies to a target framework is updated, the target framework without a reference gets a conditional package
+        /// reference, and no package reference is added for the transitively pinned package.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_WithCPM_MultiplePackagesAndFrameworks_UpdatesAllInOneBatch()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            var propsPath = Path.Combine(testDirectory, "Directory.Packages.props");
+            File.WriteAllText(propsPath,
+@"<Project>
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+        <XVersion Condition=""'$(TargetFramework)' == 'net8.0'"">6.14.3</XVersion>
+        <XVersion Condition=""'$(XVersion)' == ''"">6.3.4</XVersion>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageVersion Include=""X"" Version=""$(XVersion)"" />
+        <PackageVersion Include=""Y"" Version=""1.0.0"" />
+        <PackageVersion Include=""Z"" Version=""1.0.0"" />
+    </ItemGroup>
+</Project>");
+
+            var projectPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectPath,
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""X"" />
+    </ItemGroup>
+    <ItemGroup Condition=""'$(TargetFramework)' == 'net8.0'"">
+        <PackageReference Include=""Y"" />
+    </ItemGroup>
+</Project>");
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageVersions(projectPath,
+            [
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "7.0.0"), ["netstandard2.0", "net8.0"], IsAllFrameworks: true),
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "2.0.0"), ["netstandard2.0", "net8.0"], IsAllFrameworks: true),
+                new CentralPackageVersionUpdate("Z", VersionRange.Parse("1.5.0"), ["net8.0"]),
+            ]);
+
+            // Assert
+            XDocument propsDocument = XDocument.Load(propsPath);
+            propsDocument.Descendants("XVersion").Select(e => e.Value).Should().Equal("7.0.0", "7.0.0");
+            propsDocument.Descendants("PackageVersion")
+                .Select(e => (e.Attribute("Include").Value, e.Attribute("Version").Value))
+                .Should().Equal(("X", "$(XVersion)"), ("Y", "2.0.0"), ("Z", "1.5.0"));
+
+            XDocument projectDocument = XDocument.Load(projectPath);
+            projectDocument.Descendants("PackageReference")
+                .Select(e => (e.Attribute("Include").Value, e.Parent.Attribute("Condition")?.Value))
+                .Should().BeEquivalentTo(new[]
+                {
+                    ("X", (string)null),
+                    ("Y", "'$(TargetFramework)' == 'net8.0'"),
+                    ("Y", "'$(TargetFramework)' == 'netstandard2.0'"),
+                });
+        }
+
         private static LibraryDependency CreateLibraryDependency(string packageId, string version)
         {
             return new LibraryDependency

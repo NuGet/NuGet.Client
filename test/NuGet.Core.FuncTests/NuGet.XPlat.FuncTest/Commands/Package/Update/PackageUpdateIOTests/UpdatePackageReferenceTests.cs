@@ -109,11 +109,10 @@ public class UpdatePackageReferenceTests
         var tfmAliases = projectSpec1.TargetFrameworks.Select(tf => tf.TargetAlias).ToList();
 
         // Act
-        packageUpdateIO.UpdatePackageReference(
+        packageUpdateIO.UpdatePackages(
             projectSpec1,
             previewResult,
-            tfmAliases,
-            packageToUpdate,
+            [new PackageUpdateResult { Package = packageToUpdate, TargetFrameworkAliases = tfmAliases }],
             NullLogger.Instance);
 
         // Assert
@@ -200,11 +199,10 @@ public class UpdatePackageReferenceTests
         var tfmAliases = projectSpec1.TargetFrameworks.Select(tf => tf.TargetAlias).ToList();
 
         // Act
-        packageUpdateIO.UpdatePackageReference(
+        packageUpdateIO.UpdatePackages(
             projectSpec1,
             previewResult,
-            tfmAliases,
-            packageToUpdate,
+            [new PackageUpdateResult { Package = packageToUpdate, TargetFrameworkAliases = tfmAliases }],
             NullLogger.Instance);
 
         // Assert

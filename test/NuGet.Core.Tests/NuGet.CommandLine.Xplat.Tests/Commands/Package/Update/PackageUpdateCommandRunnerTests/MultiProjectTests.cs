@@ -68,14 +68,14 @@ public class MultiProjectTests
         exitCode.Should().Be(0);
 
         // Updated project1, but not project2
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project1Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
             It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Test.Package" && p.NewVersion.ToString() == "[1.2.3, )"),
             It.IsAny<ILogger>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project2Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -149,14 +149,14 @@ public class MultiProjectTests
         exitCode.Should().Be(0);
 
         // Both projects should be updated
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project1Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
             It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Test.Package" && p.NewVersion.ToString() == "[2.0.0, )"),
             It.IsAny<ILogger>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project2Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -302,14 +302,14 @@ public class MultiProjectTests
         exitCode.Should().Be(0);
 
         // Projects 1 and 2 should be updated with PackageA
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project1Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
             It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "PackageA" && p.NewVersion.ToString() == "[3.0.0, )"),
             It.IsAny<ILogger>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project2Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -318,7 +318,7 @@ public class MultiProjectTests
             Times.Once);
 
         // Project 3 should not be updated (it doesn't have PackageA)
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project3Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -338,6 +338,74 @@ public class MultiProjectTests
             It.Is<string>(s => s.Contains(string.Format(Strings.PackageUpdate_FinalSummary, 1, packagesScanned))),
             It.IsAny<ConsoleColor>()),
             Times.Once);
+    }
+
+    /// <summary>
+    /// Verifies that all package updates of a project are passed to <see cref="IPackageUpdateIO.UpdatePackages"/> in a single
+    /// call for that project, so the project is evaluated once per target framework rather than once per package.
+    /// </summary>
+    [Fact]
+    public async Task UpgradeTwoPackages_TwoProjects_UpdatesEachProjectInOneBatch()
+    {
+        // Arrange
+        var solutionDirectory = RuntimeEnvironmentHelper.IsWindows
+            ? @"S:\path\to\repo\src"
+            : @"/path/to/repo/src";
+        var project1Path = Path.Combine(solutionDirectory, "ConsoleApp1", "ConsoleApp1.csproj");
+        var project1 = new TestPackageSpecFactory(project1Path, builder =>
+        {
+            builder.WithProperty("TargetFramework", "net9.0")
+                   .WithItem("PackageReference", "PackageA", [new("Version", "1.0.0")])
+                   .WithItem("PackageReference", "PackageB", [new("Version", "1.0.0")]);
+        }).Build();
+
+        var project2Path = Path.Combine(solutionDirectory, "ClassLib1", "ClassLib1.csproj");
+        var project2 = new TestPackageSpecFactory(project2Path, builder =>
+        {
+            builder.WithProperty("TargetFramework", "net9.0")
+                   .WithItem("PackageReference", "PackageA", [new("Version", "1.0.0")]);
+        }).Build();
+
+        DependencyGraphSpec dgSpec = new DependencyGraphSpec();
+        dgSpec.AddProject(project1);
+        dgSpec.AddProject(project2);
+        dgSpec.AddRestore(project1Path);
+        dgSpec.AddRestore(project2Path);
+
+        var packagesToUpdate = new List<Pkg>
+        {
+            new Pkg { Id = "PackageA", VersionRange = new VersionRange(new NuGetVersion("2.0.0")) },
+            new Pkg { Id = "PackageB", VersionRange = new VersionRange(new NuGetVersion("2.0.0")) }
+        };
+
+        TestData testData = InitTest(project1Path, packagesToUpdate, dgSpec);
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(0);
+
+        testData.IoMock.Verify(x => x.UpdatePackages(
+            It.Is<PackageSpec>(p => p.FilePath == project1Path),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.Is<IReadOnlyList<PackageUpdateCommandRunner.PackageUpdateResult>>(packages =>
+                packages.Select(p => p.Package.Id).OrderBy(id => id).SequenceEqual(new[] { "PackageA", "PackageB" })),
+            It.IsAny<ILogger>()),
+            Times.Once);
+        testData.IoMock.Verify(x => x.UpdatePackages(
+            It.Is<PackageSpec>(p => p.FilePath == project2Path),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.Is<IReadOnlyList<PackageUpdateCommandRunner.PackageUpdateResult>>(packages =>
+                packages.Select(p => p.Package.Id).SequenceEqual(new[] { "PackageA" })),
+            It.IsAny<ILogger>()),
+            Times.Once);
+        testData.IoMock.Verify(x => x.UpdatePackages(
+            It.IsAny<PackageSpec>(),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<IReadOnlyList<PackageUpdateCommandRunner.PackageUpdateResult>>(),
+            It.IsAny<ILogger>()),
+            Times.Exactly(2));
     }
 
     [Fact]
@@ -497,7 +565,7 @@ public class MultiProjectTests
         exitCode.Should().Be(0);
 
         // Only project1 should be updated with VulnerablePackage to the safe version 2.0.0
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project1Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -506,7 +574,7 @@ public class MultiProjectTests
             Times.Once);
 
         // Project2 should not be updated (SafePackage is not vulnerable)
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == project2Path),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -577,7 +645,7 @@ public class MultiProjectTests
         GetCentralPackageVersion(previewDgSpec, otherPath).Should().Be("[1.5.0, )");
 
         // Only the project that references the package is updated; the others get the version from the shared definition.
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath != libPath),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -661,12 +729,12 @@ public class MultiProjectTests
         GetCentralPackageVersion(previewDgSpecs[1], appPath, "Contoso.Dep").Should().Be("[1.2.0, )");
         previewDgSpecs[1].GetProjectSpec(libPath).TargetFrameworks.Single().Dependencies.Should().NotContain(d => d.Name == "Contoso.Dep");
 
-        testData.IoMock.Verify(x => x.UpdateCentralPackageVersion(
+        testData.UpdatesMock.Verify(x => x.UpdateCentralPackageVersion(
             It.Is<PackageSpec>(p => p.FilePath == libPath),
             It.Is<List<string>>(aliases => aliases.SequenceEqual(new[] { "net9.0" })),
             It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Contoso.Dep" && p.CurrentVersion.ToString() == "[1.0.0, )" && p.NewVersion.ToString() == "[1.2.0, )")),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -704,7 +772,7 @@ public class MultiProjectTests
         previewDgSpecs[1].GetProjectSpec(projectPath).TargetFrameworks.Single().Dependencies.Single(d => d.Name == "Contoso.Dep")
             .LibraryRange.VersionRange!.ToString().Should().Be("[1.2.0, )");
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == projectPath),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(aliases => aliases.SequenceEqual(new[] { "net9.0" })),
@@ -744,7 +812,7 @@ public class MultiProjectTests
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Error);
         previewDgSpecs.Should().HaveCount(1);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -778,14 +846,14 @@ public class MultiProjectTests
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
         previewDgSpecs.Should().HaveCount(2);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == projectPath),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(aliases => aliases.SequenceEqual(new[] { "net9.0" })),
             It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Contoso.Dep" && p.NewVersion.ToString() == "[1.2.0, )"),
             It.IsAny<ILogger>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -827,7 +895,7 @@ public class MultiProjectTests
             It.IsAny<ILogger>(),
             It.IsAny<CancellationToken>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -878,7 +946,7 @@ public class MultiProjectTests
             It.IsAny<ILogger>(),
             It.IsAny<CancellationToken>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == projectPath),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -922,7 +990,7 @@ public class MultiProjectTests
             string.Format(Strings.PackageUpdate_DowngradedPackagesAwaitingCooldown, "Contoso.Dep"),
             It.IsAny<ConsoleColor>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -987,7 +1055,7 @@ public class MultiProjectTests
             It.IsAny<ILogger>(),
             It.IsAny<CancellationToken>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == projectPath),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -1038,14 +1106,14 @@ public class MultiProjectTests
             It.IsAny<ILogger>(),
             It.IsAny<CancellationToken>()),
             Times.Never);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.Is<PackageSpec>(p => p.FilePath == projectPath),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
             It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Contoso.Dep" && p.NewVersion.ToString() == "[1.2.0, )"),
             It.IsAny<ILogger>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -1207,14 +1275,6 @@ public class MultiProjectTests
             It.IsAny<ILogger>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(restoreResult);
-
-        ioMock.Setup(x => x.UpdatePackageReference(
-            It.IsAny<PackageSpec>(),
-            It.IsAny<IPackageUpdateIO.RestoreResult>(),
-            It.IsAny<List<string>>(),
-            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
-            It.IsAny<ILogger>()));
-
         ioMock.Setup(x => x.CommitAsync(
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<CancellationToken>()))
@@ -1250,6 +1310,7 @@ public class MultiProjectTests
         {
             CommandArgs = commandArgs,
             IoMock = ioMock,
+            UpdatesMock = PackageUpdateRecorder.Setup(ioMock),
             LoggerMock = loggerMock
         };
         return testData;
@@ -1268,6 +1329,7 @@ public class MultiProjectTests
     {
         public required PackageUpdateArgs CommandArgs { get; init; }
         public required Mock<IPackageUpdateIO> IoMock { get; init; }
+        public required Mock<IPackageUpdateRecorder> UpdatesMock { get; init; }
         public required Mock<ILoggerWithColor> LoggerMock { get; init; }
         public DependencyGraphSpec? PreviewDgSpec { get; set; }
     }
