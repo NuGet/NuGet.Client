@@ -776,6 +776,39 @@ public class MultiProjectTests
     }
 
     /// <summary>
+    /// With <c>--update-dependencies</c>, the update of the project is prepared for the target frameworks of its package
+    /// updates before each preview restore: before the first preview restore for the requested package, and before the second
+    /// preview restore once the downgraded package is added to the updates.
+    /// </summary>
+    [Fact]
+    public async Task UpdateDependencies_DowngradedPackageUpdated_PreparesUpdatesBeforeEachPreview()
+    {
+        // Arrange
+        string projectPath = Path.Combine(GetSolutionDirectory(), "App", "App.csproj");
+        PackageSpec project = CreateProjectWithDependency(projectPath, centralPackageManagement: false, referenceDependency: true);
+
+        DependencyGraphSpec dgSpec = new DependencyGraphSpec();
+        dgSpec.AddProject(project);
+        dgSpec.AddRestore(projectPath);
+
+        TestData testData = InitTest(projectPath, [new Pkg { Id = "Contoso.Lib", VersionRange = VersionRange.Parse("2.0.0") }], dgSpec);
+        testData = testData with { CommandArgs = testData.CommandArgs with { UpdateDependencies = true } };
+        List<DependencyGraphSpec> previewDgSpecs = SetupPreviewWithDowngrade(testData, projectPath, "Contoso.Dep", "1.2.0");
+
+        var preparations = new List<(int PreviewCount, string ProjectPath, string Frameworks)>();
+        testData.IoMock.Setup(x => x.StartPreparingUpdates(It.IsAny<string>(), It.IsAny<IEnumerable<string>>()))
+            .Callback<string, IEnumerable<string>>((path, frameworks) => preparations.Add((previewDgSpecs.Count, path, string.Join(";", frameworks))));
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(0);
+        previewDgSpecs.Should().HaveCount(2);
+        preparations.Should().Equal((0, projectPath, "net9.0"), (1, projectPath, "net9.0"));
+    }
+
+    /// <summary>
     /// With <c>--update-dependencies</c>, a downgraded package whose version the user specified on the command line isn't
     /// changed, so the preview restore isn't repeated and the command fails without updating any project.
     /// </summary>

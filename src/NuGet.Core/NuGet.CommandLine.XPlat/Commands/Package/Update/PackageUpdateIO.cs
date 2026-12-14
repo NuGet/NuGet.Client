@@ -64,6 +64,7 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
     public void Dispose()
     {
+        _msbuildUtility.UnloadStartedEvaluations();
         _sourceCacheContext.Dispose();
         GC.SuppressFinalize(this);
     }
@@ -231,6 +232,10 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
             new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
             async (restoreResultPair, _) => await RestoreRunner.CommitAsync(restoreResultPair, CancellationToken.None));
     }
+
+    /// <inheritdoc cref="IPackageUpdateIO.StartPreparingUpdates(string, IEnumerable{string})"/>
+    public void StartPreparingUpdates(string projectPath, IEnumerable<string> targetFrameworkAliases)
+        => _msbuildUtility.StartEvaluatingForUpdates(projectPath, targetFrameworkAliases);
 
     /// <inheritdoc cref="IPackageUpdateIO.UpdatePackages(IReadOnlyList{ValueTuple{PackageSpec, IReadOnlyList{PackageUpdateResult}}}, IPackageUpdateIO.RestoreResult, ILogger)"/>
     public void UpdatePackages(IReadOnlyList<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateResult> Packages)> projects, IPackageUpdateIO.RestoreResult restorePreviewResult, ILogger logger)

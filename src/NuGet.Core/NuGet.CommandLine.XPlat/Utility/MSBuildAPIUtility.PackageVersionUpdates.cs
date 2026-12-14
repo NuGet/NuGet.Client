@@ -2,6 +2,7 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -10,6 +11,7 @@ using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Evaluation;
@@ -21,6 +23,129 @@ namespace NuGet.CommandLine.XPlat
 {
     internal partial class MSBuildAPIUtility
     {
+        /// <summary>
+        /// Evaluations for editing started by <see cref="StartEvaluatingForUpdates"/>, by project path and target framework,
+        /// which <see cref="UpdatePackageVersions(IReadOnlyList{ValueTuple{string, IReadOnlyList{PackageVersionUpdate}}})"/> uses
+        /// instead of evaluating the projects again. Created on first use, rather than by the constructor, so that MSBuild types
+        /// aren't loaded before MSBuild is located.
+        /// </summary>
+        private ConcurrentDictionary<(string ProjectPath, string Framework), Task<Project>>? _startedEvaluations;
+
+        /// <summary>
+        /// Runs the evaluations started by <see cref="StartEvaluatingForUpdates"/> on half of the processors, so that they don't
+        /// slow down the work that they run alongside, such as restores. Created on first use.
+        /// </summary>
+        private TaskScheduler? _startedEvaluationScheduler;
+
+        /// <summary>Synchronizes unloading projects from the global project collection.</summary>
+        private readonly object _unloadLock = new();
+
+        /// <summary>
+        /// Starts evaluating a project for the target frameworks whose package versions are going to be updated by
+        /// <see cref="UpdatePackageVersions(IReadOnlyList{ValueTuple{string, IReadOnlyList{PackageVersionUpdate}}})"/>, in the
+        /// background, unless the evaluations already started. The files must not change before the update. It isn't called
+        /// concurrently.
+        /// </summary>
+        /// <param name="projectPath">The path of the project.</param>
+        /// <param name="frameworks">The target frameworks of the project whose package versions are going to be updated.</param>
+        public void StartEvaluatingForUpdates(string projectPath, IEnumerable<string> frameworks)
+        {
+            ArgumentNullException.ThrowIfNull(projectPath);
+            ArgumentNullException.ThrowIfNull(frameworks);
+
+            if (VirtualProjectBuilder?.IsValidEntryPointPath(projectPath) == true)
+            {
+                return;
+            }
+
+            // Created before the concurrent evaluations, which share it.
+            _ = EditingEvaluationContext;
+            _startedEvaluationScheduler ??= new ConcurrentExclusiveSchedulerPair(
+                TaskScheduler.Default,
+                maxConcurrencyLevel: Math.Max(1, Environment.ProcessorCount / 2)).ConcurrentScheduler;
+
+            _startedEvaluations ??= new ConcurrentDictionary<(string ProjectPath, string Framework), Task<Project>>(ProjectFrameworkComparer.Instance);
+
+            foreach (string framework in frameworks)
+            {
+                _ = _startedEvaluations.GetOrAdd(
+                    (projectPath, framework),
+                    key => Task.Factory.StartNew(
+                        () => EvaluateForEditing(
+                            ProjectRootElement.Open(key.ProjectPath, ProjectCollection.GlobalProjectCollection, preserveFormatting: null),
+                            GetTargetFrameworkGlobalProperties(key.Framework)),
+                        CancellationToken.None,
+                        TaskCreationOptions.DenyChildAttach,
+                        _startedEvaluationScheduler));
+            }
+        }
+
+        /// <summary>
+        /// Unloads the projects evaluated by <see cref="StartEvaluatingForUpdates"/> that weren't used for updates, once their
+        /// evaluations complete.
+        /// </summary>
+        public void UnloadStartedEvaluations()
+        {
+            if (_startedEvaluations is null)
+            {
+                return;
+            }
+
+            foreach ((string ProjectPath, string Framework) key in _startedEvaluations.Keys)
+            {
+                if (_startedEvaluations.TryRemove(key, out Task<Project>? evaluation))
+                {
+#pragma warning disable CA1031 // An evaluation that fails doesn't load a project, and its exception isn't relevant, since it wasn't used.
+                    try
+                    {
+                        Unload(evaluation.GetAwaiter().GetResult());
+                    }
+                    catch (Exception)
+                    {
+                    }
+#pragma warning restore CA1031
+                }
+            }
+        }
+
+        /// <summary>
+        /// Takes the evaluation started by <see cref="StartEvaluatingForUpdates"/> for a project and target framework, waiting for
+        /// it to complete.
+        /// </summary>
+        /// <returns>The evaluated project, or <see langword="null"/> when no evaluation was started, or when it evaluated a
+        /// different <paramref name="projectRootElement"/>, since the file was reloaded.</returns>
+        private Project? TakeStartedEvaluation(ProjectRootElement projectRootElement, string projectPath, string framework)
+        {
+            if (_startedEvaluations is null || !_startedEvaluations.TryRemove((projectPath, framework), out Task<Project>? evaluation))
+            {
+                return null;
+            }
+
+            // An exception of the evaluation is thrown as it would be by evaluating the project again.
+            Project project = evaluation.GetAwaiter().GetResult();
+            if (!ReferenceEquals(project.Xml, projectRootElement))
+            {
+                Unload(project);
+                return null;
+            }
+
+            return project;
+        }
+
+        /// <summary>Compares project paths as the file system does, and target frameworks ignoring case.</summary>
+        private sealed class ProjectFrameworkComparer : IEqualityComparer<(string ProjectPath, string Framework)>
+        {
+            public static readonly ProjectFrameworkComparer Instance = new();
+
+            private static readonly StringComparer PathComparer = PathUtility.GetStringComparerBasedOnOS();
+
+            public bool Equals((string ProjectPath, string Framework) x, (string ProjectPath, string Framework) y)
+                => PathComparer.Equals(x.ProjectPath, y.ProjectPath) && StringComparer.OrdinalIgnoreCase.Equals(x.Framework, y.Framework);
+
+            public int GetHashCode((string ProjectPath, string Framework) obj)
+                => HashCode.Combine(PathComparer.GetHashCode(obj.ProjectPath), StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Framework));
+        }
+
         /// <summary>
         /// Updates the versions of packages in projects for their target frameworks.
         /// </summary>
@@ -42,6 +167,8 @@ namespace NuGet.CommandLine.XPlat
         /// are written, as is a virtual project, such as a file-based app.</para>
         /// <para>No file is written when the changes to a project can't be determined, for example because a package reference
         /// that needs to be updated is imported.</para>
+        /// <para>The evaluations started by <see cref="StartEvaluatingForUpdates"/> are used instead of evaluating the projects
+        /// again, and those that aren't used are unloaded.</para>
         /// </remarks>
         /// <param name="projects">The projects and their package version updates.</param>
         public void UpdatePackageVersions(IReadOnlyList<(string ProjectPath, IReadOnlyList<PackageVersionUpdate> Updates)> projects)
@@ -58,7 +185,14 @@ namespace NuGet.CommandLine.XPlat
                 plans[i] = OpenForUpdates(projectPath, updates);
             }
 
-            RecordUpdates(plans);
+            try
+            {
+                RecordUpdates(plans);
+            }
+            finally
+            {
+                UnloadStartedEvaluations();
+            }
 
             foreach (ProjectUpdatePlan plan in plans)
             {
@@ -138,13 +272,12 @@ namespace NuGet.CommandLine.XPlat
             // Created before the concurrent evaluations, which share it.
             _ = EditingEvaluationContext;
 
-            var unloadLock = new object();
             var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount };
 
             Parallel.ForEach(
                 plans.SelectMany(plan => plan.Frameworks.Select(updates => (plan, updates))),
                 parallelOptions,
-                item => RecordFrameworkUpdates(item.plan, item.updates, unloadLock));
+                item => RecordFrameworkUpdates(item.plan, item.updates));
 
             var plansWithUnconditionalAdds = new List<ProjectUpdatePlan>();
             foreach (ProjectUpdatePlan plan in plans)
@@ -169,7 +302,7 @@ namespace NuGet.CommandLine.XPlat
                 }
             }
 
-            Parallel.ForEach(plansWithUnconditionalAdds, parallelOptions, plan => RecordUnconditionalAdds(plan, unloadLock));
+            Parallel.ForEach(plansWithUnconditionalAdds, parallelOptions, plan => RecordUnconditionalAdds(plan));
 
             foreach (ProjectUpdatePlan plan in plans)
             {
@@ -204,13 +337,14 @@ namespace NuGet.CommandLine.XPlat
             }
         }
 
-        private void RecordFrameworkUpdates(ProjectUpdatePlan plan, FrameworkUpdates updates, object unloadLock)
+        private void RecordFrameworkUpdates(ProjectUpdatePlan plan, FrameworkUpdates updates)
         {
             Project? project = null;
 #pragma warning disable CA1031 // The exception is rethrown before any file is written, or the project is updated by editing the loaded files.
             try
             {
-                project = EvaluateForEditing(plan.ProjectRootElement!, GetTargetFrameworkGlobalProperties(updates.Framework));
+                project = TakeStartedEvaluation(plan.ProjectRootElement!, plan.ProjectPath, updates.Framework)
+                    ?? EvaluateForEditing(plan.ProjectRootElement!, GetTargetFrameworkGlobalProperties(updates.Framework));
                 var saveableProject = new SaveableProject { Project = project };
 
                 foreach (int updateIndex in ApplyUpdatesForFramework(updates.Editor, saveableProject, updates.Framework, plan.Updates))
@@ -236,11 +370,11 @@ namespace NuGet.CommandLine.XPlat
 #pragma warning restore CA1031
             finally
             {
-                Unload(project, unloadLock);
+                Unload(project);
             }
         }
 
-        private void RecordUnconditionalAdds(ProjectUpdatePlan plan, object unloadLock)
+        private void RecordUnconditionalAdds(ProjectUpdatePlan plan)
         {
             Project? project = null;
 #pragma warning disable CA1031 // The exception is rethrown before any file is written, or the project is updated by editing the loaded files.
@@ -272,15 +406,15 @@ namespace NuGet.CommandLine.XPlat
 #pragma warning restore CA1031
             finally
             {
-                Unload(project, unloadLock);
+                Unload(project);
             }
         }
 
-        private static void Unload(Project? project, object unloadLock)
+        private void Unload(Project? project)
         {
             if (project is not null)
             {
-                lock (unloadLock)
+                lock (_unloadLock)
                 {
                     ProjectCollection.GlobalProjectCollection.UnloadProject(project);
                 }

@@ -117,6 +117,7 @@ internal static class PackageUpdateCommandRunner
         Action<IReadOnlyList<PackageDowngrade>>? startDowngradedPackageLookups = previewLogger is null
             ? null
             : downgrades => StartDowngradedPackageLookups(dgSpec, projectPackageUpdates, downgrades, packagesWithSpecifiedVersion, versionResolver, cancellationToken);
+        StartPreparingUpdates(packageUpdateIO, projectPackageUpdates);
         var restorePreviewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(updatedDgSpec, (ILogger?)previewLogger ?? logger, startDowngradedPackageLookups, cancellationToken);
 
         if (previewLogger is not null)
@@ -142,6 +143,7 @@ internal static class PackageUpdateCommandRunner
                 logger.LogInformation(Format.PackageUpdate_UpdatingDowngradedPackages(downgradedPackageCount));
                 updatedDgSpec = GetUpdatedDependencyGraphSpec(dgSpec, projectPackageUpdates);
                 previewLogger.Clear();
+                StartPreparingUpdates(packageUpdateIO, projectPackageUpdates);
                 restorePreviewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(updatedDgSpec, previewLogger, startDowngradedPackageLookups, cancellationToken);
             }
 
@@ -917,6 +919,20 @@ internal static class PackageUpdateCommandRunner
         }
 
         return allPackages;
+    }
+
+    /// <summary>
+    /// Starts preparing the update of each project for the target frameworks of its package updates, so that the preparation
+    /// runs alongside the preview restore.
+    /// </summary>
+    private static void StartPreparingUpdates(IPackageUpdateIO packageUpdateIO, Dictionary<string, List<PackageUpdateResult>> projectPackageUpdates)
+    {
+        foreach (var (projectPath, packagesToUpdate) in projectPackageUpdates)
+        {
+            packageUpdateIO.StartPreparingUpdates(
+                projectPath,
+                packagesToUpdate.SelectMany(package => package.TargetFrameworkAliases).Distinct(StringComparer.OrdinalIgnoreCase));
+        }
     }
 
     private static DependencyGraphSpec GetUpdatedDependencyGraphSpec(DependencyGraphSpec currentDgSpec, Dictionary<string, List<PackageUpdateResult>> projectPackageUpdates)

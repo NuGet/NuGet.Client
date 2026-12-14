@@ -1210,6 +1210,48 @@ namespace NuGet.CommandLine.Xplat.Tests
         }
 
         /// <summary>
+        /// Evaluations are started for two projects, but only the first project is updated. The first project is updated
+        /// using its started evaluation, and no project remains loaded afterwards, including the second project, whose
+        /// evaluation isn't used.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_EvaluationsStarted_UpdatesProjectAndUnloadsUnusedEvaluations()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            string projectContent =
+@"<Project Sdk=""Microsoft.NET.Sdk"">
+    <PropertyGroup>
+        <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include=""X"" Version=""1.0.0"" />
+    </ItemGroup>
+</Project>";
+            var projectAPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectAPath, projectContent);
+            var projectBPath = Path.Combine(testDirectory, "projectB.csproj");
+            File.WriteAllText(projectBPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+            msObject.StartEvaluatingForUpdates(projectAPath, ["net8.0", "net9.0"]);
+            msObject.StartEvaluatingForUpdates(projectBPath, ["net8.0"]);
+
+            // Act
+            msObject.UpdatePackageVersions(
+            [
+                (projectAPath, [new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0", "net9.0"], IsAllFrameworks: true)]),
+            ]);
+
+            // Assert
+            File.ReadAllText(projectAPath).Should().Be(projectContent.Replace(@"Version=""1.0.0""", @"Version=""2.0.0"""));
+            File.ReadAllText(projectBPath).Should().Be(projectContent);
+            ProjectCollection.GlobalProjectCollection.GetLoadedProjects(projectAPath).Should().BeEmpty();
+            ProjectCollection.GlobalProjectCollection.GetLoadedProjects(projectBPath).Should().BeEmpty();
+        }
+
+        /// <summary>
         /// Two projects are updated in one batch, and the second one has invalid XML. The error of the second project is thrown,
         /// and no file is written, so the first project isn't updated either.
         /// </summary>

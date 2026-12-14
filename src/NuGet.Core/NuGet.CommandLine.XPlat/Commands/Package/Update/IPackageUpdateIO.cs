@@ -53,6 +53,15 @@ internal interface IPackageUpdateIO
     Task CommitAsync(RestoreResult restorePreviewResult, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Starts preparing, in the background, the update of package versions in a project for target frameworks, which
+    /// <see cref="UpdatePackages"/> uses, so that the update takes less time. Preparing a project and target framework again
+    /// has no effect. The project files must not change before the update.
+    /// </summary>
+    /// <param name="projectPath">The path of the project.</param>
+    /// <param name="targetFrameworkAliases">The aliases of the target frameworks whose package versions are going to be updated.</param>
+    void StartPreparingUpdates(string projectPath, IEnumerable<string> targetFrameworkAliases);
+
+    /// <summary>
     /// Updates the versions of packages in projects. Each project is evaluated once for each target framework, and all
     /// updates for that target framework are determined from that evaluation. The projects are evaluated concurrently, and
     /// the changed files are written once all changes are determined.
