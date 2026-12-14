@@ -96,6 +96,7 @@ public class UpdatePackageReferenceTests
         var previewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(
             updatedDgSpec,
             NullLogger.Instance,
+            downgradesFound: null,
             CancellationToken.None);
         previewResult.Success.Should().BeTrue();
 
@@ -185,6 +186,7 @@ public class UpdatePackageReferenceTests
         var previewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(
             updatedDgSpec,
             NullLogger.Instance,
+            downgradesFound: null,
             CancellationToken.None);
         previewResult.Success.Should().BeTrue();
 

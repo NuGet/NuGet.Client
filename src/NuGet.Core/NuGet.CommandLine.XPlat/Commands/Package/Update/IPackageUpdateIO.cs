@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -32,11 +33,15 @@ internal interface IPackageUpdateIO
     /// </summary>
     /// <param name="dgSpec">The dependency graph specification.</param>
     /// <param name="logger">Logger for the operation.</param>
+    /// <param name="downgradesFound">Called with the downgrades of each project that has downgrades (see
+    /// <see cref="RestoreResult.Downgrades"/>), as soon as the restore of the project completes, while other projects may
+    /// still be restored. It isn't called concurrently. <see langword="null"/> when downgrades aren't needed early.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The restore result pair from the preview operation.</returns>
     Task<RestoreResult> PreviewUpdatePackageReferenceAsync(
         DependencyGraphSpec dgSpec,
         ILogger logger,
+        Action<IReadOnlyList<PackageDowngrade>>? downgradesFound,
         CancellationToken cancellationToken);
 
     /// <summary>

@@ -67,6 +67,7 @@ public class PreviewUpdatePackageReferenceAsyncTests
         var result = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(
             dgSpec,
             NullLogger.Instance,
+            downgradesFound: null,
             CancellationToken.None);
 
         // Assert
@@ -111,6 +112,7 @@ public class PreviewUpdatePackageReferenceAsyncTests
         var result = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(
             dgSpec,
             NullLogger.Instance,
+            downgradesFound: null,
             CancellationToken.None);
 
         // Assert
@@ -164,6 +166,7 @@ public class PreviewUpdatePackageReferenceAsyncTests
         var result = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(
             dgSpec,
             NullLogger.Instance,
+            downgradesFound: null,
             CancellationToken.None);
 
         // Assert

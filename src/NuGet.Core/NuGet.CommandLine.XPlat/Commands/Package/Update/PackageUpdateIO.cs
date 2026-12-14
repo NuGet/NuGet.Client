@@ -135,10 +135,11 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         }
     }
 
-    /// <inheritdoc cref="IPackageUpdateIO.PreviewUpdatePackageReferenceAsync(DependencyGraphSpec, ILogger, CancellationToken)"/>
+    /// <inheritdoc cref="IPackageUpdateIO.PreviewUpdatePackageReferenceAsync(DependencyGraphSpec, ILogger, Action{IReadOnlyList{PackageDowngrade}}?, CancellationToken)"/>
     public async Task<IPackageUpdateIO.RestoreResult> PreviewUpdatePackageReferenceAsync(
         DependencyGraphSpec dgSpec,
         ILogger logger,
+        Action<IReadOnlyList<PackageDowngrade>>? downgradesFound,
         CancellationToken cancellationToken)
     {
         var providerCache = new RestoreCommandProvidersCache();
@@ -168,14 +169,55 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
             // Sources : No need to pass it, because SourceRepositories contains the already built SourceRepository objects
         };
 
-        var restoreRequests = await RestoreRunner.GetRequests(restoreContext);
-        var restoreResult = await RestoreRunner.RunWithoutCommitAsync(restoreRequests, restoreContext, cancellationToken);
+        IReadOnlyList<RestoreSummaryRequest> restoreRequests = await RestoreRunner.GetRequests(restoreContext);
 
-        var result = new RestoreResult
+        // The requests are run one at a time, as many concurrently as restore runs them, so that the downgrades of each project
+        // are reported as soon as its restore completes. The log of these arguments only receives the number of concurrent
+        // restores, which doesn't apply to a single request; the restore of each request logs to the log of the request.
+        var singleRequestArgs = new RestoreArgs { Log = NullLogger.Instance };
+        int maxConcurrentRestores = Environment.ProcessorCount;
+        var runningRestores = new List<Task<IReadOnlyList<RestoreResultPair>>>(maxConcurrentRestores);
+        var restoreResultPairs = new List<RestoreResultPair>(restoreRequests.Count);
+
+        foreach (RestoreSummaryRequest restoreRequest in restoreRequests)
         {
-            RestoreResultPairs = restoreResult
+            if (runningRestores.Count == maxConcurrentRestores)
+            {
+                await CompleteRestoreAsync();
+            }
+
+            runningRestores.Add(RestoreRunner.RunWithoutCommitAsync([restoreRequest], singleRequestArgs, cancellationToken));
+        }
+
+        while (runningRestores.Count > 0)
+        {
+            await CompleteRestoreAsync();
+        }
+
+        return new RestoreResult
+        {
+            RestoreResultPairs = restoreResultPairs
         };
-        return result;
+
+        async Task CompleteRestoreAsync()
+        {
+            Task<IReadOnlyList<RestoreResultPair>> completedRestore = await Task.WhenAny(runningRestores);
+            runningRestores.Remove(completedRestore);
+
+            foreach (RestoreResultPair restoreResultPair in await completedRestore)
+            {
+                restoreResultPairs.Add(restoreResultPair);
+
+                if (downgradesFound is not null)
+                {
+                    List<PackageDowngrade> downgrades = RestoreResult.GetDowngrades([restoreResultPair]);
+                    if (downgrades.Count > 0)
+                    {
+                        downgradesFound(downgrades);
+                    }
+                }
+            }
+        }
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.CommitAsync(IPackageUpdateIO.RestoreResult, CancellationToken)"/>
@@ -633,7 +675,7 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        var previewRestoreResult = (RestoreResult)await PreviewUpdatePackageReferenceAsync(dgSpec, NullLogger.Instance, cancellationToken);
+        var previewRestoreResult = (RestoreResult)await PreviewUpdatePackageReferenceAsync(dgSpec, NullLogger.Instance, downgradesFound: null, cancellationToken);
         if (!previewRestoreResult.Success)
         {
             logger.LogError("Restore failed");
@@ -661,14 +703,18 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
         public override bool Success => RestoreResultPairs.All(pair => pair.Result.Success);
 
-        public override IReadOnlyList<PackageDowngrade> Downgrades => _downgrades ??= GetDowngrades();
+        public override IReadOnlyList<PackageDowngrade> Downgrades => _downgrades ??= GetDowngrades(RestoreResultPairs);
 
-        private List<PackageDowngrade> GetDowngrades()
+        /// <summary>Gets the downgrades in the results of restores, with the highest version required for each package,
+        /// project, and target framework.</summary>
+        /// <param name="restoreResultPairs">The results of the restores.</param>
+        /// <returns>The downgrades.</returns>
+        internal static List<PackageDowngrade> GetDowngrades(IEnumerable<RestoreResultPair> restoreResultPairs)
         {
             var downgrades = new Dictionary<(string ProjectPath, string TargetFrameworkAlias, string PackageId), NuGetVersion>(
                 ProjectTargetFrameworkPackageComparer.Instance);
 
-            foreach (RestoreResultPair pair in RestoreResultPairs)
+            foreach (RestoreResultPair pair in restoreResultPairs)
             {
                 PackageSpec project = pair.SummaryRequest.Request.Project;
 

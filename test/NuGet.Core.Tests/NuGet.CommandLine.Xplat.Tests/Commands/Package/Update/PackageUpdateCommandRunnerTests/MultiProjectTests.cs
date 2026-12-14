@@ -87,6 +87,7 @@ public class MultiProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.Is<DependencyGraphSpec>(d => d.Projects.Count == 2 && d.Restore.Count == 1 && d.Restore[0] == project1Path),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()),
             Times.Once);
 
@@ -168,6 +169,7 @@ public class MultiProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.Is<DependencyGraphSpec>(d => d.Projects.Count == 2 && d.Restore.Count == 2),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()),
             Times.Once);
 
@@ -248,6 +250,7 @@ public class MultiProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()),
             Times.Never);
     }
@@ -330,6 +333,7 @@ public class MultiProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.Is<DependencyGraphSpec>(d => d.Projects.Count == 3 && d.Restore.Count == 3),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()),
             Times.Once);
 
@@ -872,6 +876,7 @@ public class MultiProjectTests
         testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success && r.Downgrades == Array.Empty<PackageDowngrade>()));
 
@@ -883,6 +888,7 @@ public class MultiProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()),
             Times.Once);
         testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
@@ -1147,6 +1153,7 @@ public class MultiProjectTests
         testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => ++previewCount == 1 ? failedResult.Object : Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success));
 
@@ -1196,6 +1203,89 @@ public class MultiProjectTests
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
             It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Contoso.Lib" && p.NewVersion.ToString() == "[1.5.0, )"),
+            It.IsAny<ILogger>()),
+            Times.Once);
+    }
+
+    /// <summary>
+    /// With <c>--update-dependencies</c>, the version of a downgraded package is looked up as soon as the preview restore
+    /// reports the downgrades of a project through the callback, before the whole preview restore completes: the first
+    /// preview restore only completes once the lookup for <c>Contoso.Dep</c> has started. The package is updated to its
+    /// required version.
+    /// </summary>
+    [Fact]
+    public async Task UpdateDependencies_DowngradesReportedDuringPreview_LooksUpVersionBeforePreviewCompletes()
+    {
+        // Arrange
+        string projectPath = Path.Combine(GetSolutionDirectory(), "App", "App.csproj");
+        PackageSpec project = CreateProjectWithDependency(projectPath, centralPackageManagement: false, referenceDependency: true);
+
+        DependencyGraphSpec dgSpec = new DependencyGraphSpec();
+        dgSpec.AddProject(project);
+        dgSpec.AddRestore(projectPath);
+
+        TestData testData = InitTest(projectPath, [], dgSpec);
+        testData = testData with { CommandArgs = testData.CommandArgs with { UpdateDependencies = true } };
+
+        PackageDowngrade[] downgrades = [new PackageDowngrade(projectPath, "net9.0", "Contoso.Dep", NuGetVersion.Parse("1.2.0"))];
+        var failedResult = new Mock<IPackageUpdateIO.RestoreResult>();
+        failedResult.SetupGet(x => x.Success).Returns(false);
+        failedResult.SetupGet(x => x.Downgrades).Returns(downgrades);
+
+        var lookupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int previewCount = 0;
+        testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
+            It.IsAny<DependencyGraphSpec>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
+            It.IsAny<CancellationToken>()))
+            .Returns(async (DependencyGraphSpec _, ILogger _, Action<IReadOnlyList<PackageDowngrade>>? downgradesFound, CancellationToken _) =>
+            {
+                if (++previewCount > 1)
+                {
+                    return Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success);
+                }
+
+                downgradesFound.Should().NotBeNull();
+                downgradesFound!(downgrades);
+                await lookupStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                return failedResult.Object;
+            });
+
+        testData.IoMock.Setup(x => x.GetLowestVersionAsync(
+            "Contoso.Dep",
+            It.IsAny<NuGetVersion>(),
+            It.IsAny<bool>(),
+            It.IsAny<IReadOnlyList<string>?>(),
+            It.IsAny<IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>?>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                lookupStarted.TrySetResult();
+                return Task.FromResult(new PackageVersionLookupResult(NuGetVersion.Parse("1.2.0"), null));
+            });
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
+        previewCount.Should().Be(2);
+        testData.IoMock.Verify(x => x.GetLowestVersionAsync(
+            "Contoso.Dep",
+            It.IsAny<NuGetVersion>(),
+            It.IsAny<bool>(),
+            It.IsAny<IReadOnlyList<string>?>(),
+            It.IsAny<IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>?>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<CancellationToken>()),
+            Times.Once);
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
+            It.Is<PackageSpec>(p => p.FilePath == projectPath),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Contoso.Dep" && p.NewVersion.ToString() == "[1.2.0, )"),
             It.IsAny<ILogger>()),
             Times.Once);
     }
@@ -1267,8 +1357,9 @@ public class MultiProjectTests
         testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()))
-            .Callback<DependencyGraphSpec, ILogger, CancellationToken>((dgSpec, _, _) => previewDgSpecs.Add(dgSpec))
+            .Callback<DependencyGraphSpec, ILogger, Action<IReadOnlyList<PackageDowngrade>>?, CancellationToken>((dgSpec, _, _, _) => previewDgSpecs.Add(dgSpec))
             .ReturnsAsync(() => previewDgSpecs.Count == 1 ? failedResult.Object : Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success));
 
         return previewDgSpecs;
@@ -1309,8 +1400,9 @@ public class MultiProjectTests
         testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()))
-            .Callback<DependencyGraphSpec, ILogger, CancellationToken>((dgSpec, _, _) => testData.PreviewDgSpec = dgSpec)
+            .Callback<DependencyGraphSpec, ILogger, Action<IReadOnlyList<PackageDowngrade>>?, CancellationToken>((dgSpec, _, _, _) => testData.PreviewDgSpec = dgSpec)
             .ReturnsAsync(Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success));
     }
 
@@ -1347,6 +1439,7 @@ public class MultiProjectTests
         ioMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(restoreResult);
         ioMock.Setup(x => x.CommitAsync(

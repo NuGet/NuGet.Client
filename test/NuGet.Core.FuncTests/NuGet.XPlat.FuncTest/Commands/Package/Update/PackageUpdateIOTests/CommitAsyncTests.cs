@@ -64,6 +64,7 @@ public class CommitAsyncTests
         var previewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(
             dgSpec,
             NullLogger.Instance,
+            downgradesFound: null,
             CancellationToken.None);
         previewResult.Success.Should().BeTrue();
 

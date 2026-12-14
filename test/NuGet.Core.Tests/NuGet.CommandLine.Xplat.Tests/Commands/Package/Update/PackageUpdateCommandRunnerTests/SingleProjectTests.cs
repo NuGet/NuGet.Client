@@ -363,8 +363,9 @@ public class SingleProjectTests
         testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()))
-            .Callback<DependencyGraphSpec, ILogger, CancellationToken>((dgSpec, _, _) => previewDgSpec = dgSpec)
+            .Callback<DependencyGraphSpec, ILogger, Action<IReadOnlyList<PackageDowngrade>>?, CancellationToken>((dgSpec, _, _, _) => previewDgSpec = dgSpec)
             .ReturnsAsync(Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success));
 
         // Act
@@ -730,6 +731,7 @@ public class SingleProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()), Times.Never);
 
         testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
@@ -764,6 +766,7 @@ public class SingleProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()), Times.Once);
 
         testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
@@ -1283,6 +1286,7 @@ public class SingleProjectTests
         ioMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(restoreResult);
         ioMock.Setup(x => x.CommitAsync(

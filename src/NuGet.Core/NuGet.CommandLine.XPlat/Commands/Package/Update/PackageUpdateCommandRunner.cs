@@ -108,14 +108,19 @@ internal static class PackageUpdateCommandRunner
 
         // When downgraded packages are updated, only the diagnostics of the last preview restore are output.
         var previewLogger = args.UpdateDependencies ? new BufferingLogger() : null;
-        var restorePreviewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(updatedDgSpec, (ILogger?)previewLogger ?? logger, cancellationToken);
+        var packagesWithSpecifiedVersion = new HashSet<string>(
+            args.Packages.Where(package => package.VersionRange is not null).Select(package => package.Id),
+            StringComparer.OrdinalIgnoreCase);
+        var versionResolver = new DowngradedPackageVersionResolver(packageUpdateIO, excludeVulnerableVersions: args.Vulnerable, logger);
+
+        // The versions that the downgrades of each project need are looked up while other projects are still restored.
+        Action<IReadOnlyList<PackageDowngrade>>? startDowngradedPackageLookups = previewLogger is null
+            ? null
+            : downgrades => StartDowngradedPackageLookups(dgSpec, projectPackageUpdates, downgrades, packagesWithSpecifiedVersion, versionResolver, cancellationToken);
+        var restorePreviewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(updatedDgSpec, (ILogger?)previewLogger ?? logger, startDowngradedPackageLookups, cancellationToken);
 
         if (previewLogger is not null)
         {
-            var packagesWithSpecifiedVersion = new HashSet<string>(
-                args.Packages.Where(package => package.VersionRange is not null).Select(package => package.Id),
-                StringComparer.OrdinalIgnoreCase);
-            var versionResolver = new DowngradedPackageVersionResolver(packageUpdateIO, excludeVulnerableVersions: args.Vulnerable, logger);
             var downgradedPackages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             for (int pass = 0; !restorePreviewResult.Success && pass < MaxDowngradedPackageUpdatePasses; pass++)
@@ -137,7 +142,7 @@ internal static class PackageUpdateCommandRunner
                 logger.LogInformation(Format.PackageUpdate_UpdatingDowngradedPackages(downgradedPackageCount));
                 updatedDgSpec = GetUpdatedDependencyGraphSpec(dgSpec, projectPackageUpdates);
                 previewLogger.Clear();
-                restorePreviewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(updatedDgSpec, previewLogger, cancellationToken);
+                restorePreviewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(updatedDgSpec, previewLogger, startDowngradedPackageLookups, cancellationToken);
             }
 
             versionResolver.LogPackagesAwaitingCooldown();
@@ -1149,21 +1154,16 @@ internal static class PackageUpdateCommandRunner
         DowngradedPackageVersionResolver versionResolver,
         CancellationToken cancellationToken)
     {
-        // The versions that the downgrades need are looked up concurrently. The downgrades are then processed in order, which
-        // can change the updates, so a downgrade might need a version that wasn't looked up yet, or not need one that was.
-        foreach (PackageDowngrade downgrade in downgrades)
-        {
-            if (GetDowngradeFix(downgrade) is { } fix)
-            {
-                versionResolver.StartLookup(downgrade.PackageId, downgrade.RequiredVersion, fix.IncludePrerelease, cancellationToken);
-            }
-        }
+        // The versions that the downgrades need are looked up concurrently, unless they already are. The downgrades are then
+        // processed in order, which can change the updates, so a downgrade might need a version that wasn't looked up yet, or
+        // not need one that was.
+        StartDowngradedPackageLookups(dgSpec, projectPackageUpdates, downgrades, packagesWithSpecifiedVersion, versionResolver, cancellationToken);
 
         var updatedPackages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (PackageDowngrade downgrade in downgrades)
         {
-            if (GetDowngradeFix(downgrade) is not { } fix)
+            if (GetDowngradeFix(downgrade, dgSpec, projectPackageUpdates, packagesWithSpecifiedVersion) is not { } fix)
             {
                 continue;
             }
@@ -1224,81 +1224,118 @@ internal static class PackageUpdateCommandRunner
         }
 
         return updatedPackages.Count;
+    }
 
-        // Determines how the downgrade is fixed given the current updates, or returns null when it isn't fixed.
-        DowngradeFix? GetDowngradeFix(PackageDowngrade downgrade)
+    /// <summary>
+    /// Starts looking up the versions that downgraded packages are updated to, given the current updates.
+    /// </summary>
+    /// <param name="dgSpec">The dependency graph spec before any updates.</param>
+    /// <param name="projectPackageUpdates">The current updates, by project path.</param>
+    /// <param name="downgrades">The downgrades reported by a preview restore.</param>
+    /// <param name="packagesWithSpecifiedVersion">IDs of packages whose versions were specified by the user, which aren't changed.</param>
+    /// <param name="versionResolver">Finds the versions that downgraded packages are updated to.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    private static void StartDowngradedPackageLookups(
+        DependencyGraphSpec dgSpec,
+        Dictionary<string, List<PackageUpdateResult>> projectPackageUpdates,
+        IReadOnlyList<PackageDowngrade> downgrades,
+        HashSet<string> packagesWithSpecifiedVersion,
+        DowngradedPackageVersionResolver versionResolver,
+        CancellationToken cancellationToken)
+    {
+        foreach (PackageDowngrade downgrade in downgrades)
         {
-            if (packagesWithSpecifiedVersion.Contains(downgrade.PackageId))
+            if (GetDowngradeFix(downgrade, dgSpec, projectPackageUpdates, packagesWithSpecifiedVersion) is { } fix)
             {
-                return null;
+                versionResolver.StartLookup(downgrade.PackageId, downgrade.RequiredVersion, fix.IncludePrerelease, cancellationToken);
             }
+        }
+    }
 
-            PackageSpec? project = dgSpec.GetProjectSpec(downgrade.ProjectPath);
-            TargetFrameworkInformation? targetFramework = project?.TargetFrameworks.FirstOrDefault(
-                tfm => string.Equals(tfm.TargetAlias, downgrade.TargetFrameworkAlias, StringComparison.OrdinalIgnoreCase));
-            if (project is null || targetFramework is null)
-            {
-                return null;
-            }
+    /// <summary>
+    /// Determines how a downgrade is fixed given the current updates.
+    /// </summary>
+    /// <param name="downgrade">The downgrade.</param>
+    /// <param name="dgSpec">The dependency graph spec before any updates.</param>
+    /// <param name="projectPackageUpdates">The current updates, by project path.</param>
+    /// <param name="packagesWithSpecifiedVersion">IDs of packages whose versions were specified by the user, which aren't changed.</param>
+    /// <returns>How the downgrade is fixed, or <see langword="null"/> when it isn't fixed.</returns>
+    private static DowngradeFix? GetDowngradeFix(
+        PackageDowngrade downgrade,
+        DependencyGraphSpec dgSpec,
+        Dictionary<string, List<PackageUpdateResult>> projectPackageUpdates,
+        HashSet<string> packagesWithSpecifiedVersion)
+    {
+        if (packagesWithSpecifiedVersion.Contains(downgrade.PackageId))
+        {
+            return null;
+        }
 
-            NuGetVersion requiredVersion = downgrade.RequiredVersion;
-            projectPackageUpdates.TryGetValue(project.FilePath, out List<PackageUpdateResult>? results);
+        PackageSpec? project = dgSpec.GetProjectSpec(downgrade.ProjectPath);
+        TargetFrameworkInformation? targetFramework = project?.TargetFrameworks.FirstOrDefault(
+            tfm => string.Equals(tfm.TargetAlias, downgrade.TargetFrameworkAlias, StringComparison.OrdinalIgnoreCase));
+        if (project is null || targetFramework is null)
+        {
+            return null;
+        }
 
-            int existingIndex = results?.FindIndex(result =>
-                string.Equals(result.Package.Id, downgrade.PackageId, StringComparison.OrdinalIgnoreCase)
-                && result.TargetFrameworkAliases.Contains(targetFramework.TargetAlias, StringComparer.OrdinalIgnoreCase)) ?? -1;
-            if (existingIndex >= 0)
-            {
-                PackageUpdateResult existing = results![existingIndex];
-                return IsLowerThan(existing.Package.NewVersion, requiredVersion)
-                    ? new DowngradeFix(project, targetFramework, existingIndex, existing.Package.CurrentVersion, existing.TransitivePin,
-                        IncludePrerelease: IsPrerelease(existing.Package.CurrentVersion) || IsPrerelease(existing.Package.NewVersion))
-                    : null;
-            }
+        NuGetVersion requiredVersion = downgrade.RequiredVersion;
+        projectPackageUpdates.TryGetValue(project.FilePath, out List<PackageUpdateResult>? results);
 
-            VersionRange currentVersion;
-            bool transitivePin;
-            LibraryDependency? dependency = targetFramework.Dependencies.FirstOrDefault(
-                d => string.Equals(d.Name, downgrade.PackageId, StringComparison.OrdinalIgnoreCase));
-            if (dependency is not null)
-            {
-                if (dependency.AutoReferenced)
-                {
-                    return null;
-                }
-
-                currentVersion = project.RestoreMetadata.CentralPackageFloatingVersionsEnabled
-                    && targetFramework.CentralPackageVersions.TryGetValue(downgrade.PackageId, out CentralPackageVersion? centralVersion)
-                    ? centralVersion.VersionRange
-                    : dependency.LibraryRange.VersionRange ?? VersionRange.All;
-                transitivePin = false;
-            }
-            else if (project.RestoreMetadata.CentralPackageVersionsEnabled
-                && project.RestoreMetadata.CentralPackageTransitivePinningEnabled
-                && targetFramework.CentralPackageVersions.TryGetValue(downgrade.PackageId, out CentralPackageVersion? pinnedVersion))
-            {
-                currentVersion = pinnedVersion.VersionRange;
-                transitivePin = true;
-            }
-            else
-            {
-                return null;
-            }
-
-            return IsLowerThan(currentVersion, requiredVersion)
-                ? new DowngradeFix(project, targetFramework, ExistingIndex: -1, currentVersion, transitivePin, IncludePrerelease: IsPrerelease(currentVersion))
+        int existingIndex = results?.FindIndex(result =>
+            string.Equals(result.Package.Id, downgrade.PackageId, StringComparison.OrdinalIgnoreCase)
+            && result.TargetFrameworkAliases.Contains(targetFramework.TargetAlias, StringComparer.OrdinalIgnoreCase)) ?? -1;
+        if (existingIndex >= 0)
+        {
+            PackageUpdateResult existing = results![existingIndex];
+            return IsLowerThan(existing.Package.NewVersion, requiredVersion)
+                ? new DowngradeFix(project, targetFramework, existingIndex, existing.Package.CurrentVersion, existing.TransitivePin,
+                    IncludePrerelease: IsPrerelease(existing.Package.CurrentVersion) || IsPrerelease(existing.Package.NewVersion))
                 : null;
         }
 
-        static bool IsLowerThan(VersionRange version, NuGetVersion other)
-            => version.MinVersion is null || version.MinVersion < other;
+        VersionRange currentVersion;
+        bool transitivePin;
+        LibraryDependency? dependency = targetFramework.Dependencies.FirstOrDefault(
+            d => string.Equals(d.Name, downgrade.PackageId, StringComparison.OrdinalIgnoreCase));
+        if (dependency is not null)
+        {
+            if (dependency.AutoReferenced)
+            {
+                return null;
+            }
 
-        static bool IsPrerelease(VersionRange version)
-            => version.MinVersion?.IsPrerelease == true;
+            currentVersion = project.RestoreMetadata.CentralPackageFloatingVersionsEnabled
+                && targetFramework.CentralPackageVersions.TryGetValue(downgrade.PackageId, out CentralPackageVersion? centralVersion)
+                ? centralVersion.VersionRange
+                : dependency.LibraryRange.VersionRange ?? VersionRange.All;
+            transitivePin = false;
+        }
+        else if (project.RestoreMetadata.CentralPackageVersionsEnabled
+            && project.RestoreMetadata.CentralPackageTransitivePinningEnabled
+            && targetFramework.CentralPackageVersions.TryGetValue(downgrade.PackageId, out CentralPackageVersion? pinnedVersion))
+        {
+            currentVersion = pinnedVersion.VersionRange;
+            transitivePin = true;
+        }
+        else
+        {
+            return null;
+        }
 
-        static VersionRange ToVersionRange(NuGetVersion version)
-            => VersionRange.Parse(version.OriginalVersion ?? version.ToNormalizedString());
+        return IsLowerThan(currentVersion, requiredVersion)
+            ? new DowngradeFix(project, targetFramework, ExistingIndex: -1, currentVersion, transitivePin, IncludePrerelease: IsPrerelease(currentVersion))
+            : null;
     }
+
+    private static bool IsLowerThan(VersionRange version, NuGetVersion other)
+        => version.MinVersion is null || version.MinVersion < other;
+
+    private static bool IsPrerelease(VersionRange version)
+        => version.MinVersion?.IsPrerelease == true;
+
+    private static VersionRange ToVersionRange(NuGetVersion version)
+        => VersionRange.Parse(version.OriginalVersion ?? version.ToNormalizedString());
 
     /// <summary>
     /// How a downgrade is fixed: by raising the update at <paramref name="ExistingIndex"/> in the updates of
