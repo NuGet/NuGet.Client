@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.Build.Definition;
@@ -1091,17 +1092,12 @@ namespace NuGet.CommandLine.Xplat.Tests
         }
 
         /// <summary>
-        /// Three projects with CPM share a <c>Directory.Packages.props</c> file that has blank lines and comments. Their
-        /// evaluations are prepared in batches of the given size, so some projects are evaluated before the edits made for the
-        /// projects updated before them. Each project updates a package version item and a package version property to a
-        /// different version. The shared definitions keep the highest version written to them, and the formatting of the file
-        /// is preserved, as when the projects are evaluated one at a time.
+        /// Three projects with CPM share a <c>Directory.Packages.props</c> file that has blank lines and comments, and are updated
+        /// in one batch. Each project updates a package version item and a package version property to a different version. The
+        /// shared definitions keep the highest version written to them, and the formatting of the file is preserved.
         /// </summary>
-        [PlatformTheory(Platform.Windows)]
-        [InlineData(1)]
-        [InlineData(2)]
-        [InlineData(64)]
-        public void UpdatePackageVersions_WithPreparedEvaluations_SharedPropsFile_KeepsHighestVersionsAndFormatting(int batchSize)
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_MultipleProjects_SharedPropsFile_KeepsHighestVersionsAndFormatting()
         {
             // Arrange
             using var testDirectory = TestDirectory.Create();
@@ -1130,26 +1126,25 @@ namespace NuGet.CommandLine.Xplat.Tests
             string projectCPath = WriteProjectReferencingXAndY(Directory.CreateDirectory(Path.Combine(testDirectory, "C")).FullName);
             string projectContent = File.ReadAllText(projectAPath);
 
-            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null)
-            {
-                EditingEvaluationBatchSize = batchSize
-            };
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
 
             // Act
-            msObject.PrepareEditingEvaluations([(projectAPath, "net8.0"), (projectBPath, "net8.0"), (projectCPath, "net8.0")]);
-            msObject.UpdatePackageVersions(projectAPath,
+            msObject.UpdatePackageVersions(
             [
-                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
-                new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "3.0.0"), ["net8.0"], IsAllFrameworks: true),
-            ]);
-            msObject.UpdatePackageVersions(projectBPath,
-            [
-                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "1.5.0"), ["net8.0"], IsAllFrameworks: true),
-                new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "3.5.0"), ["net8.0"], IsAllFrameworks: true),
-            ]);
-            msObject.UpdatePackageVersions(projectCPath,
-            [
-                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.5.0"), ["net8.0"], IsAllFrameworks: true),
+                (projectAPath,
+                [
+                    new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
+                    new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "3.0.0"), ["net8.0"], IsAllFrameworks: true),
+                ]),
+                (projectBPath,
+                [
+                    new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "1.5.0"), ["net8.0"], IsAllFrameworks: true),
+                    new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "3.5.0"), ["net8.0"], IsAllFrameworks: true),
+                ]),
+                (projectCPath,
+                [
+                    new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.5.0"), ["net8.0"], IsAllFrameworks: true),
+                ]),
             ]);
 
             // Assert
@@ -1163,13 +1158,11 @@ namespace NuGet.CommandLine.Xplat.Tests
 
         /// <summary>
         /// Two projects with CPM reference a package that has no <c>PackageVersion</c> item in the
-        /// <c>Directory.Packages.props</c> file they share, and their evaluations are prepared in the same batch. Updating the
-        /// package in the first project adds a <c>PackageVersion</c> item, which changes the structure of the file that the
-        /// prepared evaluation of the second project evaluated, so the second project is evaluated again and updates the added
-        /// item instead of adding another one.
+        /// <c>Directory.Packages.props</c> file they share, and are updated in one batch to different versions of the package.
+        /// A single <c>PackageVersion</c> item is added, with the highest of the versions.
         /// </summary>
         [PlatformFact(Platform.Windows)]
-        public void UpdatePackageVersions_WithPreparedEvaluations_PackageVersionAddedByEarlierProject_UpdatesAddedItem()
+        public void UpdatePackageVersions_MultipleProjects_PackageVersionMissing_AddsSingleItemWithHighestVersion()
         {
             // Arrange
             using var testDirectory = TestDirectory.Create();
@@ -1202,9 +1195,11 @@ namespace NuGet.CommandLine.Xplat.Tests
             var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
 
             // Act
-            msObject.PrepareEditingEvaluations([(projectAPath, "net8.0"), (projectBPath, "net8.0")]);
-            msObject.UpdatePackageReference(projectAPath, CreateLibraryDependency("Y", "2.0.0"), ["net8.0"], isAllFrameworks: true);
-            msObject.UpdatePackageReference(projectBPath, CreateLibraryDependency("Y", "3.0.0"), ["net8.0"], isAllFrameworks: true);
+            msObject.UpdatePackageVersions(
+            [
+                (projectAPath, [new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "3.0.0"), ["net8.0"], IsAllFrameworks: true)]),
+                (projectBPath, [new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "2.0.0"), ["net8.0"], IsAllFrameworks: true)]),
+            ]);
 
             // Assert
             XDocument.Load(propsPath).Descendants("PackageVersion")
@@ -1215,17 +1210,16 @@ namespace NuGet.CommandLine.Xplat.Tests
         }
 
         /// <summary>
-        /// Two projects are prepared for editing in the same batch, and the second one has invalid XML. Updating the first
-        /// project succeeds, and the error of the second project is thrown when the second project is updated.
+        /// Two projects are updated in one batch, and the second one has invalid XML. The error of the second project is thrown,
+        /// and no file is written, so the first project isn't updated either.
         /// </summary>
         [PlatformFact(Platform.Windows)]
-        public void UpdatePackageVersions_WithPreparedEvaluations_InvalidProject_ThrowsWhenProjectIsUpdated()
+        public void UpdatePackageVersions_MultipleProjects_InvalidProject_ThrowsWithoutWritingFiles()
         {
             // Arrange
             using var testDirectory = TestDirectory.Create();
 
-            var projectAPath = Path.Combine(testDirectory, "projectA.csproj");
-            File.WriteAllText(projectAPath,
+            string projectAContent =
 @"<Project Sdk=""Microsoft.NET.Sdk"">
     <PropertyGroup>
         <TargetFramework>net8.0</TargetFramework>
@@ -1233,22 +1227,353 @@ namespace NuGet.CommandLine.Xplat.Tests
     <ItemGroup>
         <PackageReference Include=""X"" Version=""1.0.0"" />
     </ItemGroup>
-</Project>");
+</Project>";
+            var projectAPath = Path.Combine(testDirectory, "projectA.csproj");
+            File.WriteAllText(projectAPath, projectAContent);
             var projectBPath = Path.Combine(testDirectory, "projectB.csproj");
             File.WriteAllText(projectBPath, "<Project");
 
             var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
 
             // Act
-            msObject.PrepareEditingEvaluations([(projectAPath, "net8.0"), (projectBPath, "net8.0")]);
-            msObject.UpdatePackageReference(projectAPath, CreateLibraryDependency("X", "2.0.0"), ["net8.0"], isAllFrameworks: true);
-            Action updateB = () => msObject.UpdatePackageReference(projectBPath, CreateLibraryDependency("X", "2.0.0"), ["net8.0"], isAllFrameworks: true);
+            Action update = () => msObject.UpdatePackageVersions(
+            [
+                (projectAPath, [new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true)]),
+                (projectBPath, [new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true)]),
+            ]);
 
             // Assert
-            XDocument.Load(projectAPath).Descendants("PackageReference")
+            update.Should().Throw<InvalidOperationException>().WithMessage($"*{projectBPath}*");
+            File.ReadAllText(projectAPath).Should().Be(projectAContent);
+        }
+
+        /// <summary>
+        /// A project file has a UTF-8 byte order mark, an XML declaration, tab indentation, comments, extra spaces in start tags
+        /// and single-quoted attributes. Updating a package version attribute and a package version property changes only the
+        /// version values, and keeps the rest of the file, including the byte order mark, unchanged.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_VersionValues_PreservesEncodingAndFormatting()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            string projectContent =
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
+                "<Project Sdk='Microsoft.NET.Sdk'>\r\n" +
+                "\t<PropertyGroup>\r\n" +
+                "\t\t<TargetFramework>net8.0</TargetFramework>\r\n" +
+                "\t\t<!-- Version of Y -->\r\n" +
+                "\t\t<YVersion>1.0.0</YVersion>\r\n" +
+                "\t</PropertyGroup>\r\n" +
+                "\t<ItemGroup>\r\n" +
+                "\t\t<PackageReference   Include='X'   Version='1.0.0' /> <!-- X -->\r\n" +
+                "\t\t<PackageReference Include=\"Y\" Version=\"$(YVersion)\"/>\r\n" +
+                "\t</ItemGroup>\r\n" +
+                "</Project>";
+            var projectPath = Path.Combine(testDirectory, "project.csproj");
+            File.WriteAllText(projectPath, projectContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageVersions(projectPath,
+            [
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "3.0.0"), ["net8.0"], IsAllFrameworks: true),
+            ]);
+
+            // Assert
+            byte[] expected = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetPreamble()
+                .Concat(Encoding.UTF8.GetBytes(projectContent
+                    .Replace("Version='1.0.0'", "Version='2.0.0'")
+                    .Replace("<YVersion>1.0.0</YVersion>", "<YVersion>3.0.0</YVersion>")))
+                .ToArray();
+            File.ReadAllBytes(projectPath).Should().Equal(expected);
+        }
+
+        /// <summary>
+        /// A project file uses LF line breaks. Adding a package reference to it inserts text with LF line breaks only.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_AddPackageReference_UsesLineBreaksOfFile()
+        {
+            // Arrange
+            using var testDirectory = TestDirectory.Create();
+
+            string projectContent =
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n" +
+                "  <PropertyGroup>\n" +
+                "    <TargetFramework>net8.0</TargetFramework>\n" +
+                "  </PropertyGroup>\n" +
+                "</Project>\n";
+            var projectPath = Path.Combine(testDirectory, "project.csproj");
+            File.WriteAllText(projectPath, projectContent);
+
+            var msObject = new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null);
+
+            // Act
+            msObject.UpdatePackageVersions(projectPath,
+            [
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
+            ]);
+
+            // Assert
+            File.ReadAllText(projectPath).Should().Be(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n" +
+                "  <PropertyGroup>\n" +
+                "    <TargetFramework>net8.0</TargetFramework>\n" +
+                "  </PropertyGroup>\n" +
+                "  <ItemGroup>\n" +
+                "    <PackageReference Include=\"X\" Version=\"2.0.0\" />\n" +
+                "  </ItemGroup>\n" +
+                "</Project>\n");
+        }
+
+        /// <summary>
+        /// A project references packages X and Z, and is updated with a new version of X and a package Y it doesn't reference.
+        /// Y is added between X and Z, as MSBuild orders added items, and the files are the same as when the project is edited
+        /// with MSBuild.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_PackageNotReferenced_InsertsItemLikeMSBuild()
+        {
+            // Arrange
+            var files = new Dictionary<string, string>
+            {
+                ["project.csproj"] =
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n" +
+                    "  <PropertyGroup>\r\n" +
+                    "    <TargetFramework>net8.0</TargetFramework>\r\n" +
+                    "  </PropertyGroup>\r\n" +
+                    "  <ItemGroup>\r\n" +
+                    "    <PackageReference Include=\"X\" Version=\"1.0.0\" />\r\n" +
+                    "    <PackageReference Include=\"Z\" Version=\"1.0.0\" />\r\n" +
+                    "  </ItemGroup>\r\n" +
+                    "</Project>\r\n",
+            };
+
+            // Act
+            Dictionary<string, string> result = UpdatePackageVersionsAndCompareWithXmlEditing(files, "project.csproj",
+            [
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
+            ]);
+
+            // Assert
+            result["project.csproj"].Should().Be(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n" +
+                "  <PropertyGroup>\r\n" +
+                "    <TargetFramework>net8.0</TargetFramework>\r\n" +
+                "  </PropertyGroup>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <PackageReference Include=\"X\" Version=\"2.0.0\" />\r\n" +
+                "    <PackageReference Include=\"Y\" Version=\"2.0.0\" />\r\n" +
+                "    <PackageReference Include=\"Z\" Version=\"1.0.0\" />\r\n" +
+                "  </ItemGroup>\r\n" +
+                "</Project>\r\n");
+        }
+
+        /// <summary>
+        /// A multi-targeting project is updated with a package Y for one target framework and a package Z for both target
+        /// frameworks, and references neither of them. Each target framework gets a conditional item group with its package
+        /// references, and the files are the same as when the project is edited with MSBuild.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_PackageNotReferencedByTargetFrameworks_AddsConditionalItemGroupsLikeMSBuild()
+        {
+            // Arrange
+            var files = new Dictionary<string, string>
+            {
+                ["project.csproj"] =
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n" +
+                    "  <PropertyGroup>\r\n" +
+                    "    <TargetFrameworks>net8.0;net9.0</TargetFrameworks>\r\n" +
+                    "  </PropertyGroup>\r\n" +
+                    "  <ItemGroup>\r\n" +
+                    "    <PackageReference Include=\"X\" Version=\"1.0.0\" />\r\n" +
+                    "  </ItemGroup>\r\n" +
+                    "</Project>\r\n",
+            };
+
+            // Act
+            Dictionary<string, string> result = UpdatePackageVersionsAndCompareWithXmlEditing(files, "project.csproj",
+            [
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "2.0.0"), ["net9.0"], IsAllFrameworks: false),
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("Z", "3.0.0"), ["net8.0", "net9.0"], IsAllFrameworks: false),
+            ]);
+
+            // Assert
+            XDocument.Parse(result["project.csproj"]).Root.Elements("ItemGroup")
+                .Select(group => (
+                    group.Attribute("Condition")?.Value,
+                    string.Join(",", group.Elements("PackageReference").Select(e => $"{e.Attribute("Include").Value}/{e.Attribute("Version").Value}"))))
+                .Should().BeEquivalentTo(new (string, string)[]
+                {
+                    (null, "X/1.0.0"),
+                    ("'$(TargetFramework)' == 'net8.0'", "Z/3.0.0"),
+                    ("'$(TargetFramework)' == 'net9.0'", "Y/2.0.0,Z/3.0.0"),
+                });
+        }
+
+        /// <summary>
+        /// A project references packages without a version, in a self-closing element and in an element with an end tag. Updating
+        /// the packages adds <c>Version</c> metadata elements to the package references, and the files are the same as when the
+        /// project is edited with MSBuild.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_PackageReferenceWithoutVersion_AddsVersionMetadataLikeMSBuild()
+        {
+            // Arrange
+            var files = new Dictionary<string, string>
+            {
+                ["project.csproj"] =
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n" +
+                    "  <PropertyGroup>\r\n" +
+                    "    <TargetFramework>net8.0</TargetFramework>\r\n" +
+                    "  </PropertyGroup>\r\n" +
+                    "  <ItemGroup>\r\n" +
+                    "    <PackageReference Include=\"X\" />\r\n" +
+                    "    <PackageReference Include=\"Y\"></PackageReference>\r\n" +
+                    "  </ItemGroup>\r\n" +
+                    "</Project>\r\n",
+            };
+
+            // Act
+            Dictionary<string, string> result = UpdatePackageVersionsAndCompareWithXmlEditing(files, "project.csproj",
+            [
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "3.0.0"), ["net8.0"], IsAllFrameworks: true),
+            ]);
+
+            // Assert
+            XDocument.Parse(result["project.csproj"]).Descendants("PackageReference")
+                .Select(e => (e.Attribute("Include").Value, e.Element("Version")?.Value))
+                .Should().Equal(("X", "2.0.0"), ("Y", "3.0.0"));
+        }
+
+        /// <summary>
+        /// A project with CPM references a package X that has a <c>PackageVersion</c> item and a package Y that doesn't. Updating
+        /// both packages updates the version of X and adds a <c>PackageVersion</c> item for Y after X in the
+        /// <c>Directory.Packages.props</c> file, and the files are the same as when the project is edited with MSBuild.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_CentralPackageManagement_AddsPackageVersionLikeMSBuild()
+        {
+            // Arrange
+            var files = new Dictionary<string, string>
+            {
+                ["Directory.Packages.props"] =
+                    "<Project>\r\n" +
+                    "  <PropertyGroup>\r\n" +
+                    "    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>\r\n" +
+                    "  </PropertyGroup>\r\n" +
+                    "  <ItemGroup>\r\n" +
+                    "    <PackageVersion Include=\"X\" Version=\"1.0.0\" />\r\n" +
+                    "    <PackageVersion Include=\"Z\" Version=\"1.0.0\" />\r\n" +
+                    "  </ItemGroup>\r\n" +
+                    "</Project>\r\n",
+                ["project.csproj"] =
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n" +
+                    "  <PropertyGroup>\r\n" +
+                    "    <TargetFramework>net8.0</TargetFramework>\r\n" +
+                    "  </PropertyGroup>\r\n" +
+                    "  <ItemGroup>\r\n" +
+                    "    <PackageReference Include=\"X\" />\r\n" +
+                    "    <PackageReference Include=\"Y\" />\r\n" +
+                    "  </ItemGroup>\r\n" +
+                    "</Project>\r\n",
+            };
+
+            // Act
+            Dictionary<string, string> result = UpdatePackageVersionsAndCompareWithXmlEditing(files, "project.csproj",
+            [
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("Y", "3.0.0"), ["net8.0"], IsAllFrameworks: true),
+            ]);
+
+            // Assert
+            result["Directory.Packages.props"].Should().Be(
+                "<Project>\r\n" +
+                "  <PropertyGroup>\r\n" +
+                "    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>\r\n" +
+                "  </PropertyGroup>\r\n" +
+                "  <ItemGroup>\r\n" +
+                "    <PackageVersion Include=\"X\" Version=\"2.0.0\" />\r\n" +
+                "    <PackageVersion Include=\"Y\" Version=\"3.0.0\" />\r\n" +
+                "    <PackageVersion Include=\"Z\" Version=\"1.0.0\" />\r\n" +
+                "  </ItemGroup>\r\n" +
+                "</Project>\r\n");
+            result["project.csproj"].Should().Be(files["project.csproj"]);
+        }
+
+        /// <summary>
+        /// A project references a package with a version that contains a character reference, which text edits don't replace.
+        /// The project is edited with MSBuild instead, and the version is updated.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void UpdatePackageVersions_VersionWithCharacterReference_UpdatesVersion()
+        {
+            // Arrange
+            var files = new Dictionary<string, string>
+            {
+                ["project.csproj"] =
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n" +
+                    "  <PropertyGroup>\r\n" +
+                    "    <TargetFramework>net8.0</TargetFramework>\r\n" +
+                    "  </PropertyGroup>\r\n" +
+                    "  <ItemGroup>\r\n" +
+                    "    <PackageReference Include=\"X\" Version=\"1&#46;0.0\" />\r\n" +
+                    "  </ItemGroup>\r\n" +
+                    "</Project>\r\n",
+            };
+
+            // Act
+            Dictionary<string, string> result = UpdatePackageVersionsAndCompareWithXmlEditing(files, "project.csproj",
+            [
+                new PackageReferenceVersionUpdate(CreateLibraryDependency("X", "2.0.0"), ["net8.0"], IsAllFrameworks: true),
+            ]);
+
+            // Assert
+            XDocument.Parse(result["project.csproj"]).Descendants("PackageReference")
                 .Select(e => (e.Attribute("Include").Value, e.Attribute("Version").Value))
                 .Should().Equal(("X", "2.0.0"));
-            updateB.Should().Throw<InvalidOperationException>().WithMessage($"*{projectBPath}*");
+        }
+
+        /// <summary>
+        /// Writes <paramref name="files"/> to two directories, updates the project in one of them with
+        /// <see cref="MSBuildAPIUtility.UpdatePackageVersions(string, IReadOnlyList{PackageVersionUpdate})"/>, and in the other
+        /// one by editing the files with MSBuild, verifies that the files have the same content, and returns that content.
+        /// </summary>
+        private static Dictionary<string, string> UpdatePackageVersionsAndCompareWithXmlEditing(
+            Dictionary<string, string> files,
+            string projectFileName,
+            IReadOnlyList<PackageVersionUpdate> updates)
+        {
+            using var testDirectory = TestDirectory.Create();
+            string textEditDirectory = Directory.CreateDirectory(Path.Combine(testDirectory, "text")).FullName;
+            string xmlEditDirectory = Directory.CreateDirectory(Path.Combine(testDirectory, "xml")).FullName;
+
+            foreach ((string fileName, string content) in files)
+            {
+                File.WriteAllText(Path.Combine(textEditDirectory, fileName), content);
+                File.WriteAllText(Path.Combine(xmlEditDirectory, fileName), content);
+            }
+
+            new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null)
+                .UpdatePackageVersions(Path.Combine(textEditDirectory, projectFileName), updates);
+            new MSBuildAPIUtility(logger: new TestLogger(), virtualProjectBuilder: null)
+                .UpdatePackageVersionsUsingXml(Path.Combine(xmlEditDirectory, projectFileName), updates);
+
+            var result = new Dictionary<string, string>();
+            foreach (string fileName in files.Keys)
+            {
+                string content = File.ReadAllText(Path.Combine(textEditDirectory, fileName));
+                content.Should().Be(File.ReadAllText(Path.Combine(xmlEditDirectory, fileName)), fileName);
+                result[fileName] = content;
+            }
+
+            return result;
         }
 
         private static LibraryDependency CreateLibraryDependency(string packageId, string version)

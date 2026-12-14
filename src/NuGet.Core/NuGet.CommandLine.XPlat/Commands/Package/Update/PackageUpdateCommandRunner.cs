@@ -163,10 +163,7 @@ internal static class PackageUpdateCommandRunner
 
         // 4. Update MSBuild files
         HashSet<string> uniquePackagesUpdated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        packageUpdateIO.PrepareToUpdatePackages(projectPackageUpdates
-            .Select(project => (updatedDgSpec.GetProjectSpec(project.Key), (IReadOnlyList<PackageUpdateResult>)project.Value))
-            .ToList());
+        var projectsToUpdate = new List<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateResult> Packages)>(projectPackageUpdates.Count);
 
         foreach (var (projectPath, packagesToUpdate) in projectPackageUpdates)
         {
@@ -181,8 +178,10 @@ internal static class PackageUpdateCommandRunner
                 uniquePackagesUpdated.Add(packageResult.Package.Id);
             }
 
-            packageUpdateIO.UpdatePackages(updatedPackageSpec, restorePreviewResult, packagesToUpdate, logger);
+            projectsToUpdate.Add((updatedPackageSpec, packagesToUpdate));
         }
+
+        packageUpdateIO.UpdatePackages(projectsToUpdate, restorePreviewResult, logger);
 
         // 5. Commit restore if everything successful
         await packageUpdateIO.CommitAsync(restorePreviewResult, CancellationToken.None);

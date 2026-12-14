@@ -48,31 +48,24 @@ internal interface IPackageUpdateIO
     Task CommitAsync(RestoreResult restorePreviewResult, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Announces the projects that <see cref="UpdatePackages"/> is going to update, in the order in which they're updated, so that
-    /// the projects can be evaluated concurrently ahead of the updates.
-    /// </summary>
-    /// <param name="projects">The updated project specifications and the packages to update in each of them.</param>
-    void PrepareToUpdatePackages(IReadOnlyList<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateResult> Packages)> projects);
-
-    /// <summary>
-    /// Updates the versions of packages in a project. The project is evaluated once for each target framework, and all
-    /// updates for that target framework are made to that evaluation.
+    /// Updates the versions of packages in projects. Each project is evaluated once for each target framework, and all
+    /// updates for that target framework are determined from that evaluation. The projects are evaluated concurrently, and
+    /// the changed files are written once all changes are determined.
     /// </summary>
     /// <remarks>
-    /// For a package the project references, the package reference is updated for the package's target frameworks, and the
+    /// For a package a project references, the package reference is updated for the package's target frameworks, and the
     /// LibraryDependency is generated automatically. The version that applies to each target framework is updated
     /// independently, so packages can reference different versions in different target frameworks.
-    /// For a package the project doesn't reference, but pins transitively (<see cref="PackageUpdateResult.TransitivePin"/>),
+    /// For a package a project doesn't reference, but pins transitively (<see cref="PackageUpdateResult.TransitivePin"/>),
     /// the central package version (<c>PackageVersion</c>) is updated, and no package reference is added.
     /// </remarks>
-    /// <param name="updatedPackageSpec">The updated project specification containing target framework information.</param>
+    /// <param name="projects">The updated project specifications, containing target framework information, and the packages to
+    /// update in each of them, with their new versions and target frameworks.</param>
     /// <param name="restorePreviewResult">The restore preview result containing resolved package information.</param>
-    /// <param name="packages">The packages to update, with their new versions and target frameworks.</param>
     /// <param name="logger">Logger for the operation.</param>
     void UpdatePackages(
-        PackageSpec updatedPackageSpec,
+        IReadOnlyList<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateResult> Packages)> projects,
         RestoreResult restorePreviewResult,
-        IReadOnlyList<PackageUpdateResult> packages,
         ILogger logger);
 
     /// <summary>

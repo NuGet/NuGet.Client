@@ -190,18 +190,27 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
             async (restoreResultPair, _) => await RestoreRunner.CommitAsync(restoreResultPair, CancellationToken.None));
     }
 
-    /// <inheritdoc cref="IPackageUpdateIO.PrepareToUpdatePackages(IReadOnlyList{ValueTuple{PackageSpec, IReadOnlyList{PackageUpdateResult}}})"/>
-    public void PrepareToUpdatePackages(IReadOnlyList<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateResult> Packages)> projects)
+    /// <inheritdoc cref="IPackageUpdateIO.UpdatePackages(IReadOnlyList{ValueTuple{PackageSpec, IReadOnlyList{PackageUpdateResult}}}, IPackageUpdateIO.RestoreResult, ILogger)"/>
+    public void UpdatePackages(IReadOnlyList<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateResult> Packages)> projects, IPackageUpdateIO.RestoreResult restorePreviewResult, ILogger logger)
     {
-        _msbuildUtility.PrepareEditingEvaluations(
-            projects.SelectMany(project => project.Packages
-                .SelectMany(package => package.TargetFrameworkAliases)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(targetFramework => (project.UpdatedPackageSpec.FilePath, targetFramework))));
+        var projectUpdates = new List<(string ProjectPath, IReadOnlyList<PackageVersionUpdate> Updates)>(projects.Count);
+
+        foreach (var (updatedPackageSpec, packages) in projects)
+        {
+            List<PackageVersionUpdate> updates = GetPackageVersionUpdates(updatedPackageSpec, restorePreviewResult, packages, logger);
+            if (updates.Count > 0)
+            {
+                projectUpdates.Add((updatedPackageSpec.FilePath, updates));
+            }
+        }
+
+        if (projectUpdates.Count > 0)
+        {
+            _msbuildUtility.UpdatePackageVersions(projectUpdates);
+        }
     }
 
-    /// <inheritdoc cref="IPackageUpdateIO.UpdatePackages(PackageSpec, IPackageUpdateIO.RestoreResult, IReadOnlyList{PackageUpdateResult}, ILogger)"/>
-    public void UpdatePackages(PackageSpec updatedPackageSpec, IPackageUpdateIO.RestoreResult restorePreviewResult, IReadOnlyList<PackageUpdateResult> packages, ILogger logger)
+    private static List<PackageVersionUpdate> GetPackageVersionUpdates(PackageSpec updatedPackageSpec, IPackageUpdateIO.RestoreResult restorePreviewResult, IReadOnlyList<PackageUpdateResult> packages, ILogger logger)
     {
         var updates = new List<PackageVersionUpdate>(packages.Count);
         RestoreResultPair? restoreResultPair = null;
@@ -242,10 +251,7 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
             updates.Add(new PackageReferenceVersionUpdate(libraryDependency, packageTfmAliases, isAllFrameworks));
         }
 
-        if (updates.Count > 0)
-        {
-            _msbuildUtility.UpdatePackageVersions(updatedPackageSpec.FilePath, updates);
-        }
+        return updates;
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.GetLatestVersionAsync(string, bool, IReadOnlyList{string}?, ILogger, CancellationToken)"/>

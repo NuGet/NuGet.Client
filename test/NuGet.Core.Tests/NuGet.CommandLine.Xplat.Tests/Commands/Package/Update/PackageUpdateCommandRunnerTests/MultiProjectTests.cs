@@ -341,11 +341,11 @@ public class MultiProjectTests
     }
 
     /// <summary>
-    /// Verifies that all package updates of a project are passed to <see cref="IPackageUpdateIO.UpdatePackages"/> in a single
-    /// call for that project, so the project is evaluated once per target framework rather than once per package.
+    /// Verifies that the package updates of all projects are passed to <see cref="IPackageUpdateIO.UpdatePackages"/> in a single
+    /// call, grouped by project, so each project is evaluated once per target framework rather than once per package.
     /// </summary>
     [Fact]
-    public async Task UpgradeTwoPackages_TwoProjects_UpdatesEachProjectInOneBatch()
+    public async Task UpgradeTwoPackages_TwoProjects_UpdatesAllProjectsInOneBatch()
     {
         // Arrange
         var solutionDirectory = RuntimeEnvironmentHelper.IsWindows
@@ -387,25 +387,15 @@ public class MultiProjectTests
         exitCode.Should().Be(0);
 
         testData.IoMock.Verify(x => x.UpdatePackages(
-            It.Is<PackageSpec>(p => p.FilePath == project1Path),
+            It.Is<IReadOnlyList<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateCommandRunner.PackageUpdateResult> Packages)>>(projects =>
+                projects.Count == 2 &&
+                projects.Any(project => project.UpdatedPackageSpec.FilePath == project1Path &&
+                    project.Packages.Select(p => p.Package.Id).OrderBy(id => id).SequenceEqual(new[] { "PackageA", "PackageB" })) &&
+                projects.Any(project => project.UpdatedPackageSpec.FilePath == project2Path &&
+                    project.Packages.Select(p => p.Package.Id).SequenceEqual(new[] { "PackageA" }))),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
-            It.Is<IReadOnlyList<PackageUpdateCommandRunner.PackageUpdateResult>>(packages =>
-                packages.Select(p => p.Package.Id).OrderBy(id => id).SequenceEqual(new[] { "PackageA", "PackageB" })),
             It.IsAny<ILogger>()),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackages(
-            It.Is<PackageSpec>(p => p.FilePath == project2Path),
-            It.IsAny<IPackageUpdateIO.RestoreResult>(),
-            It.Is<IReadOnlyList<PackageUpdateCommandRunner.PackageUpdateResult>>(packages =>
-                packages.Select(p => p.Package.Id).SequenceEqual(new[] { "PackageA" })),
-            It.IsAny<ILogger>()),
-            Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackages(
-            It.IsAny<PackageSpec>(),
-            It.IsAny<IPackageUpdateIO.RestoreResult>(),
-            It.IsAny<IReadOnlyList<PackageUpdateCommandRunner.PackageUpdateResult>>(),
-            It.IsAny<ILogger>()),
-            Times.Exactly(2));
     }
 
     [Fact]

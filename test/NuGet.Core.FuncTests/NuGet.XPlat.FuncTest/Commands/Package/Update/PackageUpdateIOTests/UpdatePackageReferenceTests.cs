@@ -110,9 +110,8 @@ public class UpdatePackageReferenceTests
 
         // Act
         packageUpdateIO.UpdatePackages(
-            projectSpec1,
+            [(projectSpec1, [new PackageUpdateResult { Package = packageToUpdate, TargetFrameworkAliases = tfmAliases }])],
             previewResult,
-            [new PackageUpdateResult { Package = packageToUpdate, TargetFrameworkAliases = tfmAliases }],
             NullLogger.Instance);
 
         // Assert
@@ -200,9 +199,8 @@ public class UpdatePackageReferenceTests
 
         // Act
         packageUpdateIO.UpdatePackages(
-            projectSpec1,
+            [(projectSpec1, [new PackageUpdateResult { Package = packageToUpdate, TargetFrameworkAliases = tfmAliases }])],
             previewResult,
-            [new PackageUpdateResult { Package = packageToUpdate, TargetFrameworkAliases = tfmAliases }],
             NullLogger.Instance);
 
         // Assert
