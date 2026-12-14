@@ -40,11 +40,14 @@ internal static class PackageUpdateRecorder
 {
     /// <summary>
     /// Sets up <see cref="IPackageUpdateIO.UpdatePackages"/> on <paramref name="ioMock"/> to forward each package of a batch
-    /// to the returned recorder.
+    /// to the returned recorder, and sets up <see cref="IPackageUpdateIO.PrepareToUpdatePackages"/> to do nothing.
     /// </summary>
     public static Mock<IPackageUpdateRecorder> Setup(Mock<IPackageUpdateIO> ioMock)
     {
         var recorderMock = new Mock<IPackageUpdateRecorder>();
+
+        ioMock.Setup(x => x.PrepareToUpdatePackages(
+            It.IsAny<IReadOnlyList<(PackageSpec, IReadOnlyList<PackageUpdateCommandRunner.PackageUpdateResult>)>>()));
 
         ioMock.Setup(x => x.UpdatePackages(
             It.IsAny<PackageSpec>(),

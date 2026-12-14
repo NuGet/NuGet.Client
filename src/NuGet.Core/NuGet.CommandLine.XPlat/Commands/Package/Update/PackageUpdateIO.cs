@@ -190,6 +190,16 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
             async (restoreResultPair, _) => await RestoreRunner.CommitAsync(restoreResultPair, CancellationToken.None));
     }
 
+    /// <inheritdoc cref="IPackageUpdateIO.PrepareToUpdatePackages(IReadOnlyList{ValueTuple{PackageSpec, IReadOnlyList{PackageUpdateResult}}})"/>
+    public void PrepareToUpdatePackages(IReadOnlyList<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateResult> Packages)> projects)
+    {
+        _msbuildUtility.PrepareEditingEvaluations(
+            projects.SelectMany(project => project.Packages
+                .SelectMany(package => package.TargetFrameworkAliases)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(targetFramework => (project.UpdatedPackageSpec.FilePath, targetFramework))));
+    }
+
     /// <inheritdoc cref="IPackageUpdateIO.UpdatePackages(PackageSpec, IPackageUpdateIO.RestoreResult, IReadOnlyList{PackageUpdateResult}, ILogger)"/>
     public void UpdatePackages(PackageSpec updatedPackageSpec, IPackageUpdateIO.RestoreResult restorePreviewResult, IReadOnlyList<PackageUpdateResult> packages, ILogger logger)
     {

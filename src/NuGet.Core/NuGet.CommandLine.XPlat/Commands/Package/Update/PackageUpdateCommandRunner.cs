@@ -164,6 +164,10 @@ internal static class PackageUpdateCommandRunner
         // 4. Update MSBuild files
         HashSet<string> uniquePackagesUpdated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        packageUpdateIO.PrepareToUpdatePackages(projectPackageUpdates
+            .Select(project => (updatedDgSpec.GetProjectSpec(project.Key), (IReadOnlyList<PackageUpdateResult>)project.Value))
+            .ToList());
+
         foreach (var (projectPath, packagesToUpdate) in projectPackageUpdates)
         {
             var projectName = Path.GetFileNameWithoutExtension(projectPath);

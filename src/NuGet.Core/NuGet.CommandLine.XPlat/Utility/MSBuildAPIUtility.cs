@@ -11,8 +11,10 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Microsoft.Build.Construction;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
@@ -114,7 +116,17 @@ namespace NuGet.CommandLine.XPlat
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, Strings.Error_MsBuildUnableToOpenProject, projectCSProjPath));
             }
-            var project = Project.FromProjectRootElement(projectRootElement, new ProjectOptions
+            var project = EvaluateForEditing(projectRootElement, globalProperties);
+            PreserveFormattingOfImports(project);
+            return new SaveableProject { Project = project, VirtualProject = isVirtual ? (projectCSProjPath, VirtualProjectBuilder) : null };
+        }
+
+        /// <summary>
+        /// Evaluates a project for editing it or the files it imports.
+        /// </summary>
+        private Project EvaluateForEditing(ProjectRootElement projectRootElement, IDictionary<string, string> globalProperties)
+        {
+            return Project.FromProjectRootElement(projectRootElement, new ProjectOptions
             {
                 GlobalProperties = globalProperties,
                 ProjectCollection = ProjectCollection.GlobalProjectCollection,
@@ -122,8 +134,11 @@ namespace NuGet.CommandLine.XPlat
                 // Editing only looks at items whose conditions are true, so false-conditioned items, such as disabled globs, aren't expanded.
                 LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition,
             });
-            PreserveFormattingOfImports(project);
-            return new SaveableProject { Project = project, VirtualProject = isVirtual ? (projectCSProjPath, VirtualProjectBuilder) : null };
+        }
+
+        private static Dictionary<string, string> GetTargetFrameworkGlobalProperties(string targetFramework)
+        {
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "TargetFramework", targetFramework } };
         }
 
         /// <summary>
@@ -139,28 +154,382 @@ namespace NuGet.CommandLine.XPlat
         /// </remarks>
         private void PreserveFormattingOfImports(Project project)
         {
-            bool reloaded = false;
-
-            foreach (ProjectRootElement importedProject in project.Imports.Select(import => import.ImportedProject).Distinct().ToList())
+            List<ProjectRootElement> importsToReload = GetImportsToReloadWithFormattingPreserved(project, project.Imports.Select(import => import.ImportedProject).Distinct());
+            if (importsToReload.Count == 0)
             {
-                if (importedProject.PreserveFormatting
-                    || importedProject.HasUnsavedChanges
-                    || !IsUserEditableFile(project, importedProject)
-                    || !File.Exists(importedProject.FullPath))
+                return;
+            }
+
+            foreach (ProjectRootElement importedProject in importsToReload)
+            {
+                ReloadWithFormattingPreserved(importedProject);
+            }
+
+            project.MarkDirty();
+            project.ReevaluateIfNecessary(EditingEvaluationContext);
+        }
+
+        /// <summary>
+        /// Gets the distinct user-editable files imported by <paramref name="project"/>.
+        /// </summary>
+        private static List<ProjectRootElement> GetUserEditableImports(Project project)
+        {
+            return project.Imports
+                .Select(import => import.ImportedProject)
+                .Distinct()
+                .Where(importedProject => IsUserEditableFile(project, importedProject))
+                .ToList();
+        }
+
+        /// <summary>
+        /// Gets the user-editable files of <paramref name="imports"/> that are loaded without their formatting preserved, and that
+        /// can be reloaded from disk.
+        /// </summary>
+        private static List<ProjectRootElement> GetImportsToReloadWithFormattingPreserved(Project project, IEnumerable<ProjectRootElement> imports)
+        {
+            return imports
+                .Where(importedProject => !importedProject.PreserveFormatting
+                    && !importedProject.HasUnsavedChanges
+                    && IsUserEditableFile(project, importedProject)
+                    && File.Exists(importedProject.FullPath))
+                .ToList();
+        }
+
+        private void ReloadWithFormattingPreserved(ProjectRootElement importedProject)
+        {
+            importedProject.Reload(throwIfUnsavedChanges: true, preserveFormatting: true);
+            (_formattingPreservedImports ??= new()).Add(importedProject);
+        }
+
+        /// <summary>
+        /// The maximum number of evaluations for editing that <see cref="PrepareEditingEvaluations"/> evaluates concurrently. The
+        /// evaluations of a batch are kept in memory until they're used.
+        /// </summary>
+        internal int EditingEvaluationBatchSize { get; set; } = 2 * Environment.ProcessorCount;
+
+        /// <summary>
+        /// The evaluations announced by <see cref="PrepareEditingEvaluations"/> that haven't been used, mapped to their evaluation,
+        /// or to <see langword="null"/> when they haven't been evaluated yet.
+        /// </summary>
+        private Dictionary<EditingEvaluationKey, PreparedEvaluation> _preparedEvaluations;
+
+        /// <summary>
+        /// The keys of <see cref="_preparedEvaluations"/> in the order in which they're expected to be used.
+        /// </summary>
+        private List<EditingEvaluationKey> _preparedEvaluationOrder;
+
+        /// <summary>
+        /// The index in <see cref="_preparedEvaluationOrder"/> of the first key that might not have been evaluated yet.
+        /// </summary>
+        private int _nextPreparedEvaluation;
+
+        /// <summary>
+        /// Announces the evaluations of projects for target frameworks that <see cref="UpdatePackageVersions"/> uses, in the order in
+        /// which they're used. When an announced evaluation is first needed, it's evaluated concurrently with the announced
+        /// evaluations that follow it, up to <see cref="EditingEvaluationBatchSize"/> evaluations.
+        /// </summary>
+        /// <remarks>
+        /// <para>No files are edited while a batch is evaluated, so an evaluation doesn't see the edits made using the evaluations
+        /// before it in the same batch. When those edits only changed values in files that the evaluation evaluated, such as
+        /// versions, the evaluation is used, since the elements to edit are the same, and <see cref="VersionDefinitionUpdates"/>
+        /// tracks the versions written to definitions independently of the evaluated values. When those edits changed the
+        /// structure of such a file, for example by adding a <c>PackageVersion</c> item, the project is evaluated again when it's
+        /// used.</para>
+        /// <para>Virtual projects are evaluated when they're used.</para>
+        /// </remarks>
+        /// <param name="evaluations">The paths of the projects and the target framework aliases to evaluate them for.</param>
+        internal void PrepareEditingEvaluations(IEnumerable<(string ProjectPath, string TargetFramework)> evaluations)
+        {
+            ArgumentNullException.ThrowIfNull(evaluations);
+
+            DiscardPreparedEditingEvaluations();
+
+            _preparedEvaluations = new Dictionary<EditingEvaluationKey, PreparedEvaluation>(EditingEvaluationKey.Comparer);
+            _preparedEvaluationOrder = new List<EditingEvaluationKey>();
+            _nextPreparedEvaluation = 0;
+
+            foreach ((string projectPath, string targetFramework) in evaluations)
+            {
+                if (VirtualProjectBuilder?.IsValidEntryPointPath(projectPath) == true)
                 {
                     continue;
                 }
 
-                importedProject.Reload(throwIfUnsavedChanges: true, preserveFormatting: true);
-                (_formattingPreservedImports ??= new()).Add(importedProject);
-                reloaded = true;
+                var key = new EditingEvaluationKey(projectPath, targetFramework);
+                if (_preparedEvaluations.TryAdd(key, null))
+                {
+                    _preparedEvaluationOrder.Add(key);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Unloads the evaluations prepared by <see cref="PrepareEditingEvaluations"/> that haven't been used.
+        /// </summary>
+        internal void DiscardPreparedEditingEvaluations()
+        {
+            if (_preparedEvaluations is null)
+            {
+                return;
             }
 
-            if (reloaded)
+            foreach (PreparedEvaluation evaluation in _preparedEvaluations.Values)
             {
-                project.MarkDirty();
-                project.ReevaluateIfNecessary(EditingEvaluationContext);
+                if (evaluation?.Project is { } project)
+                {
+                    ProjectCollection.GlobalProjectCollection.UnloadProject(project);
+                }
             }
+
+            _preparedEvaluations = null;
+            _preparedEvaluationOrder = null;
+        }
+
+        /// <summary>
+        /// Gets the evaluation of a project for a target framework for editing, using the evaluation prepared by
+        /// <see cref="PrepareEditingEvaluations"/> when there is one that is still up to date.
+        /// </summary>
+        private SaveableProject GetProjectForEditing(string projectPath, string targetFramework)
+        {
+            var key = new EditingEvaluationKey(projectPath, targetFramework);
+            if (_preparedEvaluations is not null && _preparedEvaluations.Remove(key, out PreparedEvaluation evaluation))
+            {
+                evaluation ??= EvaluateBatch(key);
+                evaluation.Exception?.Throw();
+
+                if (!evaluation.IsStructureChanged() &&
+                    GetImportsToReloadWithFormattingPreserved(evaluation.Project, evaluation.UserEditableFiles).Count == 0)
+                {
+                    return new SaveableProject { Project = evaluation.Project };
+                }
+
+                ProjectCollection.GlobalProjectCollection.UnloadProject(evaluation.Project);
+            }
+
+            return GetProject(projectPath, GetTargetFrameworkGlobalProperties(targetFramework));
+        }
+
+        /// <summary>
+        /// Concurrently evaluates <paramref name="first"/> and the announced evaluations that follow it and haven't been evaluated,
+        /// up to <see cref="EditingEvaluationBatchSize"/> evaluations, and adds them to <see cref="_preparedEvaluations"/>.
+        /// </summary>
+        /// <returns>The evaluation of <paramref name="first"/>.</returns>
+        private PreparedEvaluation EvaluateBatch(EditingEvaluationKey first)
+        {
+            var batch = new List<PreparedEvaluation> { new PreparedEvaluation(first) };
+            while (batch.Count < EditingEvaluationBatchSize && _nextPreparedEvaluation < _preparedEvaluationOrder.Count)
+            {
+                EditingEvaluationKey key = _preparedEvaluationOrder[_nextPreparedEvaluation++];
+                if (_preparedEvaluations.TryGetValue(key, out PreparedEvaluation existing) && existing is null)
+                {
+                    var evaluation = new PreparedEvaluation(key);
+                    _preparedEvaluations[key] = evaluation;
+                    batch.Add(evaluation);
+                }
+            }
+
+            // Project files are opened before the concurrent evaluations, so that each is opened once.
+            var projectRootElements = new Dictionary<string, ProjectRootElement>(PathUtility.GetStringComparerBasedOnOS());
+            var evaluations = new List<PreparedEvaluation>(batch.Count);
+            foreach (PreparedEvaluation evaluation in batch)
+            {
+                string projectPath = evaluation.Key.ProjectPath;
+                if (!projectRootElements.TryGetValue(projectPath, out ProjectRootElement projectRootElement))
+                {
+                    projectRootElement = TryOpenProjectRootElement(projectPath).Item1;
+                    projectRootElements.Add(projectPath, projectRootElement);
+                }
+
+                if (projectRootElement is null)
+                {
+                    evaluation.Exception = ExceptionDispatchInfo.Capture(
+                        new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, Strings.Error_MsBuildUnableToOpenProject, projectPath)));
+                }
+                else
+                {
+                    evaluation.ProjectRootElement = projectRootElement;
+                    evaluations.Add(evaluation);
+                }
+            }
+
+            // Evaluations load imported files without their formatting preserved, unless they're already loaded with it preserved.
+            // The user-editable ones are reloaded with their formatting preserved, which replaces their elements, so the evaluations
+            // that imported them are evaluated again. When no file has been reloaded yet, the first evaluation is evaluated before the
+            // others, so that the files that most projects import, such as Directory.Build.props, are reloaded before the others are
+            // evaluated.
+            List<PreparedEvaluation> toEvaluate;
+            if (_formattingPreservedImports is null && evaluations.Count > 1)
+            {
+                toEvaluate = EvaluateAndReloadImports(evaluations.Take(1).ToList());
+                toEvaluate.AddRange(evaluations.Skip(1));
+            }
+            else
+            {
+                toEvaluate = evaluations;
+            }
+
+            toEvaluate = EvaluateAndReloadImports(toEvaluate);
+            EvaluateConcurrently(toEvaluate);
+
+            // The structure of the files is recorded before any edits, to detect edits that change the structure of the files that
+            // an evaluation evaluated.
+            var elementCounts = new Dictionary<ProjectRootElement, int>();
+            foreach (PreparedEvaluation evaluation in evaluations)
+            {
+                if (evaluation.Project is not null)
+                {
+                    evaluation.RecordFileStructure(elementCounts);
+                }
+            }
+
+            return batch[0];
+        }
+
+        /// <summary>
+        /// Concurrently evaluates <paramref name="evaluations"/>, then reloads the user-editable files they import that are loaded
+        /// without their formatting preserved.
+        /// </summary>
+        /// <returns>The evaluations that imported reloaded files, which are unloaded and need to be evaluated again.</returns>
+        private List<PreparedEvaluation> EvaluateAndReloadImports(List<PreparedEvaluation> evaluations)
+        {
+            EvaluateConcurrently(evaluations);
+
+            var importsToReload = new HashSet<ProjectRootElement>();
+            var evaluationsToRepeat = new List<PreparedEvaluation>();
+            foreach (PreparedEvaluation evaluation in evaluations)
+            {
+                if (evaluation.Project is null)
+                {
+                    continue;
+                }
+
+                List<ProjectRootElement> imports = GetImportsToReloadWithFormattingPreserved(evaluation.Project, evaluation.UserEditableFiles);
+                if (imports.Count > 0)
+                {
+                    importsToReload.UnionWith(imports);
+                    ProjectCollection.GlobalProjectCollection.UnloadProject(evaluation.Project);
+                    evaluation.Project = null;
+                    evaluationsToRepeat.Add(evaluation);
+                }
+            }
+
+            foreach (ProjectRootElement importedProject in importsToReload)
+            {
+                ReloadWithFormattingPreserved(importedProject);
+            }
+
+            return evaluationsToRepeat;
+        }
+
+        private void EvaluateConcurrently(List<PreparedEvaluation> evaluations)
+        {
+            // Created before the concurrent evaluations, which share it.
+            _ = EditingEvaluationContext;
+
+            Parallel.ForEach(
+                evaluations,
+                new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+                evaluation =>
+                {
+                    try
+                    {
+                        Project project = EvaluateForEditing(evaluation.ProjectRootElement, GetTargetFrameworkGlobalProperties(evaluation.Key.TargetFramework));
+                        List<ProjectRootElement> userEditableFiles = GetUserEditableImports(project);
+                        userEditableFiles.Add(project.Xml);
+                        evaluation.UserEditableFiles = userEditableFiles;
+                        evaluation.Project = project;
+                    }
+#pragma warning disable CA1031 // The exception is rethrown when the evaluation is used, in the order of the updates.
+                    catch (Exception ex)
+#pragma warning restore CA1031
+                    {
+                        evaluation.Exception = ExceptionDispatchInfo.Capture(ex);
+                    }
+                });
+        }
+
+        /// <summary>
+        /// Identifies an evaluation of a project for a target framework.
+        /// </summary>
+        private readonly record struct EditingEvaluationKey(string ProjectPath, string TargetFramework)
+        {
+            public static IEqualityComparer<EditingEvaluationKey> Comparer { get; } = new KeyComparer();
+
+            private sealed class KeyComparer : IEqualityComparer<EditingEvaluationKey>
+            {
+                public bool Equals(EditingEvaluationKey x, EditingEvaluationKey y)
+                    => PathUtility.GetStringComparerBasedOnOS().Equals(x.ProjectPath, y.ProjectPath)
+                        && StringComparer.OrdinalIgnoreCase.Equals(x.TargetFramework, y.TargetFramework);
+
+                public int GetHashCode(EditingEvaluationKey key)
+                    => HashCode.Combine(
+                        PathUtility.GetStringComparerBasedOnOS().GetHashCode(key.ProjectPath),
+                        StringComparer.OrdinalIgnoreCase.GetHashCode(key.TargetFramework));
+            }
+        }
+
+        /// <summary>
+        /// An evaluation prepared by <see cref="PrepareEditingEvaluations"/>.
+        /// </summary>
+        private sealed class PreparedEvaluation
+        {
+            public PreparedEvaluation(EditingEvaluationKey key)
+            {
+                Key = key;
+            }
+
+            public EditingEvaluationKey Key { get; }
+
+            public ProjectRootElement ProjectRootElement { get; set; }
+
+            public Project Project { get; set; }
+
+            public ExceptionDispatchInfo Exception { get; set; }
+
+            /// <summary>
+            /// The project file and the user-editable files it imports, which are the files that editing can change.
+            /// </summary>
+            public List<ProjectRootElement> UserEditableFiles { get; set; }
+
+            /// <summary>
+            /// The versions and the numbers of elements of <see cref="UserEditableFiles"/> when they were evaluated.
+            /// </summary>
+            private (ProjectRootElement File, int Version, int ElementCount)[] _fileStructure;
+
+            public void RecordFileStructure(Dictionary<ProjectRootElement, int> elementCounts)
+            {
+                _fileStructure = new (ProjectRootElement, int, int)[UserEditableFiles.Count];
+                for (int i = 0; i < UserEditableFiles.Count; i++)
+                {
+                    ProjectRootElement file = UserEditableFiles[i];
+                    if (!elementCounts.TryGetValue(file, out int elementCount))
+                    {
+                        elementCount = CountElements(file);
+                        elementCounts.Add(file, elementCount);
+                    }
+
+                    _fileStructure[i] = (file, file.Version, elementCount);
+                }
+            }
+
+            /// <summary>
+            /// Determines whether elements have been added to or removed from any of the files that were evaluated, since they were
+            /// evaluated. Changes to the values of elements, such as versions, aren't structural changes.
+            /// </summary>
+            public bool IsStructureChanged()
+            {
+                foreach ((ProjectRootElement file, int version, int elementCount) in _fileStructure)
+                {
+                    if (file.Version != version && CountElements(file) != elementCount)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            private static int CountElements(ProjectRootElement file) => file.AllChildren.Count();
         }
 
         private static bool IsCentralPackageManagementEnabled(Project project)
@@ -409,7 +778,8 @@ namespace NuGet.CommandLine.XPlat
         /// highest version written to it by this instance.</para>
         /// <para>The project isn't re-evaluated between the updates for a target framework, so an update doesn't see changes to
         /// the evaluation caused by an earlier update for the same target framework, such as a condition that depends on a
-        /// version property that was updated.</para>
+        /// version property that was updated. The evaluations prepared by <see cref="PrepareEditingEvaluations"/> are used when
+        /// they're up to date.</para>
         /// <para>For a <see cref="PackageReferenceVersionUpdate"/>, target frameworks that don't reference the package get a new
         /// package reference. A <see cref="CentralPackageVersionUpdate"/> doesn't add a package reference.</para>
         /// </remarks>
@@ -424,9 +794,7 @@ namespace NuGet.CommandLine.XPlat
 
             foreach (var framework in frameworks)
             {
-                var globalProperties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                { { "TargetFramework", framework } };
-                var project = GetProject(projectPath, globalProperties);
+                var project = GetProjectForEditing(projectPath, framework);
                 try
                 {
                     for (int i = 0; i < updates.Count; i++)
