@@ -206,10 +206,10 @@ namespace NuGet.Build.Tasks.Console.Test
         public void LoadProjects_MultipleProjectsWithDynamicRestoreInputs_CollectsAllMutations(bool useMultiThreaded)
         {
             using var testDirectory = TestDirectory.Create();
-            const int projectCount = 8;
-            var entryPoints = new List<ProjectGraphEntryPoint>(projectCount);
+            const int ProjectCount = 8;
+            var entryPoints = new List<ProjectGraphEntryPoint>(ProjectCount);
 
-            for (int i = 0; i < projectCount; i++)
+            for (int i = 0; i < ProjectCount; i++)
             {
                 string projDir = Path.Combine(testDirectory, $"Proj{i}");
                 Directory.CreateDirectory(projDir);
@@ -257,9 +257,9 @@ namespace NuGet.Build.Tasks.Console.Test
                 useMultiThreaded: useMultiThreaded);
 
             projects.Should().NotBeNull();
-            projects.Should().HaveCount(projectCount);
+            projects.Should().HaveCount(ProjectCount);
 
-            for (int i = 0; i < projectCount; i++)
+            for (int i = 0; i < ProjectCount; i++)
             {
                 string projPath = entryPoints[i].ProjectFile;
                 projects.Should().ContainKey(projPath);
@@ -279,16 +279,16 @@ namespace NuGet.Build.Tasks.Console.Test
         public void LoadProjects_WithProjectReferenceChain_SubmitsDependenciesBeforeDependents()
         {
             using var testDirectory = TestDirectory.Create();
-            const int chainLength = 5;
-            var projectPaths = new string[chainLength];
+            const int ChainLength = 5;
+            var projectPaths = new string[ChainLength];
 
             // P0 -> P1 -> P2 -> P3 -> P4 (P4 is leaf dependency, P0 is root entry point)
-            for (int i = chainLength - 1; i >= 0; i--)
+            for (int i = ChainLength - 1; i >= 0; i--)
             {
                 string projDir = Path.Combine(testDirectory, $"P{i}");
                 Directory.CreateDirectory(projDir);
                 projectPaths[i] = Path.Combine(projDir, $"P{i}.proj");
-                string refElement = i < chainLength - 1
+                string refElement = i < ChainLength - 1
                     ? $"<ItemGroup><ProjectReference Include=\"..\\P{i + 1}\\P{i + 1}.proj\" /></ItemGroup>"
                     : string.Empty;
                 File.WriteAllText(projectPaths[i], $"""
@@ -317,7 +317,7 @@ namespace NuGet.Build.Tasks.Console.Test
                 projectFinalizeDelegate: null,
                 useMultiThreaded: true);
 
-            projects.Should().NotBeNull().And.HaveCount(chainLength);
+            projects.Should().NotBeNull().And.HaveCount(ChainLength);
             creationOrder.Should().Equal(Enumerable.Reverse(projectPaths));
         }
 

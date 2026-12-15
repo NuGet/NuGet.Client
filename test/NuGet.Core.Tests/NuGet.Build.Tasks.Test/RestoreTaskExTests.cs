@@ -370,11 +370,11 @@ namespace NuGet.Build.Tasks.Test
             using var testDirectory = TestDirectory.Create();
             string projectDir = Path.Combine(testDirectory, "proj");
             Directory.CreateDirectory(projectDir);
-            const string envVarName = "NUGET_TEST_TASK_ENV_ONLY";
+            const string EnvVarName = "NUGET_TEST_TASK_ENV_ONLY";
 
             var envVars = new Dictionary<string, string>
             {
-                [envVarName] = "isolated-value"
+                [EnvVarName] = "isolated-value"
             };
             var globalProperties = new Dictionary<string, string>();
 
@@ -390,7 +390,7 @@ namespace NuGet.Build.Tasks.Test
             var startInfo = task.CreateProcessStartInfo(globalProperties, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
 
             startInfo.WorkingDirectory.Should().Be(projectDir);
-            startInfo.Environment.Should().ContainKey(envVarName).WhoseValue.Should().Be("isolated-value");
+            startInfo.Environment.Should().ContainKey(EnvVarName).WhoseValue.Should().Be("isolated-value");
         }
 #endif
 
