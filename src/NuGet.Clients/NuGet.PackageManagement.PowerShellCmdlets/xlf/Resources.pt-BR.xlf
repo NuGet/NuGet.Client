@@ -232,12 +232,12 @@
       </trans-unit>
       <trans-unit id="InitScript_FeatureDisabled">
         <source>This feature is not yet enabled.</source>
-        <target state="new">This feature is not yet enabled.</target>
+        <target state="translated">Este recurso ainda não está habilitado.</target>
         <note />
       </trans-unit>
       <trans-unit id="InitScript_PackageNotFound">
         <source>No installed tools/init.ps1 script matches package '{0}'. Use Get-PackageInitScript to list available scripts.</source>
-        <target state="new">No installed tools/init.ps1 script matches package '{0}'. Use Get-PackageInitScript to list available scripts.</target>
+        <target state="translated">Nenhum script de ferramentas/init.ps1 instalado corresponde ao pacote '{0}'. Use Get-PackageInitScript para listar os scripts disponíveis.</target>
         <note>{0} is the package selector supplied by the user. Do not localize tools/init.ps1 or Get-PackageInitScript.</note>
       </trans-unit>
       <trans-unit id="PowerShellHostTitle">
