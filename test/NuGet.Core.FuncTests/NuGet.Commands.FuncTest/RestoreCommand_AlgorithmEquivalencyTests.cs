@@ -4313,7 +4313,7 @@ namespace NuGet.Commands.FuncTest
                     packages.Add(package);
                 }
             }
-            await SimpleTestPackageUtility.CreateFolderFeedV3Async(pathContext.UserPackagesFolder, packages.ToArray());
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, packages.ToArray());
             PackageSpec project = multipleGraphs
                 ? ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec(
                     "Project", pathContext.SolutionRoot, """
@@ -11645,6 +11645,10 @@ namespace NuGet.Commands.FuncTest
                 packages.Add(level < depth ? ResolverPackage($"C{level}", "1.0.0", ($"C{level + 1}", "1.0.0")) : ResolverPackage($"C{level}", "1.0.0", ("D", "2.0.0")));
             }
             await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, packages.ToArray());
+            await SimpleTestPackageUtility.CreateFolderFeedV3Async(
+                pathContext.UserPackagesFolder,
+                PackageSaveMode.Defaultv3,
+                Directory.GetFiles(pathContext.PackageSource, "*.nupkg"));
             PackageSpec downgrade = ResolverProject(pathContext, "Downgrade", ["C1", "D"]);
             PackageSpec conflict = ResolverProject(pathContext, "Conflict", ["C1", "W", "Y"]);
 
