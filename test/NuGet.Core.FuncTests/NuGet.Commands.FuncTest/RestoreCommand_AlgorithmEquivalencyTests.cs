@@ -4313,7 +4313,7 @@ namespace NuGet.Commands.FuncTest
                     packages.Add(package);
                 }
             }
-            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, packages.ToArray());
+            await SimpleTestPackageUtility.CreateFolderFeedV3Async(pathContext.UserPackagesFolder, packages.ToArray());
             PackageSpec project = multipleGraphs
                 ? ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec(
                     "Project", pathContext.SolutionRoot, """
