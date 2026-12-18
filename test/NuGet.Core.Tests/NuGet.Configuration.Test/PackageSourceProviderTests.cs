@@ -596,14 +596,16 @@ namespace NuGet.Configuration.Test
             }
         }
 
-        [Fact]
-        public void SavePackageSources_EnablesDisabledSources()
+        [Theory]
+        [InlineData("true", false)]
+        [InlineData("false", true)]
+        public void SavePackageSources_EnablesDisabledSources(string disabledValue, bool initiallyEnabled)
         {
             using (var directory = TestDirectory.Create())
             {
                 // Arrange
                 var configContents =
-                    @"<?xml version=""1.0"" encoding=""utf-8""?>
+                    $@"<?xml version=""1.0"" encoding=""utf-8""?>
 <configuration>
     <packageSources>
         <add key=""a"" value=""https://a.test"" />
@@ -611,7 +613,7 @@ namespace NuGet.Configuration.Test
     </packageSources>
     <disabledPackageSources>
         <add key=""Microsoft and .NET"" value=""true"" />
-        <add key=""b"" value=""true"" />
+        <add key=""b"" value=""{disabledValue}"" />
     </disabledPackageSources>
 </configuration>
 ";
@@ -642,7 +644,7 @@ namespace NuGet.Configuration.Test
                 Assert.Equal("a", packageSourceList[0].Name);
                 Assert.True(packageSourceList[0].IsEnabled);
                 Assert.Equal("b", packageSourceList[1].Name);
-                Assert.False(packageSourceList[1].IsEnabled);
+                Assert.Equal(initiallyEnabled, packageSourceList[1].IsEnabled);
 
                 // Main Act
                 packageSourceList[1].IsEnabled = true;
@@ -708,8 +710,13 @@ namespace NuGet.Configuration.Test
             AssertPackageSource(values[2], "three", "threesource", isEnabled: true);
         }
 
-        [Fact]
-        public void LoadPackageSourcesReturnCorrectDataFromSettingsWhenSomePackageSourceIsDisabled()
+        [Theory]
+        [InlineData("true", false)]
+        [InlineData("false", true)]
+        [InlineData("False", true)]
+        [InlineData(" false ", true)]
+        [InlineData("invalid", false)]
+        public void LoadPackageSources_WithDisabledEntry_UsesValue(string disabledValue, bool expectedEnabled)
         {
             // Arrange
             var settings = new Mock<ISettings>(MockBehavior.Strict);
@@ -722,7 +729,7 @@ namespace NuGet.Configuration.Test
 
             settings.Setup(s => s.GetSection("disabledPackageSources"))
                 .Returns(new VirtualSettingSection("packageSources",
-                    new AddItem("two", "true")
+                    new AddItem("two", disabledValue)
                     ));
 
             settings.Setup(s => s.GetSection("packageSourceCredentials"))
@@ -742,7 +749,7 @@ namespace NuGet.Configuration.Test
             // Assert
             Assert.Equal(3, values.Count);
             AssertPackageSource(values[0], "one", "onesource", isEnabled: true);
-            AssertPackageSource(values[1], "two", "twosource", isEnabled: false);
+            AssertPackageSource(values[1], "two", "twosource", isEnabled: expectedEnabled);
             AssertPackageSource(values[2], "three", "threesource", isEnabled: true);
         }
 
@@ -984,21 +991,24 @@ namespace NuGet.Configuration.Test
             settings.Verify();
         }
 
-        [Fact]
-        public void IsPackageSourceEnabledReturnsFalseIfTheSourceIsDisabled()
+        [Theory]
+        [InlineData("sdfds", false)]
+        [InlineData("true", false)]
+        [InlineData("false", true)]
+        public void IsPackageSourceEnabled_WithDisabledEntry_UsesValue(string disabledValue, bool expectedEnabled)
         {
             // Arrange
             var settings = new Mock<ISettings>(MockBehavior.Strict);
             settings.Setup(s => s.GetSection("disabledPackageSources"))
                 .Returns(new VirtualSettingSection("disabledPackageSources",
-                    new AddItem("A", "sdfds")));
+                    new AddItem("A", disabledValue)));
             var provider = new PackageSourceProvider(settings.Object);
 
             // Act
             var isEnabled = provider.IsPackageSourceEnabled("A");
 
             // Assert
-            Assert.False(isEnabled);
+            Assert.Equal(expectedEnabled, isEnabled);
         }
 
         [Fact]
@@ -1389,20 +1399,22 @@ namespace NuGet.Configuration.Test
             AssertPackageSource(values[2], "three", "threesource", true);
         }
 
-        [Fact]
-        public void UpdatePackageSource_WithUpdateEnabled_EnablesDisabledSource()
+        [Theory]
+        [InlineData("true")]
+        [InlineData("false")]
+        public void UpdatePackageSource_WithUpdateEnabled_EnablesDisabledSource(string disabledValue)
         {
             using var directory = TestDirectory.Create();
 
             // Arrange
-            var configContents = """
+            var configContents = $"""
                 <?xml version="1.0" encoding="utf-8"?>
                 <configuration>
                     <packageSources>
                         <add key="source" value="https://source.test" />
                     </packageSources>
                     <disabledPackageSources>
-                        <add key="source" value="true" />
+                        <add key="source" value="{disabledValue}" />
                     </disabledPackageSources>
                 </configuration>
                 """;
@@ -1421,20 +1433,27 @@ namespace NuGet.Configuration.Test
             settings = new Settings(directory);
             source = new PackageSourceProvider(settings, TestConfigurationDefaults.NullInstance).GetPackageSourceByName("source")!;
             source.IsEnabled.Should().BeTrue();
+            settings.GetSection("disabledPackageSources")?.Items.Should().BeEmpty();
         }
 
-        [Fact]
-        public void UpdatePackageSource_WithUpdateEnabled_DisablesEnabledSource()
+        [Theory]
+        [InlineData(null)]
+        [InlineData("false")]
+        public void UpdatePackageSource_WithUpdateEnabled_DisablesEnabledSource(string? disabledValue)
         {
             using var directory = TestDirectory.Create();
 
             // Arrange
-            var configContents = """
+            var disabledSection = disabledValue is null
+                ? string.Empty
+                : $"""<disabledPackageSources><add key="source" value="{disabledValue}" /></disabledPackageSources>""";
+            var configContents = $"""
                 <?xml version="1.0" encoding="utf-8"?>
                 <configuration>
                     <packageSources>
                         <add key="source" value="https://source.test" />
                     </packageSources>
+                    {disabledSection}
                 </configuration>
                 """;
 
@@ -1452,20 +1471,27 @@ namespace NuGet.Configuration.Test
             settings = new Settings(directory);
             source = new PackageSourceProvider(settings, TestConfigurationDefaults.NullInstance).GetPackageSourceByName("source")!;
             source.IsEnabled.Should().BeFalse();
+            SettingsUtility.GetValueForAddItem(settings, "disabledPackageSources", "source").Should().Be("true");
         }
 
-        [Fact]
-        public void UpdatePackageSource_ShouldUpdateAllowInsecureConnections()
+        [Theory]
+        [InlineData(null)]
+        [InlineData("false")]
+        public void UpdatePackageSource_ShouldUpdateAllowInsecureConnections(string? disabledValue)
         {
             using var directory = TestDirectory.Create();
 
             // Arrange
-            var configContents = """
+            var disabledSection = disabledValue is null
+                ? string.Empty
+                : $"""<disabledPackageSources><add key="default-http" value="{disabledValue}" /></disabledPackageSources>""";
+            var configContents = $"""
                 <?xml version="1.0" encoding="utf-8"?>
                 <configuration>
                     <packageSources>
                         <add key="default-http" value="http://api.nuget.org/v3/index.json" />
                     </packageSources>
+                    {disabledSection}
                 </configuration>
                 """;
 
@@ -1490,6 +1516,7 @@ namespace NuGet.Configuration.Test
             var parsedSource = children[0];
             parsedSource.Key.Should().Be("default-http");
             parsedSource.AllowInsecureConnections.Should().Be("True");
+            SettingsUtility.GetValueForAddItem(settings, "disabledPackageSources", "default-http").Should().Be(disabledValue);
         }
 
         [Fact]
@@ -1565,26 +1592,38 @@ namespace NuGet.Configuration.Test
             parsedSource.MinPublishAgeHours.Should().Be("48");
         }
 
-        // Test that a source added in a high priority config file is not
-        // disabled by <disabledPackageSources> in a low priority file.
-        [Fact]
-        public void HighPrioritySourceDisabled()
+        [Theory]
+        [InlineData(true, "true", null, false)]
+        [InlineData(false, null, "true", false)]
+        [InlineData(false, "true", "false", true)]
+        [InlineData(false, "false", "true", false)]
+        public void LoadPackageSources_WithHierarchy_UsesHigherPriorityDisabledValue(
+            bool sourceInChild, string? parentValue, string? childValue, bool expectedEnabled)
         {
             // Arrange
             using (var directory = TestDirectory.Create())
             {
-                var configContent1 = @"<configuration>
-    <disabledPackageSources>
-        <add key='a' value='true' />
-    </disabledPackageSources>
-</configuration>";
-                var configContent2 = @"<configuration>
-    <packageSources>
-        <add key='a' value='http://a.test' />
-    </packageSources>
-</configuration>";
-                SettingsTestUtils.CreateConfigurationFile("nuget.config", Path.Combine(directory, "a", "b"), configContent1);
-                SettingsTestUtils.CreateConfigurationFile("nuget.config", Path.Combine(directory, "a", "b", "c"), configContent2);
+                const string SourceSection = """
+                    <packageSources>
+                        <add key="a" value="http://a.test" />
+                    </packageSources>
+                    """;
+                string parentDisabled = parentValue is null ? string.Empty : $"""<add key="a" value="{parentValue}" />""";
+                string childDisabled = childValue is null ? string.Empty : $"""<add key="a" value="{childValue}" />""";
+                var parentConfig = $"""
+                    <configuration>
+                        {(sourceInChild ? string.Empty : SourceSection)}
+                        <disabledPackageSources>{parentDisabled}</disabledPackageSources>
+                    </configuration>
+                    """;
+                var childConfig = $"""
+                    <configuration>
+                        {(sourceInChild ? SourceSection : string.Empty)}
+                        <disabledPackageSources>{childDisabled}</disabledPackageSources>
+                    </configuration>
+                    """;
+                SettingsTestUtils.CreateConfigurationFile("nuget.config", Path.Combine(directory, "a", "b"), parentConfig);
+                SettingsTestUtils.CreateConfigurationFile("nuget.config", Path.Combine(directory, "a", "b", "c"), childConfig);
 
                 var settings = Settings.LoadSettings(
                     new DirectoryInfo(directory),
@@ -1597,47 +1636,11 @@ namespace NuGet.Configuration.Test
 
                 // Assert
                 Assert.Equal(1, values.Count);
-                Assert.False(values[0].IsEnabled);
+                Assert.Equal(expectedEnabled, values[0].IsEnabled);
                 Assert.Equal("a", values[0].Name);
                 Assert.Equal("http://a.test", values[0].Source);
-            }
-        }
-
-        // Test that a source added in a low priority config file is disabled
-        // if it's listed in <disabledPackageSources> in a high priority file.
-        [Fact]
-        public void LowPrioritySourceDisabled()
-        {
-            // Arrange
-            using (var directory = TestDirectory.Create())
-            {
-                var configContent1 = @"<configuration>
-    <disabledPackageSources>
-        <add key='a' value='true' />
-    </disabledPackageSources>
-</configuration>";
-                var configContent2 = @"<configuration>
-    <packageSources>
-        <add key='a' value='http://a.test' />
-    </packageSources>
-</configuration>";
-                SettingsTestUtils.CreateConfigurationFile("nuget.config", Path.Combine(directory, "a", "b"), configContent2);
-                SettingsTestUtils.CreateConfigurationFile("nuget.config", Path.Combine(directory, "a", "b", "c"), configContent1);
-
-                var settings = Settings.LoadSettings(
-                    new DirectoryInfo(directory),
-                    machineWideSettings: null,
-                    loadUserWideSettings: false,
-                    useTestingGlobalPath: false);
-
-                // Act
-                List<PackageSource> values = LoadPackageSources(settings);
-
-                // Assert
-                Assert.Equal(1, values.Count);
-                Assert.False(values[0].IsEnabled);
-                Assert.Equal("a", values[0].Name);
-                Assert.Equal("http://a.test", values[0].Source);
+                new PackageSourceProvider(settings, TestConfigurationDefaults.NullInstance)
+                    .IsPackageSourceEnabled("a").Should().Be(expectedEnabled);
             }
         }
 
@@ -1712,17 +1715,23 @@ namespace NuGet.Configuration.Test
             }
         }
 
-        [Fact]
-        public void SavePackageSources_AddDisabledSourceToTheConfigContainingSource()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SavePackageSources_AddDisabledSourceToTheConfigContainingSource(bool hasFalseDisabledEntry)
         {
             using (var directory = TestDirectory.Create())
             {
                 // Arrange
-                var config1Contents = @"<?xml version=""1.0"" encoding=""utf-8""?>
+                string disabledSection = hasFalseDisabledEntry
+                    ? """<disabledPackageSources><add key="a" value="false" /></disabledPackageSources>"""
+                    : string.Empty;
+                var config1Contents = $@"<?xml version=""1.0"" encoding=""utf-8""?>
 <configuration>
     <packageSources>
         <add key=""a"" value=""https://a.test"" />
     </packageSources>
+    {disabledSection}
 </configuration>
 ";
                 File.WriteAllText(Path.Combine(directory.Path, "NuGet.config"), config1Contents);
@@ -2562,18 +2571,20 @@ namespace NuGet.Configuration.Test
             auditSource.Subject.IsEnabled.Should().BeTrue();
         }
 
-        [Fact]
-        public void LoadAuditSources_ConfigWithDisabledAuditSources_ReturnsDisabledAuditSources()
+        [Theory]
+        [InlineData("true", false)]
+        [InlineData("false", true)]
+        public void LoadAuditSources_ConfigWithDisabledEntry_UsesValue(string disabledValue, bool expectedEnabled)
         {
             // Arrange
             using TestDirectory testDirectory = TestDirectory.Create();
 
-            const string contents = @"<configuration>
+            string contents = $@"<configuration>
     <auditSources>
         <add key=""contoso"" value=""https://contoso.test/nuget/v3/index.json"" protocolVersion=""3"" />
     </auditSources>
     <disabledPackageSources>
-        <add key=""contoso"" value=""true"" />
+        <add key=""contoso"" value=""{disabledValue}"" />
     </disabledPackageSources>
 </configuration>";
             var path = Path.Combine(testDirectory.Path, Settings.DefaultSettingsFileName);
@@ -2591,7 +2602,7 @@ namespace NuGet.Configuration.Test
             auditSource.Subject.Name.Should().Be("contoso");
             auditSource.Subject.Source.Should().Be("https://contoso.test/nuget/v3/index.json");
             auditSource.Subject.ProtocolVersion.Should().Be(3);
-            auditSource.Subject.IsEnabled.Should().BeFalse();
+            auditSource.Subject.IsEnabled.Should().Be(expectedEnabled);
         }
 
         [Fact]
