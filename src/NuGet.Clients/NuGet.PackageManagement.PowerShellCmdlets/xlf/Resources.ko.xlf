@@ -232,12 +232,12 @@
       </trans-unit>
       <trans-unit id="InitScript_FeatureDisabled">
         <source>This feature is not yet enabled.</source>
-        <target state="new">This feature is not yet enabled.</target>
+        <target state="translated">이 기능은 아직 사용할 수 없습니다.</target>
         <note />
       </trans-unit>
       <trans-unit id="InitScript_PackageNotFound">
         <source>No installed tools/init.ps1 script matches package '{0}'. Use Get-PackageInitScript to list available scripts.</source>
-        <target state="new">No installed tools/init.ps1 script matches package '{0}'. Use Get-PackageInitScript to list available scripts.</target>
+        <target state="translated">패키지 '{0}'와 일치하는 설치된 도구/init.ps1 스크립트가 없습니다. 사용 가능한 스크립트를 나열하려면 Get-PackageInitScript를 사용합니다.</target>
         <note>{0} is the package selector supplied by the user. Do not localize tools/init.ps1 or Get-PackageInitScript.</note>
       </trans-unit>
       <trans-unit id="PowerShellHostTitle">
