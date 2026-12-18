@@ -2283,18 +2283,6 @@ namespace NuGet.Commands
             // with the RestoreRequest spec.
             var updatedExternalProjects = GetProjectReferences(_request);
 
-            if (!HasDuplicateFrameworks(_request.Project)
-                && HasPackageOrCentralVersionWithProjectName(updatedExternalProjects)
-                && !_request.Project.TargetFrameworks.Any(static framework => framework.PackagesToPrune.Count > 0)
-                && !updatedExternalProjects.Any(static project => project.PackageSpec is { } spec && HasDuplicateFrameworks(spec)))
-            {
-                // The legacy resolver lets a package and a project with the same name compete, which the new resolver does not reproduce, so the legacy resolver restores these projects.
-                // It cannot handle pruning or aliases of the same framework in any project in the closure.
-                telemetryActivity.TelemetryEvent[UsedLegacyDependencyResolver] = true;
-
-                return await ExecuteLegacyRestoreAsync(userPackageFolder, fallbackPackageFolders, context, token, telemetryActivity);
-            }
-
             var projectRestoreRequest = new ProjectRestoreRequest(_request, _request.Project, _request.ExistingLockFile, _logger)
             {
                 ParentId = _operationId
@@ -2317,7 +2305,6 @@ namespace NuGet.Commands
                 _logger,
                 _request,
                 telemetryActivity,
-                new PackageSpecReferenceDependencyProvider(updatedExternalProjects, _logger, useLegacyDependencyGraphResolution: true),
                 GetCentralTransitivePinningProjects(updatedExternalProjects));
 
             List<RestoreTargetGraph> graphs = null;

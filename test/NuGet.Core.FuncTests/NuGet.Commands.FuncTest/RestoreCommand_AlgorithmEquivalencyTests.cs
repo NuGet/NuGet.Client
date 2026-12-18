@@ -3047,7 +3047,7 @@ namespace NuGet.Commands.FuncTest
         }
 
         // Project -> A -> B [1,2); centrally pinned B 2 -> C 2.
-        // Pinning outside an upper bound must warn, not discard B and its dependencies.
+        // Legacy reports NU1109 for an upper-only range, even when the central pin is an upgrade.
         // https://github.com/NuGet/Home/issues/14774
         [Theory]
         [InlineData("[1.0.0, 2.0.0)", true)]
@@ -3084,19 +3084,21 @@ namespace NuGet.Commands.FuncTest
                 }
                 """);
 
+            bool upperOnly = VersionRange.Parse(requestedRange).MinVersion == null;
+            NuGetLogCode[] expectedCodes = upperOnly
+                ? [NuGetLogCode.NU1109, NuGetLogCode.NU1608]
+                : warning ? [NuGetLogCode.NU1608] : [];
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+            legacy.Success.Should().Be(!upperOnly);
+            legacy.LogMessages.Select(m => m.Code).Should().BeEquivalentTo(expectedCodes);
+
             RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
 
-            result.Success.Should().BeTrue();
-            result.LogMessages.Select(m => m.Code).Should().BeEquivalentTo(
-                warning ? new[] { NuGetLogCode.NU1608 } : []);
+            result.Success.Should().Be(!upperOnly);
+            result.LogMessages.Select(m => m.Code).Should().BeEquivalentTo(expectedCodes);
             result.LockFile.Targets.Single().Libraries.Select(l => $"{l.Name}/{l.Version}")
                 .Should().BeEquivalentTo("A/1.0.0", "B/2.0.0", "C/2.0.0");
-            // Legacy incorrectly reports NU1109 for an upper-only range.
-            if (VersionRange.Parse(requestedRange).MinVersion != null)
-            {
-                RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
-                ValidateRestoreResults(result, legacy);
-            }
+            ValidateRestoreResults(result, legacy);
         }
 
         // Root -> Intermediate -> B (project) -> C (PrivateAssets=All).
@@ -3968,6 +3970,56 @@ namespace NuGet.Commands.FuncTest
             result.Success.Should().BeTrue();
             result.LogMessages.Should().BeEmpty();
             result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "X").Version.Should().Be(NuGetVersion.Parse("2.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> P -> M, X 1
+        //      -> Q -> M, N 1
+        // M -> N 2 -> X 2
+        // Q's N 1 eclipses M's N 2 along the alternate M path, so X 2 must not be requeued through Q.
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task ResolverRegression_FirstSuffixIntermediateIsCheckedOnAlternatePath_MatchesLegacy(
+            bool reverseRoots,
+            bool reversePSiblings)
+        {
+            using var pathContext = new SimpleTestPathContext();
+
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                reversePSiblings
+                    ? ResolverPackage("P", "1.0.0", ("X", "1.0.0"), ("M", "1.0.0"))
+                    : ResolverPackage("P", "1.0.0", ("M", "1.0.0"), ("X", "1.0.0")),
+                ResolverPackage("Q", "1.0.0", ("M", "1.0.0"), ("N", "1.0.0")),
+                ResolverPackage("M", "1.0.0", ("N", "2.0.0")),
+                ResolverPackage("N", "1.0.0"),
+                ResolverPackage("N", "2.0.0", ("X", "2.0.0")),
+                ResolverPackage("X", "1.0.0"),
+                ResolverPackage("X", "2.0.0"));
+
+            string[] roots = reverseRoots ? ["Q", "P"] : ["P", "Q"];
+            PackageSpec root = ResolverProject(pathContext, "Root", roots);
+
+            root.TargetFrameworks.Single().Dependencies.Select(dependency => dependency.Name).Should().Equal(roots);
+
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root);
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root);
+
+            foreach (RestoreResult restore in new[] { legacy, result })
+            {
+                restore.Success.Should().BeTrue();
+                restore.LogMessages.Should().NotBeEmpty()
+                    .And.OnlyContain(message => message.Code == NuGetLogCode.NU1605);
+                restore.LockFile.Targets.Single().Libraries.Single(library => library.Name == "X").Version
+                    .Should().Be(NuGetVersion.Parse("1.0.0"));
+            }
+
+            result.LogMessages.Select(message => (message.Code, message.Message))
+                .Should().Equal(legacy.LogMessages.Select(message => (message.Code, message.Message)));
+            AssertCreatedWithoutLegacyTree(result);
             ValidateRestoreResults(result, legacy);
         }
 
@@ -6550,6 +6602,132 @@ namespace NuGet.Commands.FuncTest
             ValidateRestoreResults(result, legacy);
         }
 
+        // Root -> C 1.0.0 (resolves 2.0.0 when 1.0.0 is unavailable)
+        //      -> X -> C 2.0.0
+        //           -> C 3.0.0
+        //           -> V -> C 3.0.0
+        // Both C dependencies of X are potentially downgraded leaves at the same depth. X's first
+        // C declaration determines whether V -> C is a potential downgrade or is eclipsed.
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, false)]
+        [InlineData(true, false, false)]
+        [InlineData(true, true, false)]
+        [InlineData(false, false, true)]
+        [InlineData(false, true, true)]
+        [InlineData(true, false, true)]
+        [InlineData(true, true, true)]
+        public async Task ResolverRegression_DowngradedSiblingLeaves_MatchLegacy(bool reverseRoots, bool reverseSiblings, bool missingLowerVersion)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            SimpleTestPackageContext x = reverseSiblings
+                ? ResolverPackage("X", "1.0.0", ("C", "3.0.0"), ("C", "2.0.0"), ("V", "1.0.0"))
+                : ResolverPackage("X", "1.0.0", ("C", "2.0.0"), ("C", "3.0.0"), ("V", "1.0.0"));
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                x,
+                ResolverPackage("V", "1.0.0", ("C", "3.0.0")),
+                ResolverPackage("C", "2.0.0"),
+                ResolverPackage("C", "3.0.0"));
+            if (!missingLowerVersion)
+            {
+                await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, ResolverPackage("C", "1.0.0"));
+            }
+
+            string[] roots = reverseRoots ? ["X", "C"] : ["C", "X"];
+            PackageSpec project = ResolverProject(pathContext, "Root", roots);
+            project.TargetFrameworks.Single().Dependencies.Select(d => d.Name).Should().Equal(roots);
+            using (var packageReader = new PackageArchiveReader(filePath: Path.Combine(pathContext.PackageSource, x.PackageName)))
+            {
+                packageReader.GetPackageDependencies().Single().Packages.Select(d => $"{d.Id} {d.VersionRange}")
+                    .Should().Equal(reverseSiblings ? ["C [3.0.0, )", "C [2.0.0, )", "V [1.0.0, )"] : ["C [2.0.0, )", "C [3.0.0, )", "V [1.0.0, )"]);
+            }
+
+            List<Disposition> siblingDispositions = new();
+            List<string> downgradePaths = new();
+            bool deeperLeafExists = false;
+            RestoreRequest request = ProjectTestHelpers.CreateRestoreRequest(pathContext, new TestLogger(), project.Clone());
+            RestoreResult result = await ExecuteCheckingLegacyTreesAsync(request, observeTree: tree =>
+            {
+                GraphNode<RemoteResolveResult> xNode = tree.InnerNodes.Single(node => node.Key.Name == "X");
+                siblingDispositions.AddRange(xNode.InnerNodes.Where(node => node.Key.Name == "C").Select(node => node.Disposition));
+                deeperLeafExists = xNode.InnerNodes.Single(node => node.Key.Name == "V").InnerNodes
+                    .Any(node => node.Key.Name == "C" && node.Disposition == Disposition.PotentiallyDowngraded);
+            }, observeDowngrades: downgrades => downgradePaths.AddRange(downgrades.Select(d => d.DowngradedFrom.GetPathWithLastRange())));
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            siblingDispositions.Should().Equal(Disposition.PotentiallyDowngraded, Disposition.PotentiallyDowngraded);
+            deeperLeafExists.Should().Be(!reverseSiblings);
+            downgradePaths.Should().Contain(path => path.Contains("X 1.0.0 -> C (>= 3.0.0)"));
+            if (reverseSiblings)
+            {
+                downgradePaths.Should().NotContain(path => path.Contains("V 1.0.0 -> C (>= 3.0.0)"));
+            }
+            else
+            {
+                downgradePaths.Should().Contain(path => path.Contains("V 1.0.0 -> C (>= 3.0.0)"));
+            }
+            if (missingLowerVersion)
+            {
+                downgradePaths.Should().NotContain(path => path.Contains("X 1.0.0 -> C (>= 2.0.0)"));
+            }
+            else
+            {
+                downgradePaths.Should().Contain(path => path.Contains("X 1.0.0 -> C (>= 2.0.0)"));
+            }
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Should().Contain(m => m.Code == NuGetLogCode.NU1605 && m.LibraryId == "C");
+            legacy.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C").Version.Should().Be(NuGetVersion.Parse(missingLowerVersion ? "2.0.0" : "1.0.0"));
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().Contain(m => m.Code == NuGetLogCode.NU1605 && m.LibraryId == "C");
+            result.LockFile.Targets.Single().Libraries.Single(l => l.Name == "C").Version.Should().Be(NuGetVersion.Parse(missingLowerVersion ? "2.0.0" : "1.0.0"));
+            ValidateRestoreResults(result, legacy);
+        }
+
+        // Root -> C 1.0.0 -> X -> C 2.0.0 (cycle)
+        //                       -> V -> C 3.0.0 (potential downgrade)
+        // The cycle leaf is removed before the deeper downgrade is analyzed.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_CycleLeafBesideDowngradePath_MatchesLegacy(bool reverseSiblings)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            SimpleTestPackageContext x = reverseSiblings
+                ? ResolverPackage("X", "1.0.0", ("V", "1.0.0"), ("C", "2.0.0"))
+                : ResolverPackage("X", "1.0.0", ("C", "2.0.0"), ("V", "1.0.0"));
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                ResolverPackage("C", "1.0.0", ("X", "1.0.0")),
+                ResolverPackage("C", "2.0.0"),
+                ResolverPackage("C", "3.0.0"),
+                x,
+                ResolverPackage("V", "1.0.0", ("C", "3.0.0")));
+            PackageSpec project = ResolverProject(pathContext, "Root", ["C"]);
+            using (var packageReader = new PackageArchiveReader(filePath: Path.Combine(pathContext.PackageSource, x.PackageName)))
+            {
+                packageReader.GetPackageDependencies().Single().Packages.Select(d => d.Id).Should().Equal(reverseSiblings ? ["V", "C"] : ["C", "V"]);
+            }
+
+            List<Disposition> dispositions = new();
+            RestoreRequest request = ProjectTestHelpers.CreateRestoreRequest(pathContext, new TestLogger(), project.Clone());
+            RestoreResult result = await ExecuteCheckingLegacyTreesAsync(request, observeTree: tree =>
+            {
+                GraphNode<RemoteResolveResult> c = tree.InnerNodes.Single(node => node.Key.Name == "C");
+                GraphNode<RemoteResolveResult> xNode = c.InnerNodes.Single(node => node.Key.Name == "X");
+                dispositions.Add(xNode.InnerNodes.Single(node => node.Key.Name == "C").Disposition);
+                dispositions.Add(xNode.InnerNodes.Single(node => node.Key.Name == "V").InnerNodes.Single(node => node.Key.Name == "C").Disposition);
+            });
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+
+            dispositions.Should().Equal(Disposition.Cycle, Disposition.PotentiallyDowngraded);
+            legacy.Success.Should().BeFalse();
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1108);
+            result.Success.Should().BeFalse();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1108);
+            ValidateRestoreResults(result, legacy);
+        }
+
         // Root -> A -> A1 [-> A2] -> A
         //      -> B -> B1 -> B
         // Only one cycle is reported. When the A cycle is longer, the shallower B cycle is reported regardless of declaration order;
@@ -7025,8 +7203,9 @@ namespace NuGet.Commands.FuncTest
                 projects = [root, p1, p2, b];
             }
 
-            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, projects);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, projects);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), projects);
             await AssertAliasesMatchLegacyAsync(pathContext, legacy, projects);
 
             foreach (RestoreResult r in new[] { legacy, result })
@@ -7038,6 +7217,8 @@ namespace NuGet.Commands.FuncTest
                 r.LockFile.Targets.Single().Libraries.Should().NotContain(l => l.Type == LibraryType.Package);
             }
             ValidateRestoreResults(result, legacy);
+            AssertExposedGraphMatchesLegacy(legacy, result);
+            fallbackGraphs.Should().BeEmpty();
         }
 
         // C (CPM with transitive pinning: E 1.5.0, F 2.0.0) -> E 1.5.0 -> F 2.0.0
@@ -7369,8 +7550,12 @@ namespace NuGet.Commands.FuncTest
                 .WithDependency(ResolverReference("X", "1.0.0"))
                 .WithTestProjectReference(p);
 
-            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, p, x);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, p, x);
+            using var listener = new ResolverWorkListener();
+            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, p, x);
+            listener.RestoreTargetGraphsCreated.Should().Contain(
+                e => e.Payload != null && Equals(e.Payload[0], root.FilePath),
+                "the requested new resolver must handle the root project rather than falling back");
             await AssertAliasesMatchLegacyAsync(pathContext, legacy, root, p, x);
 
             string[] expected = ["P 1.0.0 project", $"X {projectVersion} project"];
@@ -8131,8 +8316,12 @@ namespace NuGet.Commands.FuncTest
             }
             root.RestoreMetadata.TargetFrameworks.Single().ProjectReferences.Select(r => Path.GetFileNameWithoutExtension(r.ProjectPath)).Should().Equal(reverseReferences ? ["P2", "E"] : ["E", "P2"]);
 
-            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, e, p2);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, e, p2);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root, e, p2);
+
+            legacy.RestoreGraphs.Single().Graphs.Single().InnerNodes
+                .Single(node => node.Key.Name == "E").Item?.Key.Type.Should().Be(LibraryType.Project);
 
             foreach (RestoreResult r in new[] { legacy, result })
             {
@@ -8143,6 +8332,105 @@ namespace NuGet.Commands.FuncTest
                 r.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}").Should().Equal("package:E/3.0.0", "package:G/2.0.0", "project:P2/1.0.0");
             }
             ValidateRestoreResults(result, legacy);
+            fallbackGraphs.Should().BeEmpty();
+        }
+
+        // Root (CPM, transitive pinning: C > 1.0.0) -> B (project) -> A 3.0.0 -> C [1.0.0, 2.0.0)
+        //                                                            -> C (project 1.0.0)
+        [Fact]
+        public async Task ResolverRegression_CentralPinWithNameOfTransitiveProject_MatchesLegacy()
+        {
+            using var pathContext = new SimpleTestPathContext();
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                ResolverPackage("A", "3.0.0", ("C", "[1.0.0,2.0.0)")),
+                ResolverPackage("C", "1.5.0"));
+            PackageSpec c = ProjectTestHelpers.GetPackageSpec("C", pathContext.SolutionRoot, framework: "net8.0");
+            PackageSpec b = ProjectTestHelpers.GetPackageSpec("B", pathContext.SolutionRoot, framework: "net8.0")
+                .WithDependency(ResolverReference("A", "[2.0.0,)"))
+                .WithTestProjectReference(c);
+            PackageSpec root = ProjectTestHelpers.GetPackageSpec("Root", pathContext.SolutionRoot, framework: "net8.0")
+                .WithTestProjectReference(b);
+            root.RestoreMetadata.CentralPackageVersionsEnabled = true;
+            root.RestoreMetadata.CentralPackageTransitivePinningEnabled = true;
+            root.TargetFrameworks[0] = new TargetFrameworkInformation(root.TargetFrameworks.Single())
+            {
+                CentralPackageVersions = new Dictionary<string, CentralPackageVersion>
+                {
+                    ["C"] = new CentralPackageVersion("C", VersionRange.Parse("(1.0.0,)")),
+                },
+            };
+            b.TargetFrameworks.Single().Dependencies.Select(d => d.Name).Should().Equal("A");
+            b.RestoreMetadata.TargetFrameworks.Single().ProjectReferences.Select(r => Path.GetFileNameWithoutExtension(r.ProjectPath)).Should().Equal("C");
+
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, b, c);
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1603);
+            legacy.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}")
+                .Should().Equal("package:A/3.0.0", "project:B/1.0.0", "project:C/1.0.0");
+
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root, b, c);
+            result.Success.Should().BeTrue();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1603);
+            result.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}")
+                .Should().Equal("package:A/3.0.0", "project:B/1.0.0", "project:C/1.0.0");
+            ValidateRestoreResults(result, legacy);
+            fallbackGraphs.Should().BeEmpty();
+        }
+
+        // Root (CPM, transitive pinning: C > 1.0.0) -> B (project) -> A 3.0.0 -> C [1.0.0, 2.0.0)
+        //                                                            -> C (project 1.0.0)
+        //                                            -> D (project) -> A 3.0.0
+        // B's project reference eclipses A's dependency on one path; D's path still reaches the central pin.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_CentralPinEclipsedOnOnlyOnePath_MatchesLegacy(bool reverseReferences)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                ResolverPackage("A", "3.0.0", ("C", "[1.0.0,2.0.0)")),
+                ResolverPackage("C", "1.5.0"));
+            PackageSpec c = ProjectTestHelpers.GetPackageSpec("C", pathContext.SolutionRoot, framework: "net8.0");
+            PackageSpec b = ProjectTestHelpers.GetPackageSpec("B", pathContext.SolutionRoot, framework: "net8.0")
+                .WithDependency(ResolverReference("A", "[2.0.0,)"))
+                .WithTestProjectReference(c);
+            PackageSpec d = ProjectTestHelpers.GetPackageSpec("D", pathContext.SolutionRoot, framework: "net8.0")
+                .WithDependency(ResolverReference("A", "[2.0.0,)"));
+            PackageSpec root = ProjectTestHelpers.GetPackageSpec("Root", pathContext.SolutionRoot, framework: "net8.0");
+            root.RestoreMetadata.CentralPackageVersionsEnabled = true;
+            root.RestoreMetadata.CentralPackageTransitivePinningEnabled = true;
+            root.TargetFrameworks[0] = new TargetFrameworkInformation(root.TargetFrameworks.Single())
+            {
+                CentralPackageVersions = new Dictionary<string, CentralPackageVersion>
+                {
+                    ["C"] = new CentralPackageVersion("C", VersionRange.Parse("(1.0.0,)")),
+                },
+            };
+            foreach (PackageSpec reference in reverseReferences ? new[] { d, b } : new[] { b, d })
+            {
+                root = root.WithTestProjectReference(reference);
+            }
+            root.RestoreMetadata.TargetFrameworks.Single().ProjectReferences.Select(r => Path.GetFileNameWithoutExtension(r.ProjectPath))
+                .Should().Equal(reverseReferences ? ["D", "B"] : ["B", "D"]);
+            b.RestoreMetadata.TargetFrameworks.Single().ProjectReferences.Select(r => Path.GetFileNameWithoutExtension(r.ProjectPath)).Should().Equal("C");
+
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, b, c, d);
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1603, NuGetLogCode.NU1603, NuGetLogCode.NU1602);
+            legacy.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}")
+                .Should().Equal("package:A/3.0.0", "package:C/1.5.0", "project:B/1.0.0", "project:D/1.0.0");
+
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root, b, c, d);
+            result.Success.Should().BeTrue();
+            result.LogMessages.Select(m => m.Code).Should().Equal(NuGetLogCode.NU1603, NuGetLogCode.NU1603, NuGetLogCode.NU1602);
+            result.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}")
+                .Should().Equal("package:A/3.0.0", "package:C/1.5.0", "project:B/1.0.0", "project:D/1.0.0");
+            ValidateRestoreResults(result, legacy);
+            fallbackGraphs.Should().BeEmpty();
         }
 
         // Root -> D 1.0.0 -> F 1.5.0 (F 2.0.0 resolved)
@@ -8260,9 +8548,23 @@ namespace NuGet.Commands.FuncTest
             LibraryDependency a = new(new LibraryRange("A", VersionRange.Parse("1.0.0"), LibraryDependencyTarget.Package)) { VersionCentrallyManaged = centralVersion };
             root = root.WithDependency(a).WithTestProjectReference(p);
 
-            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, p);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, p);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root, p);
 
+            LibraryDependency missingProject = p.TargetFrameworks.Single().Dependencies.Single();
+            missingProject.Name.Should().Be("F");
+            missingProject.LibraryRange.TypeConstraint.Should().Be(LibraryDependencyTarget.ExternalProject);
+            missingProject.LibraryRange.VersionRange.Should().Be(VersionRange.Parse("1.0.0"));
+            root.RestoreMetadata.CentralPackageTransitivePinningEnabled.Should().Be(centralVersion);
+            if (centralVersion && !packageExists)
+            {
+                List<GraphNode<RemoteResolveResult>> nodes = new();
+                legacy.RestoreGraphs.Single().Graphs.Single().ForEach(nodes.Add);
+                GraphNode<RemoteResolveResult> central = nodes.Single(node => node.Item?.Key.Name == "F" && node.Item.IsCentralTransitive);
+                GraphNode<RemoteResolveResult> ordinary = nodes.Single(node => node.Item?.Key.Name == "F" && !node.Item.IsCentralTransitive);
+                central.Item!.Key.Should().Be(ordinary.Item!.Key);
+            }
             foreach (RestoreResult r in new[] { legacy, result })
             {
                 r.LogMessages.Select(m => m.Code).Should().Equal(packageExists ? [NuGetLogCode.NU1104] : [NuGetLogCode.NU1101, NuGetLogCode.NU1104]);
@@ -8271,6 +8573,8 @@ namespace NuGet.Commands.FuncTest
                     packageExists ? ["package:A/1.0.0", "package:F/1.0.0", "project:P/1.0.0"] : ["package:A/1.0.0", "project:P/1.0.0"]);
             }
             ValidateRestoreResults(result, legacy);
+            AssertExposedGraphMatchesLegacy(legacy, result);
+            fallbackGraphs.Should().BeEmpty();
         }
 
         // Root -> A 1.0.0 -> F 1.0.0
@@ -8295,8 +8599,9 @@ namespace NuGet.Commands.FuncTest
             root.TargetFrameworks.Single().Dependencies.Select(d => d.Name).Should().Equal(reverseReferences ? ["B", "A"] : ["A", "B"]);
             root.TargetFrameworks.Single().Dependencies.Should().HaveCount(2);
 
-            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root);
 
             foreach (RestoreResult r in new[] { legacy, result })
             {
@@ -8307,6 +8612,7 @@ namespace NuGet.Commands.FuncTest
             }
             result.LogMessages.Select(m => m.Message).Should().Equal(legacy.LogMessages.Select(m => m.Message));
             ValidateRestoreResults(result, legacy);
+            fallbackGraphs.Should().BeEmpty();
         }
 
         // Root -> A 1.0.0 -> F 1.0.0
@@ -8332,8 +8638,9 @@ namespace NuGet.Commands.FuncTest
                 ResolverPackage("F", "0.5.0"));
             PackageSpec root = ResolverProject(pathContext, "Root", reverseReferences ? ["E", "C", "B", "A"] : ["A", "B", "C", "E"]);
 
-            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root);
 
             foreach (RestoreResult r in new[] { legacy, result })
             {
@@ -8344,6 +8651,7 @@ namespace NuGet.Commands.FuncTest
             }
             result.LogMessages.Select(m => m.Message).Should().Equal(legacy.LogMessages.Select(m => m.Message));
             ValidateRestoreResults(result, legacy);
+            fallbackGraphs.Should().BeEmpty();
         }
 
         // Root -> B (project) -> X 2.0.0 -> D 2.0.0
@@ -8564,8 +8872,9 @@ namespace NuGet.Commands.FuncTest
 
             project.TargetFrameworks.Single().Dependencies.Select(d => d.Name).Should().Equal(reverseRoots ? ["B", "A"] : ["A", "B"]);
 
-            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, project);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, project);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), project);
 
             foreach (RestoreResult r in new[] { legacy, result })
             {
@@ -8578,6 +8887,44 @@ namespace NuGet.Commands.FuncTest
                 r.LockFile.Targets.Single().Libraries.Select(l => $"{l.Name}/{l.Version}").Should().Equal("A/1.0.0", "B/1.0.0", "X/1.0.0", "Y/1.0.0");
             }
             ValidateRestoreResults(result, legacy);
+            AssertExposedGraphMatchesLegacy(legacy, result);
+            fallbackGraphs.Should().BeEmpty();
+        }
+
+        // A's unresolved X and B's X 1 have the same version; C's Z 1 loses to D's Z 2.
+        [Fact]
+        public async Task ResolverRegression_SharedGraph_InstallsRejectedPackagesLikeLegacy()
+        {
+            using var legacyContext = new SimpleTestPathContext();
+            using var newContext = new SimpleTestPathContext();
+            SimpleTestPackageContext[] packages =
+            [
+                ResolverPackage("A", "1.0.0", ("X", "(1.0.0,)")),
+                ResolverPackage("B", "1.0.0", ("X", "1.0.0")),
+                ResolverPackage("C", "1.0.0", ("Z", "1.0.0")),
+                ResolverPackage("D", "1.0.0", ("Z", "2.0.0")),
+                ResolverPackage("X", "1.0.0", ("Y", "1.0.0")),
+                ResolverPackage("Y", "1.0.0"),
+                ResolverPackage("Z", "1.0.0"),
+                ResolverPackage("Z", "2.0.0")
+            ];
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(legacyContext.PackageSource, packages);
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(newContext.PackageSource, packages);
+
+            PackageSpec legacyProject = ResolverProject(legacyContext, "Root", ["A", "B", "C", "D"]);
+            PackageSpec newProject = ResolverProject(newContext, "Root", ["A", "B", "C", "D"]);
+            RestoreResult legacy = await RunResolverRegressionAsync(legacyContext, useLegacy: true, legacyProject);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(newContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), newProject);
+
+            List<GraphNode<RemoteResolveResult>> nodes = new();
+            legacy.RestoreGraphs.Single().Graphs.Single().ForEach(nodes.Add);
+            nodes.Should().Contain(node => node.Item != null && node.Item.Key.Name == "Z"
+                && node.Item.Key.Version == NuGetVersion.Parse("1.0.0") && node.Disposition == Disposition.Rejected);
+            legacy.RestoreGraphs.Single().Install.Select(match => match.Library.ToString()).Should().Contain("package/Z 1.0.0");
+            result.RestoreGraphs.Single().Install.Select(match => match.Library.ToString())
+                .Should().BeEquivalentTo(legacy.RestoreGraphs.Single().Install.Select(match => match.Library.ToString()));
+            fallbackGraphs.Should().BeEmpty();
         }
 
         // Root (CPM, transitive pinning: Z 2.0.0) -> A 1.0.0 -> X 1.0.0 -> Y 2.0.0 -> Z 1.0.0
@@ -8818,6 +9165,80 @@ namespace NuGet.Commands.FuncTest
                     .Should().OnlyContain(flags => flags == expectedSuppressParent);
             }
             ValidateRestoreResults(result, legacy);
+        }
+
+        // A and B share H -> C -> D, while U and V leave X and Y unsettled.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_UnsettledGraphWithSharedChainedCentralPins_MatchesLegacy(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                ResolverPackage("A", "1.0.0", ("H", "1.0.0")),
+                ResolverPackage("B", "1.0.0", ("H", "1.0.0")),
+                ResolverPackage("H", "1.0.0", ("C", "1.0.0")),
+                ResolverPackage("C", "1.0.0", ("D", "1.0.0")),
+                ResolverPackage("D", "1.0.0"),
+                ResolverPackage("U", "1.0.0", ("X", "1.0.0")),
+                ResolverPackage("V", "1.0.0", ("Y", "1.0.0")),
+                ResolverPackage("X", "1.0.0", ("Y", "2.0.0")),
+                ResolverPackage("X", "2.0.0"),
+                ResolverPackage("Y", "1.0.0", ("X", "2.0.0")),
+                ResolverPackage("Y", "2.0.0"));
+
+            PackageSpec root = ProjectTestHelpers.GetPackageSpec("Root", pathContext.SolutionRoot, framework: "net10.0");
+            root.RestoreMetadata.CentralPackageVersionsEnabled = true;
+            root.RestoreMetadata.CentralPackageTransitivePinningEnabled = true;
+            root.TargetFrameworks[0] = new TargetFrameworkInformation(root.TargetFrameworks.Single())
+            {
+                CentralPackageVersions = new Dictionary<string, CentralPackageVersion>
+                {
+                    ["A"] = new CentralPackageVersion("A", VersionRange.Parse("1.0.0")),
+                    ["B"] = new CentralPackageVersion("B", VersionRange.Parse("1.0.0")),
+                    ["C"] = new CentralPackageVersion("C", VersionRange.Parse("1.0.0")),
+                    ["D"] = new CentralPackageVersion("D", VersionRange.Parse("1.0.0")),
+                    ["U"] = new CentralPackageVersion("U", VersionRange.Parse("1.0.0")),
+                    ["V"] = new CentralPackageVersion("V", VersionRange.Parse("1.0.0")),
+                }
+            };
+            LibraryDependency a = ResolverReference("A", privateAssets: true, centrallyManaged: true);
+            LibraryDependency b = ResolverReference("B", centrallyManaged: true);
+            LibraryDependency u = ResolverReference("U", centrallyManaged: true);
+            LibraryDependency v = ResolverReference("V", centrallyManaged: true);
+            foreach (LibraryDependency dependency in reverseRoots ? [b, a, v, u] : new[] { a, b, u, v })
+            {
+                root.WithDependency(dependency);
+            }
+
+            root.TargetFrameworks.Single().Dependencies.Select(dependency => dependency.Name)
+                .Should().Equal(reverseRoots ? ["B", "A", "V", "U"] : ["A", "B", "U", "V"]);
+            a.SuppressParent.Should().Be(LibraryIncludeFlags.All);
+            b.SuppressParent.Should().Be(LibraryIncludeFlags.None);
+
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root);
+            GraphNode<RemoteResolveResult> legacyRoot = legacy.RestoreGraphs.Single().Graphs.Single();
+            GraphNode<RemoteResolveResult> centralC = legacyRoot.InnerNodes.Single(node => node.Item?.Key.Name == "C" && node.Item.IsCentralTransitive);
+            GraphNode<RemoteResolveResult> centralD = legacyRoot.InnerNodes.Single(node => node.Item?.Key.Name == "D" && node.Item.IsCentralTransitive);
+            centralC.ParentNodes.Select(node => node.Key.Name).Should().Equal("H", "H");
+            centralC.ParentNodes.Select(node => node.OuterNode!.Key.Name).Should().Equal(reverseRoots ? ["B", "A"] : ["A", "B"]);
+            centralD.ParentNodes.Should().ContainSingle().Which.Should().BeSameAs(centralC);
+            legacy.Success.Should().BeFalse();
+            legacy.LogMessages.Select(message => message.Code).Should().BeEquivalentTo<NuGetLogCode>([NuGetLogCode.NU1106, NuGetLogCode.NU1106]);
+            legacy.LockFile.CentralTransitiveDependencyGroups.SelectMany(group => group.TransitiveDependencies)
+                .Select(dependency => (dependency.Name, dependency.SuppressParent))
+                .Should().Equal(("C", LibraryIncludeFlags.None), ("D", LibraryIncludeFlags.None));
+
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root);
+            ValidateRestoreResults(result, legacy);
+            AssertExposedGraphMatchesLegacy(legacy, result);
+            fallbackGraphs.Should().BeEmpty();
+
+            RestoreResult withoutObserver = await RunResolverRegressionAsync(pathContext, useLegacy: false, root);
+            ValidateRestoreResults(withoutObserver, legacy);
+            AssertExposedGraphMatchesLegacy(legacy, withoutObserver);
         }
 
         // Root -> A (PrivateAssets=All) -> E -> P and Q
@@ -9754,6 +10175,8 @@ namespace NuGet.Commands.FuncTest
 
             using var listener = new ResolverWorkListener();
             RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, projects);
+            int queuedItemCount = throughIntermediate ? (reverseProjects ? 9 : 8) : 7;
+            listener.Completed.Where(e => Equals(e.Payload![0], root.FilePath)).Select(e => (int)e.Payload![4]!).Should().Equal(queuedItemCount);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, projects);
             await AssertAliasesMatchLegacyAsync(pathContext, legacy, projects);
 
@@ -9768,14 +10191,12 @@ namespace NuGet.Commands.FuncTest
             }
             ValidateRestoreResults(result, legacy);
 
-            // The restore without aliases uses the legacy resolver because P2 references a package with the name of a project.  In the restore with aliases, the item below M is queued again
-            // along P2's path when P1 comes first.
-            int queuedItemCount = throughIntermediate ? (reverseProjects ? 9 : 8) : 7;
-            listener.Completed.Where(e => Equals(e.Payload![0], root.FilePath)).Select(e => (int)e.Payload![4]!).Should().Equal(queuedItemCount, queuedItemCount);
+            // Both aliases and the original graph use the new resolver; each queues the item below M again along P2's path when P1 comes first.
+            listener.Completed.Where(e => Equals(e.Payload![0], root.FilePath)).Select(e => (int)e.Payload![4]!).Should().Equal(queuedItemCount, queuedItemCount, queuedItemCount);
         }
 
         // Root -> P (project) -> X 1.0.0
-        // Root prunes X, so like the legacy resolver's handling of other dependencies the new resolver leaves the pruned package out of P's dependencies.  The legacy resolver does not prune.
+        // Root prunes X from P's dependencies; legacy does not implement transitive pruning.
         [Fact]
         public async Task ResolverRegression_PrunedDependencyOfProject_IsNotADependencyOfProject()
         {
@@ -9795,15 +10216,15 @@ namespace NuGet.Commands.FuncTest
             RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, root, p);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, p);
 
-            result.Success.Should().BeTrue();
-            result.LogMessages.Should().BeEmpty();
-            result.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}").Should().Equal("project:P/1.0.0");
-            result.LockFile.Targets.Single().Libraries.Single().Dependencies.Should().BeEmpty();
-
             legacy.Success.Should().BeTrue();
             legacy.LogMessages.Should().BeEmpty();
             legacy.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}").Should().Equal("package:X/1.0.0", "project:P/1.0.0");
             legacy.LockFile.Targets.Single().Libraries[1].Dependencies.Select(d => d.Id).Should().Equal("X");
+
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}").Should().Equal("project:P/1.0.0");
+            result.LockFile.Targets.Single().Libraries.Single().Dependencies.Should().BeEmpty();
         }
 
         // An unused central version named P must not make a restore retain a pruned dependency.
@@ -9857,9 +10278,9 @@ namespace NuGet.Commands.FuncTest
             result.LockFile.Targets.Single().Libraries.Select(l => l.Name).Should().NotContain("X");
         }
 
-        // A referenced CPM project's pruned dependency must not be reintroduced into its lock-file entry.
+        // Root prunes X from the referenced CPM project's declarations; legacy does not implement transitive pruning.
         [Fact]
-        public async Task ResolverRegression_PrunedDependencyOfCentralPinningProject_IsNotReintroduced()
+        public async Task ResolverRegression_PrunedDependencyOfCentralPinningProject_IsNotADependencyOfProject()
         {
             using var pathContext = new SimpleTestPathContext();
             await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
@@ -10182,6 +10603,50 @@ namespace NuGet.Commands.FuncTest
             ValidateRestoreResults(result, legacy);
         }
 
+        // Root (CPM, transitive pinning: X 1.0.0) -> M (project) -> X (no version)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_VersionlessDeclarationReachesCentralPin_MatchesLegacy(bool privateAssets)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(pathContext.PackageSource, ResolverPackage("X", "1.0.0"));
+            PackageSpec m = ProjectTestHelpers.GetPackageSpec("M", pathContext.SolutionRoot, framework: "net10.0")
+                .WithDependency(new LibraryDependency(new LibraryRange("X", versionRange: null, LibraryDependencyTarget.Package))
+                {
+                    SuppressParent = privateAssets ? LibraryIncludeFlags.All : LibraryIncludeFlags.None,
+                });
+            PackageSpec root = ProjectTestHelpers.GetPackageSpec("Root", pathContext.SolutionRoot, framework: "net10.0")
+                .WithTestProjectReference(m);
+            root.RestoreMetadata.CentralPackageVersionsEnabled = true;
+            root.RestoreMetadata.CentralPackageTransitivePinningEnabled = true;
+            root.TargetFrameworks[0] = new TargetFrameworkInformation(root.TargetFrameworks.Single())
+            {
+                CentralPackageVersions = new Dictionary<string, CentralPackageVersion>
+                {
+                    ["X"] = new CentralPackageVersion("X", VersionRange.Parse("1.0.0")),
+                },
+            };
+            LibraryDependency declaration = m.TargetFrameworks.Single().Dependencies.Single();
+            declaration.LibraryRange.VersionRange.Should().BeNull();
+            declaration.SuppressParent.Should().Be(privateAssets ? LibraryIncludeFlags.All : LibraryIncludeFlags.None);
+
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root, m);
+            legacy.Success.Should().BeTrue();
+            legacy.LogMessages.Should().BeEmpty();
+            legacy.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}")
+                .Should().Equal(privateAssets ? ["project:M/1.0.0"] : ["package:X/1.0.0", "project:M/1.0.0"]);
+
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root, m);
+            result.Success.Should().BeTrue();
+            result.LogMessages.Should().BeEmpty();
+            result.LockFile.Targets.Single().Libraries.Select(l => $"{l.Type}:{l.Name}/{l.Version}")
+                .Should().Equal(privateAssets ? ["project:M/1.0.0"] : ["package:X/1.0.0", "project:M/1.0.0"]);
+            ValidateRestoreResults(result, legacy);
+            fallbackGraphs.Should().BeEmpty();
+        }
+
         // Root -> P1 (project) -> S 1.0.0
         //                      -> X 1.0.0 (PrivateAssets=All)
         //                      -> M (project) -> S 2.0.0 -> X 1.0.0
@@ -10293,8 +10758,9 @@ namespace NuGet.Commands.FuncTest
             root.TargetFrameworks.Single().Dependencies.Select(d => d.Name).Should().Equal(ids);
             PackageSpec[] projects = extra == "project" ? [root.WithDependency(ResolverReference("Q", "2.0.0")).WithTestProjectReference(p), p] : [root];
 
-            RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, projects);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, projects);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), projects);
 
             foreach (RestoreResult r in new[] { legacy, result })
             {
@@ -10307,6 +10773,49 @@ namespace NuGet.Commands.FuncTest
                     : ["A/1.0.0", "B/1.0.0", "P/1.0.0", "Q/2.0.0", "X/1.0.0", "X/2.0.0", "Y/1.0.0", "Y/2.0.0"]);
             }
             ValidateRestoreResults(result, legacy);
+            AssertExposedGraphMatchesLegacy(legacy, result);
+            fallbackGraphs.Should().BeEmpty();
+        }
+
+        // A and C both reach X 1.0.0 -> Y 2.0.0, while B reaches Y 1.0.0 -> X 2.0.0.
+        // X and Y remain unsettled, and both occurrences of X's request for Y must be reported.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ResolverRegression_UnsettledSharedPaths_PreserveEveryConflictRequest(bool reverseRoots)
+        {
+            using var pathContext = new SimpleTestPathContext();
+            await SimpleTestPackageUtility.CreatePackagesWithoutDependenciesAsync(
+                pathContext.PackageSource,
+                ResolverPackage("A", "1.0.0", ("X", "1.0.0")),
+                ResolverPackage("B", "1.0.0", ("Y", "1.0.0")),
+                ResolverPackage("C", "1.0.0", ("X", "1.0.0")),
+                ResolverPackage("X", "1.0.0", ("Y", "2.0.0")),
+                ResolverPackage("X", "2.0.0"),
+                ResolverPackage("Y", "1.0.0", ("X", "2.0.0")),
+                ResolverPackage("Y", "2.0.0"));
+            string[] order = reverseRoots ? ["C", "B", "A"] : ["A", "B", "C"];
+            PackageSpec root = ResolverProject(pathContext, "Root", order);
+            root.TargetFrameworks.Single().Dependencies.Select(dependency => dependency.Name).Should().Equal(order);
+
+            RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, root);
+            ConcurrentQueue<string> fallbackGraphs = new();
+            RestoreResult result = await RunResolverRegressionObservingFallbackAsync(pathContext, () => fallbackGraphs.Enqueue("Legacy graph analysis selected"), root);
+
+            foreach (RestoreResult restore in new[] { legacy, result })
+            {
+                restore.Success.Should().BeFalse();
+                restore.LogMessages.Select(message => message.Code).Should().BeEquivalentTo([NuGetLogCode.NU1106, NuGetLogCode.NU1106]);
+                ResolverConflict conflict = restore.RestoreGraphs.Single().Conflicts.Single(conflict => conflict.Name == "Y");
+                conflict.Requests.Should().HaveCount(3);
+                conflict.Requests.Count(request => request.Requestor.Name == "X" && request.Requestor.Version.Equals(NuGetVersion.Parse("1.0.0"))
+                    && request.Request.VersionRange?.Equals(VersionRange.Parse("2.0.0")) == true).Should().Be(2);
+                restore.LockFile.Targets.Single().Libraries.Select(library => $"{library.Name}/{library.Version}").Should().BeEquivalentTo(
+                    "A/1.0.0", "B/1.0.0", "C/1.0.0", "X/1.0.0", "X/2.0.0", "Y/1.0.0", "Y/2.0.0");
+            }
+
+            ValidateRestoreResults(result, legacy);
+            fallbackGraphs.Should().BeEmpty();
         }
 
         // Root (CPM with transitive pinning: C 1.0.0, F 1.0.0) -> P1 (project) -> B 1.0.0 -> F 3.0.0 (pinned to 1.0.0) -> C 2.0.0 (pinned to 1.0.0)
@@ -10344,6 +10853,10 @@ namespace NuGet.Commands.FuncTest
             root = reverseProjects ? root.WithTestProjectReference(p2).WithTestProjectReference(p1) : root.WithTestProjectReference(p1).WithTestProjectReference(p2);
             PackageSpec[] projects = [root, p1, p2];
 
+            DependencyGraphResolver.LegacyTreeObserver.Value.Should().BeNull();
+            RestoreResult resultWithoutObserver = await new RestoreCommand(
+                ProjectTestHelpers.CreateRestoreRequest(pathContext, new TestLogger(), projects.Select(p => p.Clone()).ToArray())).ExecuteAsync();
+            resultWithoutObserver.LogMessages.Count(m => m.Code == NuGetLogCode.NU1109).Should().Be(2);
             RestoreResult result = await RunResolverRegressionAsync(pathContext, useLegacy: false, projects);
             RestoreResult legacy = await RunResolverRegressionAsync(pathContext, useLegacy: true, projects);
 
@@ -10351,7 +10864,7 @@ namespace NuGet.Commands.FuncTest
             root.TargetFrameworks.Single().CentralPackageVersions.Keys.Should().BeEquivalentTo("C", "F");
             root.RestoreMetadata.TargetFrameworks.Single().ProjectReferences.Select(r => Path.GetFileNameWithoutExtension(r.ProjectPath)).Should().Equal(reverseProjects ? ["P2", "P1"] : ["P1", "P2"]);
 
-            foreach (RestoreResult r in new[] { legacy, result })
+            foreach (RestoreResult r in new[] { legacy, result, resultWithoutObserver })
             {
                 r.Success.Should().BeFalse();
                 r.LogMessages.Select(m => m.Code).Should().BeEquivalentTo([NuGetLogCode.NU1102, NuGetLogCode.NU1102, NuGetLogCode.NU1000, NuGetLogCode.NU1000, NuGetLogCode.NU1109, NuGetLogCode.NU1109]);
@@ -10360,6 +10873,7 @@ namespace NuGet.Commands.FuncTest
             }
 
             ValidateRestoreResults(result, legacy);
+            ValidateRestoreResults(resultWithoutObserver, legacy);
         }
 
         // Root -> X 0.5.0 (package reference)
@@ -11387,6 +11901,15 @@ namespace NuGet.Commands.FuncTest
             }
         }
 
+        private static void AssertExposedGraphMatchesLegacy(RestoreResult legacy, RestoreResult result)
+        {
+            List<(LibraryRange Range, LibraryIdentity? Item, bool Central, Disposition Disposition, LibraryRange? Parent, string Declarers)> legacyNodes = new();
+            List<(LibraryRange Range, LibraryIdentity? Item, bool Central, Disposition Disposition, LibraryRange? Parent, string Declarers)> resultNodes = new();
+            legacy.RestoreGraphs.Single().Graphs.Single().ForEach(node => legacyNodes.Add((node.Key, node.Item?.Key, node.Item?.IsCentralTransitive == true, node.Disposition, node.OuterNode?.Key, string.Join(" | ", node.ParentNodes.Select(parent => parent.GetPath())))));
+            result.RestoreGraphs.Single().Graphs.Single().ForEach(node => resultNodes.Add((node.Key, node.Item?.Key, node.Item?.IsCentralTransitive == true, node.Disposition, node.OuterNode?.Key, string.Join(" | ", node.ParentNodes.Select(parent => parent.GetPath())))));
+            resultNodes.Should().Equal(legacyNodes);
+        }
+
         private static Task<RestoreResult> RunResolverRegressionAsync(
             SimpleTestPathContext pathContext, bool useLegacy, params PackageSpec[] projects)
         {
@@ -11406,8 +11929,19 @@ namespace NuGet.Commands.FuncTest
             return ExecuteCheckingLegacyTreesAsync(ProjectTestHelpers.CreateRestoreRequest(pathContext, logger, inputs), token);
         }
 
-        // A project with a package and a project with the same name is restored by the legacy resolver, unless it has aliases of the same framework, which only the new resolver can restore.
-        // This restores the projects with the new resolver after giving the first project two aliases of its framework, and verifies each alias is restored like the legacy resolver restores the framework.
+        private static Task<RestoreResult> RunResolverRegressionObservingFallbackAsync(
+            SimpleTestPathContext pathContext, Action observeFallback, params PackageSpec[] projects)
+        {
+            PackageSpec[] inputs = projects.Select(p => p.Clone()).ToArray();
+            foreach (PackageSpec project in inputs)
+            {
+                project.RestoreMetadata.UseLegacyDependencyResolver = false;
+            }
+
+            return ExecuteCheckingLegacyTreesAsync(ProjectTestHelpers.CreateRestoreRequest(pathContext, new TestLogger(), inputs), observeFallback: observeFallback);
+        }
+
+        // Restore the first project with two aliases and verify that each matches the legacy result for the original framework.
         private static async Task AssertAliasesMatchLegacyAsync(SimpleTestPathContext pathContext, RestoreResult legacy, params PackageSpec[] projects)
         {
             PackageSpec[] inputs = projects.Select(p => p.Clone()).ToArray();
@@ -11483,11 +12017,19 @@ namespace NuGet.Commands.FuncTest
 
         // Restores while checking every graph of the new resolver against the tree that the legacy resolver creates for it: the analyzer must predict like the legacy resolver
         // whether it accepts or rejects every item in the tree, and the checks that skip that prediction must match the properties of the tree that they are defined by.
-        private static async Task<RestoreResult> ExecuteCheckingLegacyTreesAsync(RestoreRequest request, CancellationToken token = default)
+        private static async Task<RestoreResult> ExecuteCheckingLegacyTreesAsync(RestoreRequest request, CancellationToken token = default, Action? observeFallback = null, Action<GraphNode<RemoteResolveResult>>? observeTree = null, Action<IReadOnlyList<DowngradeResult<RemoteResolveResult>>>? observeDowngrades = null)
         {
             ConcurrentQueue<string> failures = new();
-            DependencyGraphResolver.LegacyTreeObserver.Value = (tree, hasUnresolvedItemsWithDifferentRanges, mightHaveDisputedNames, mightLeaveItemsUnsettled, hasItemsWithSameVersion, settles, hasAcceptedUnresolvedItemsWithDifferentRanges, selected, createLegacyTree) =>
-                CheckLegacyTree(tree, hasUnresolvedItemsWithDifferentRanges, mightHaveDisputedNames, mightLeaveItemsUnsettled, hasItemsWithSameVersion, settles, hasAcceptedUnresolvedItemsWithDifferentRanges, selected, createLegacyTree, failures);
+            DependencyGraphResolver.LegacyTreeObserver.Value = (tree, hasUnresolvedItemsWithDifferentRanges, mightHaveDisputedNames, mightLeaveItemsUnsettled, hasItemsWithSameVersion, settles, hasAcceptedUnresolvedItemsWithDifferentRanges, selected, createLegacyTree, legacyTreeSelected, dispositions, reducedGraph, requests, analysis, acceptedPaths, historyAnalysis) =>
+            {
+                observeTree?.Invoke(tree);
+                observeDowngrades?.Invoke(historyAnalysis.Downgrades);
+                if (legacyTreeSelected)
+                {
+                    observeFallback?.Invoke();
+                }
+                CheckLegacyTree(tree, hasUnresolvedItemsWithDifferentRanges, mightHaveDisputedNames, mightLeaveItemsUnsettled, hasItemsWithSameVersion, settles, hasAcceptedUnresolvedItemsWithDifferentRanges, selected, createLegacyTree, dispositions, reducedGraph, requests, analysis, acceptedPaths, historyAnalysis, failures);
+            };
 
             RestoreResult result = await new RestoreCommand(request).ExecuteAsync(token);
 
@@ -11495,7 +12037,7 @@ namespace NuGet.Commands.FuncTest
             return result;
         }
 
-        private static void CheckLegacyTree(GraphNode<RemoteResolveResult> tree, bool hasUnresolvedItemsWithDifferentRanges, bool mightHaveDisputedNames, bool mightLeaveItemsUnsettled, bool hasItemsWithSameVersion, bool settles, bool hasAcceptedUnresolvedItemsWithDifferentRanges, IReadOnlyCollection<LibraryIdentity> selected, bool createLegacyTree, ConcurrentQueue<string> failures)
+        private static void CheckLegacyTree(GraphNode<RemoteResolveResult> tree, bool hasUnresolvedItemsWithDifferentRanges, bool mightHaveDisputedNames, bool mightLeaveItemsUnsettled, bool hasItemsWithSameVersion, bool settles, bool hasAcceptedUnresolvedItemsWithDifferentRanges, IReadOnlyCollection<LibraryIdentity> selected, bool createLegacyTree, IReadOnlyList<(LibraryRange Range, LibraryIdentity Identity, bool IsCentral, Disposition Disposition)> dispositions, (HashSet<GraphItem<RemoteResolveResult>> Flattened, HashSet<LibraryRange> Unresolved, HashSet<ResolvedDependencyKey> ResolvedDependencies) reducedGraph, Dictionary<string, List<(LibraryIdentity Requestor, LibraryRange Range)>> requests, AnalyzeResult<RemoteResolveResult> analysis, Dictionary<string, (LibraryIdentity Identity, bool IsCentral, string Path)> acceptedPaths, (List<VersionConflictResult<RemoteResolveResult>> Conflicts, List<DowngradeResult<RemoteResolveResult>> Downgrades) historyAnalysis, ConcurrentQueue<string> failures)
         {
             List<GraphNode<RemoteResolveResult>> nodes = new();
             tree.ForEach(nodes.Add);
@@ -11574,8 +12116,107 @@ namespace NuGet.Commands.FuncTest
             });
             bool mightLeaveItemsUnsettledInTree = hasItemsWithSameVersionInTree || outerNames.Keys.ToArray().Any(name => GetLongestPath(name, new HashSet<string>(StringComparer.OrdinalIgnoreCase)) > 997);
 
-            tree.Analyze();
+            AnalyzeResult<RemoteResolveResult> legacyAnalysis = tree.Analyze();
             bool legacySettles = !nodes.Any(node => node.Disposition == Disposition.Acceptable);
+
+            foreach (VersionConflictResult<RemoteResolveResult> conflict in legacyAnalysis.VersionConflicts)
+            {
+                GraphNode<RemoteResolveResult> accepted = conflict.Selected;
+                if (!acceptedPaths.TryGetValue(accepted.Key.Name, out var actual)
+                    || !actual.Identity.Equals(accepted.Item!.Key)
+                    || actual.IsCentral != accepted.Item.IsCentralTransitive
+                    || actual.Path != accepted.GetPath())
+                {
+                    failures.Enqueue($"Accepted conflict target differs from legacy for {TreeText()}: expected {accepted.GetPath()}, actual {actual.Path}");
+                }
+            }
+
+            var legacyVersionConflicts = legacyAnalysis.VersionConflicts.Select(conflict => (conflict.Selected.GetPath(), conflict.Conflicting.GetPathWithLastRange())).ToArray();
+            var versionConflicts = analysis.VersionConflicts.Select(conflict => (conflict.Selected.GetPath(), conflict.Conflicting.GetPathWithLastRange())).ToArray();
+            var historyVersionConflicts = historyAnalysis.Conflicts.Select(conflict => (conflict.Selected.GetPath(), conflict.Conflicting.GetPathWithLastRange())).ToArray();
+            if (!legacyVersionConflicts.SequenceEqual(historyVersionConflicts))
+            {
+                failures.Enqueue($"History version conflicts differ from legacy for {TreeText()}: expected [{string.Join(", ", legacyVersionConflicts)}], actual [{string.Join(", ", historyVersionConflicts)}]");
+            }
+            if (!legacyVersionConflicts.SequenceEqual(versionConflicts))
+            {
+                failures.Enqueue($"Version conflicts differ from legacy for {TreeText()}: expected [{string.Join(", ", legacyVersionConflicts)}], actual [{string.Join(", ", versionConflicts)}]");
+            }
+
+            var legacyCycles = legacyAnalysis.Cycles.Select(cycle => cycle.GetPathWithLastRange()).ToArray();
+            var cycles = analysis.Cycles.Select(cycle => cycle.GetPathWithLastRange()).ToArray();
+            if (!legacyCycles.SequenceEqual(cycles))
+            {
+                failures.Enqueue($"Cycles differ from legacy for {TreeText()}: expected [{string.Join(", ", legacyCycles)}], actual [{string.Join(", ", cycles)}]");
+            }
+
+            var legacyDowngrades = legacyAnalysis.Downgrades.Select(downgrade => (downgrade.DowngradedFrom.GetPathWithLastRange(), downgrade.DowngradedTo.GetPathWithLastRange())).ToArray();
+            var downgrades = analysis.Downgrades.Select(downgrade => (downgrade.DowngradedFrom.GetPathWithLastRange(), downgrade.DowngradedTo.GetPathWithLastRange())).ToArray();
+            var historyDowngrades = historyAnalysis.Downgrades.Select(downgrade => (downgrade.DowngradedFrom.GetPathWithLastRange(), downgrade.DowngradedTo.GetPathWithLastRange())).ToArray();
+            if (!legacyDowngrades.SequenceEqual(historyDowngrades))
+            {
+                failures.Enqueue($"History downgrades differ from legacy for {TreeText()}: expected [{string.Join(", ", legacyDowngrades)}], actual [{string.Join(", ", historyDowngrades)}]");
+            }
+            if (!legacyDowngrades.SequenceEqual(downgrades))
+            {
+                failures.Enqueue($"Downgrades differ from legacy for {TreeText()}: expected [{string.Join(", ", legacyDowngrades)}], actual [{string.Join(", ", downgrades)}]");
+            }
+
+            HashSet<GraphItem<RemoteResolveResult>> flattened = new();
+            HashSet<LibraryRange> unresolved = new();
+            HashSet<ResolvedDependencyKey> resolvedDependencies = new();
+            Dictionary<string, List<(LibraryIdentity Requestor, LibraryRange Range)>> legacyRequests = new();
+            tree.ForEach(node =>
+            {
+                if (node.Disposition == Disposition.Acceptable)
+                {
+                    if (!legacyRequests.TryGetValue(node.Key.Name, out List<(LibraryIdentity Requestor, LibraryRange Range)>? ranges))
+                    {
+                        ranges = new();
+                        legacyRequests.Add(node.Key.Name, ranges);
+                    }
+                    ranges.Add((node.OuterNode?.Item!.Key ?? node.Item!.Key, node.Key));
+                }
+
+                if (node.Disposition != Disposition.Rejected)
+                {
+                    if (node.Item!.Key.Type == LibraryType.Unresolved)
+                    {
+                        if (node.Key.VersionRange != null)
+                        {
+                            unresolved.Add(node.Key);
+                        }
+                    }
+                    else
+                    {
+                        flattened.Add(node.Item);
+                    }
+                }
+
+                if (node.OuterNode != null && node.Item!.Key.Type != LibraryType.Unresolved)
+                {
+                    resolvedDependencies.Add(new ResolvedDependencyKey(node.OuterNode.Item!.Key, node.Key.VersionRange, node.Item.Key));
+                }
+            });
+
+            if (!flattened.SetEquals(reducedGraph.Flattened)
+                || !unresolved.SetEquals(reducedGraph.Unresolved)
+                || !resolvedDependencies.SetEquals(reducedGraph.ResolvedDependencies)
+                || flattened.Any(item => !reducedGraph.Flattened.TryGetValue(item, out GraphItem<RemoteResolveResult>? actual) || !ReferenceEquals(item.Data, actual.Data)))
+            {
+                failures.Enqueue($"Reduced graph differs from legacy for {TreeText()}");
+            }
+
+            if (legacyRequests.Count != requests.Count
+                || legacyRequests.Any(pair => !requests.TryGetValue(pair.Key, out List<(LibraryIdentity Requestor, LibraryRange Range)>? actual) || !pair.Value.SequenceEqual(actual)))
+            {
+                failures.Enqueue($"Conflict requests differ from legacy for {TreeText()}");
+            }
+
+            if (!items.Select(node => (node.Key, node.Item!.Key, node.Item.IsCentralTransitive, node.Disposition)).SequenceEqual(dispositions))
+            {
+                failures.Enqueue($"Predicted dispositions differ from legacy for {TreeText()}");
+            }
 
             if (mightHaveDisputedNames != mightHaveDisputedNamesInTree)
             {
@@ -11597,8 +12238,7 @@ namespace NuGet.Commands.FuncTest
                 failures.Enqueue($"HasItemsWithSameVersion is {hasItemsWithSameVersion} for {TreeText()}");
             }
 
-            // Settles is only called when no two items of a name have the same version
-            if ((!hasItemsWithSameVersionInTree && settles != legacySettles) || (!legacySettles && !(hasNameWithItems && mightLeaveItemsUnsettledInTree)))
+            if (settles != legacySettles || (!legacySettles && !(hasNameWithItems && mightLeaveItemsUnsettledInTree)))
             {
                 failures.Enqueue($"Settles is {settles} but the legacy resolver settles is {legacySettles} for {TreeText()}");
             }
@@ -11609,7 +12249,7 @@ namespace NuGet.Commands.FuncTest
                 .GroupBy(node => node.Item!.Key.Name, StringComparer.OrdinalIgnoreCase)
                 .Any(group => group.Select(node => node.Key).Distinct().Count() > 1);
 
-            if (!hasItemsWithSameVersionInTree && legacySettles && hasAcceptedUnresolvedItemsWithDifferentRanges != hasAcceptedUnresolvedItemsWithDifferentRangesInTree)
+            if (legacySettles && hasAcceptedUnresolvedItemsWithDifferentRanges != hasAcceptedUnresolvedItemsWithDifferentRangesInTree)
             {
                 failures.Enqueue($"HasAcceptedUnresolvedItemsWithDifferentRanges is {hasAcceptedUnresolvedItemsWithDifferentRanges} for {TreeText()}");
             }

@@ -294,6 +294,7 @@ namespace NuGet.Commands
                     _cycles.Add((new DependencyGraphItem
                     {
                         FindLibraryTask = item.FindLibraryTask,
+                        EvaluateCentralPin = item.EvaluateCentralPin,
                         IsCentrallyPinnedTransitivePackage = item.IsCentrallyPinnedTransitivePackage,
                         IsRootPackageReference = item.IsRootPackageReference,
                         LibraryDependency = item.LibraryDependency,
@@ -311,7 +312,8 @@ namespace NuGet.Commands
                 // A centrally pinned item is queued like a child of the project, so its path and suppressions are only used to find whether it is a cycle
                 queue.Enqueue(new DependencyGraphItem
                 {
-                    FindLibraryTask = item.FindLibraryTask ?? _findLibrary(item.LibraryDependency.LibraryRange),
+                    FindLibraryTask = item.EvaluateCentralPin ? null : item.FindLibraryTask ?? _findLibrary(item.LibraryDependency.LibraryRange),
+                    EvaluateCentralPin = item.EvaluateCentralPin,
                     IsCentrallyPinnedTransitivePackage = item.IsCentrallyPinnedTransitivePackage,
                     IsRootPackageReference = item.IsRootPackageReference,
                     LibraryDependency = item.LibraryDependency,

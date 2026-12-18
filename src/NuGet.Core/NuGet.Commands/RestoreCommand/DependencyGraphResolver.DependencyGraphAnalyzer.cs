@@ -16,6 +16,37 @@ namespace NuGet.Commands
 {
     internal sealed partial class DependencyGraphResolver
     {
+        private sealed class SharedGraph
+        {
+            public HashSet<GraphItem<RemoteResolveResult>> Flattened { get; }
+            public HashSet<LibraryRange> Unresolved { get; }
+            public HashSet<ResolvedDependencyKey> ResolvedDependencies { get; }
+            public List<ResolverConflict> Conflicts { get; }
+            public HashSet<RemoteMatch> Install { get; }
+            public GraphNode<RemoteResolveResult> Root { get; }
+
+            public SharedGraph(
+                (HashSet<GraphItem<RemoteResolveResult>> Flattened, HashSet<LibraryRange> Unresolved, HashSet<ResolvedDependencyKey> ResolvedDependencies) reducedGraph,
+                Dictionary<string, List<(LibraryIdentity Requestor, LibraryRange Range)>> requests,
+                HashSet<RemoteMatch> install,
+                GraphNode<RemoteResolveResult> root)
+            {
+                (Flattened, Unresolved, ResolvedDependencies) = reducedGraph;
+                Conflicts = new List<ResolverConflict>(requests.Count);
+                foreach (KeyValuePair<string, List<(LibraryIdentity Requestor, LibraryRange Range)>> request in requests)
+                {
+                    List<ResolverRequest> ranges = new(request.Value.Count);
+                    foreach ((LibraryIdentity requestor, LibraryRange range) in request.Value)
+                    {
+                        ranges.Add(new ResolverRequest(requestor, range));
+                    }
+                    Conflicts.Add(new ResolverConflict(request.Key, ranges));
+                }
+                Install = install;
+                Root = root;
+            }
+        }
+
         /// <summary>
         /// Gets the callback that tests use to compare the predictions of the analyzer with the legacy resolver. When it is set, the analyzer calls it for every graph with a new
         /// copy of the tree that the legacy resolver creates, whether a name has unresolved items with different ranges in it, whether a name might have more than one item in
@@ -23,16 +54,16 @@ namespace NuGet.Commands
         /// rejects every item in it, whether a name has unresolved items with different ranges that it does not reject, the selected items, which must be the items that it
         /// accepts when it settles, and whether the walk that selected them was left unsettled, so the tree is created regardless.
         /// </summary>
-        internal static AsyncLocal<Action<GraphNode<RemoteResolveResult>, bool, bool, bool, bool, bool, bool, IReadOnlyCollection<LibraryIdentity>, bool>?> LegacyTreeObserver { get; } = new();
+        internal static AsyncLocal<Action<GraphNode<RemoteResolveResult>, bool, bool, bool, bool, bool, bool, IReadOnlyCollection<LibraryIdentity>, bool, bool, IReadOnlyList<(LibraryRange Range, LibraryIdentity Identity, bool IsCentral, Disposition Disposition)>, (HashSet<GraphItem<RemoteResolveResult>> Flattened, HashSet<LibraryRange> Unresolved, HashSet<ResolvedDependencyKey> ResolvedDependencies), Dictionary<string, List<(LibraryIdentity Requestor, LibraryRange Range)>>, AnalyzeResult<RemoteResolveResult>, Dictionary<string, (LibraryIdentity Identity, bool IsCentral, string Path)>, (List<VersionConflictResult<RemoteResolveResult>> Conflicts, List<DowngradeResult<RemoteResolveResult>> Downgrades)>?> LegacyTreeObserver { get; } = new();
 
         /// <summary>
         /// Finds the cycles, version conflicts, and downgrades of a resolved graph.
         /// </summary>
         /// <remarks>
         /// The results are the same as analyzing the tree of declared dependencies that <see cref="RemoteDependencyWalker" /> creates, where a dependency is walked unless an
-        /// ancestor is or declares a dependency with the same name. That tree is never created. The subtree under an item only depends on the answers that its ancestors give
-        /// to the dependencies declared in the subtree, so each subtree is computed once for each distinct set of answers and shared by every position in the tree where the
-        /// ancestors give the same answers.
+        /// ancestor is or declares a dependency with the same name. The subtree under an item only depends on the answers that its ancestors give to the dependencies declared
+        /// in the subtree, so each subtree is computed once for each distinct set of answers and shared by every position where the ancestors give the same answers.
+        /// Detailed graphs are materialized from the analyzed shared nodes when required.
         /// </remarks>
         private sealed class DependencyGraphAnalyzer
         {
@@ -147,13 +178,12 @@ namespace NuGet.Commands
             /// <param name="projectRange">The <see cref="LibraryRange" /> of the project.</param>
             /// <param name="selectedItems">The items that were selected for the resolved graph.</param>
             /// <param name="createLegacyTree">A <see langword="bool" /> indicating whether to create the tree that the legacy resolver creates even if it would settle every item in it.</param>
-            /// <returns>An <see cref="AnalyzeResult{TItem}" /> with the cycles, version conflicts, and downgrades, and the tree that the legacy resolver creates if it does not
-            /// settle every item in it, a name has two items with the same version in it, or <paramref name="createLegacyTree" /> is <see langword="true" />, otherwise
-            /// <see langword="null" />.</returns>
+            /// <returns>The analyzer result, central transitive suppressions, include-flag root, and standalone shared graph.</returns>
             public static async Task<(
                 AnalyzeResult<RemoteResolveResult> Result,
-                GraphNode<RemoteResolveResult>? LegacyTree,
-                Dictionary<string, LibraryIncludeFlags>? CentralTransitiveSuppressions)> AnalyzeAsync(
+                Dictionary<string, LibraryIncludeFlags>? CentralTransitiveSuppressions,
+                GraphNode<RemoteResolveResult>? IncludeFlagRoot,
+                SharedGraph? SharedGraph)> AnalyzeAsync(
                 GraphItem<RemoteResolveResult> projectItem,
                 LibraryRange projectRange,
                 HashSet<GraphItem<RemoteResolveResult>> selectedItems,
@@ -227,8 +257,9 @@ namespace NuGet.Commands
 
             private async Task<(
                 AnalyzeResult<RemoteResolveResult>,
+                Dictionary<string, LibraryIncludeFlags>?,
                 GraphNode<RemoteResolveResult>?,
-                Dictionary<string, LibraryIncludeFlags>?)> AnalyzeAsync(
+                SharedGraph?)> AnalyzeAsync(
                 GraphItem<RemoteResolveResult> projectItem,
                 ItemInfo projectInfo,
                 HashSet<GraphItem<RemoteResolveResult>> selectedItems,
@@ -269,17 +300,28 @@ namespace NuGet.Commands
                 AnalyzeResult<RemoteResolveResult> result = new();
 
                 AddCycles(root, result);
-                AddVersionConflicts(root, result);
-                AddDowngrades(root, result);
+                bool needsDetailedGraph = createLegacyTree || IsLegacyTreeNeeded(root, visited);
+                bool useSharedGraph = needsDetailedGraph;
+                LegacyConflictResolution? resolution = null;
+                if (needsDetailedGraph)
+                {
+                    resolution = LegacyConflictResolution.Resolve(root, visited.Count, _token, trackAcceptedPaths: true);
+                    result.VersionConflicts.AddRange(resolution.GetVersionConflicts(projectItem));
+                    result.Downgrades.AddRange(resolution.GetDowngrades(projectItem));
+                }
+                else
+                {
+                    AddVersionConflicts(root, result);
+                    AddDowngrades(root, result);
+                }
 
-                GraphNode<RemoteResolveResult>? legacyTree = createLegacyTree || IsLegacyTreeNeeded(root, visited) ? CreateLegacyTree(root, projectItem) : null;
-                Dictionary<string, LibraryIncludeFlags>? centralTransitiveSuppressions = legacyTree == null && root.CentralChildren.Count > 0
+                Dictionary<string, LibraryIncludeFlags>? centralTransitiveSuppressions = !needsDetailedGraph && root.CentralChildren.Count > 0
                     ? GetCentralTransitiveSuppressions(root, projectItem)
                     : null;
 
                 if (LegacyTreeObserver.Value is { } observer)
                 {
-                    LegacyConflictResolution resolution = LegacyConflictResolution.Resolve(root, visited.Count, _token);
+                    resolution ??= LegacyConflictResolution.Resolve(root, visited.Count, _token, trackAcceptedPaths: true);
                     List<LibraryIdentity> selectedIdentities = new(_selected.Count);
                     foreach (GraphItem<RemoteResolveResult> selected in _selected.Values)
                     {
@@ -295,15 +337,36 @@ namespace NuGet.Commands
                         resolution.Settles,
                         resolution.HasUnresolvedItemsWithDifferentRanges,
                         selectedIdentities,
-                        createLegacyTree);
+                        createLegacyTree,
+                        false,
+                        resolution.GetDispositions(),
+                        resolution.GetReducedGraph(projectItem),
+                        resolution.GetConflictRequests(),
+                        result,
+                        resolution.GetAcceptedPaths(projectItem),
+                        (resolution.GetVersionConflicts(projectItem), resolution.GetDowngrades(projectItem)));
                 }
 
-                if (legacyTree == null)
+                if (!needsDetailedGraph)
                 {
                     OrderSelectedItems(root, visited, selectedItems, unresolvedDependencies);
                 }
 
-                return (result, legacyTree, centralTransitiveSuppressions);
+                // Include flags start from the resolved direct declarations, even when a different item with the same name was selected.
+                GraphNode<RemoteResolveResult> includeFlagRoot = new(root.Info.Key) { Item = projectItem };
+                foreach (Child child in root.Children)
+                {
+                    includeFlagRoot.InnerNodes.Add(new GraphNode<RemoteResolveResult>(child.Info.Key)
+                    {
+                        Item = child.Info.Item,
+                        OuterNode = includeFlagRoot,
+                    });
+                }
+
+                SharedGraph? sharedGraph = useSharedGraph
+                    ? new SharedGraph(resolution!.GetReducedGraph(projectItem), resolution.GetConflictRequests(), resolution.GetRemoteMatches(_context), resolution.CreateGraph(projectItem))
+                    : null;
+                return (result, centralTransitiveSuppressions, includeFlagRoot, sharedGraph);
             }
 
             /// <summary>
@@ -439,21 +502,24 @@ namespace NuGet.Commands
             }
 
             /// <summary>
-            /// Determines whether the graph must be created from the tree that the legacy resolver creates because the selected items would not give the same graph.
+            /// Determines whether the graph requires detailed analysis because the selected items would not give the same graph.
             /// </summary>
             /// <remarks>
             /// The legacy resolver accepts every item of a name that has the highest version, so when two items have the same version, like an unresolved project reference
-            /// and a package, its graph has both of them. It also reports the range of every unresolved item that it does not reject, which only its tree has, and it leaves
-            /// items unsettled in some trees. The items that it rejects are never inspected, so a rejected subtree is never expanded.
+            /// and a package, its graph has both of them. It also leaves items unsettled in some trees. The items that it rejects are never inspected, so a rejected subtree
+            /// is never expanded.
             /// </remarks>
             private bool IsLegacyTreeNeeded(Entry root, List<Entry> visited)
             {
-                bool hasUnresolvedItemsWithDifferentRanges = HasUnresolvedItemsWithDifferentRanges(visited);
+                if (HasEntriesWithDistinctTypeConstraintsOrCentralStatus(visited))
+                {
+                    return true;
+                }
 
-                // Without disputed names the legacy resolver accepts every item in its tree, which are the selected items
+                // Without disputed names every item is accepted; OrderSelectedItems records each unresolved range even when the items are equal.
                 if (!MightHaveDisputedNames(root, visited))
                 {
-                    return hasUnresolvedItemsWithDifferentRanges;
+                    return false;
                 }
 
                 bool mightLeaveItemsUnsettled = MightLeaveItemsUnsettled(root, visited, out bool hasItemsWithSameVersion);
@@ -463,7 +529,7 @@ namespace NuGet.Commands
                     return true;
                 }
 
-                if (!mightLeaveItemsUnsettled && !hasUnresolvedItemsWithDifferentRanges)
+                if (!mightLeaveItemsUnsettled)
                 {
                     return false;
                 }
@@ -471,7 +537,39 @@ namespace NuGet.Commands
                 LegacyConflictResolution resolution = LegacyConflictResolution.Resolve(root, visited.Count, _token);
 
                 // When the legacy resolver settles, it accepts exactly the selected items of a walk that settled
-                return !resolution.Settles || resolution.HasUnresolvedItemsWithDifferentRanges;
+                return !resolution.Settles;
+            }
+
+            /// <summary>
+            /// Returns true when equal-name entries differ by project/package type constraint or central status.
+            /// The legacy graph keeps these identities and positions distinct even if the conflict resolver settles.
+            /// Different version ranges alone remain on the fast path.
+            /// </summary>
+            private static bool HasEntriesWithDistinctTypeConstraintsOrCentralStatus(List<Entry> entries)
+            {
+                Dictionary<string, (LibraryDependencyTarget TypeConstraint, LibraryType ItemType, bool IsCentral)> types =
+                    new(StringComparer.OrdinalIgnoreCase);
+
+                foreach (Entry entry in entries)
+                {
+                    string name = entry.Info.Item.Key.Name;
+                    (LibraryDependencyTarget TypeConstraint, LibraryType ItemType, bool IsCentral) type =
+                        (entry.Info.Key.TypeConstraint, entry.Info.Item.Key.Type, entry.Kind == NodeKind.CentralTransitive);
+
+                    if (types.TryGetValue(name, out (LibraryDependencyTarget TypeConstraint, LibraryType ItemType, bool IsCentral) existing))
+                    {
+                        if (existing != type)
+                        {
+                            return true;
+                        }
+                    }
+                    else
+                    {
+                        types.Add(name, type);
+                    }
+                }
+
+                return false;
             }
 
             /// <summary>
@@ -710,15 +808,19 @@ namespace NuGet.Commands
                 private readonly Dictionary<Node, Node> _rejectUnderRejectedResults = new();
                 private readonly Dictionary<Node, Node> _rejectAllResults = new();
                 private readonly Dictionary<Node, Node> _acceptResults = new();
+                private readonly HashSet<Node> _newlyAccepted = new();
+                private readonly Dictionary<string, AcceptedPath> _acceptedPaths = new(StringComparer.OrdinalIgnoreCase);
                 private readonly HashSet<Node> _visited = new();
                 private readonly HashSet<Node> _visitedAmbiguous = new();
                 private readonly Stack<Node> _stack = new();
                 private readonly Queue<Node> _queue = new();
 
-                private List<LibraryIdentity>[] _tracked = Array.Empty<List<LibraryIdentity>>();
+                private List<(LibraryIdentity Identity, bool IsCentral)>[] _tracked = Array.Empty<List<(LibraryIdentity, bool)>>();
                 private List<int>[] _declarers = Array.Empty<List<int>>();
                 private bool[] _ambiguous = Array.Empty<bool>();
                 private int _centralStart;
+                private Node _root = null!;
+                private bool _trackAcceptedPaths;
 
                 private enum Rewrite : byte
                 {
@@ -730,19 +832,553 @@ namespace NuGet.Commands
                 /// <summary>
                 /// Runs the conflict resolution of the legacy resolver on the tree of the project's entry.
                 /// </summary>
-                /// <remarks>
-                /// Only called when no two items of a name have the same version, so the items of a name are distinct exactly when their keys are, even though the legacy resolver
-                /// also distinguishes a centrally managed version from an item with the same key.
-                /// </remarks>
-                public static LegacyConflictResolution Resolve(Entry root, int entryCount, CancellationToken token)
+                public static LegacyConflictResolution Resolve(Entry root, int entryCount, CancellationToken token, bool trackAcceptedPaths = false)
                 {
-                    LegacyConflictResolution resolution = new(token);
+                    LegacyConflictResolution resolution = new(token) { _trackAcceptedPaths = trackAcceptedPaths };
                     Node rootNode = resolution.CreateNodes(root, entryCount);
 
                     resolution.Settles = resolution.Run(ref rootNode);
                     resolution.InspectAccepted(rootNode);
+                    resolution._root = rootNode;
 
                     return resolution;
+                }
+
+                public IReadOnlyList<(LibraryRange Range, LibraryIdentity Identity, bool IsCentral, Disposition Disposition)> GetDispositions()
+                {
+                    List<(LibraryRange, LibraryIdentity, bool, Disposition)> result = new();
+                    Queue<Node> queue = new();
+                    queue.Enqueue(_root);
+                    while (queue.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        Node node = queue.Dequeue();
+                        result.Add((node.Entry.Info.Key, node.Key, node.Entry.Kind == NodeKind.CentralTransitive || node.Entry.Info.Item.IsCentralTransitive, node.Disposition));
+                        foreach (Node child in node.Children)
+                        {
+                            queue.Enqueue(child);
+                        }
+                    }
+
+                    return result;
+                }
+
+                public (HashSet<GraphItem<RemoteResolveResult>> Flattened, HashSet<LibraryRange> Unresolved, HashSet<ResolvedDependencyKey> ResolvedDependencies) GetReducedGraph(GraphItem<RemoteResolveResult> projectItem)
+                {
+                    HashSet<GraphItem<RemoteResolveResult>> flattened = new();
+                    HashSet<LibraryRange> unresolved = new();
+                    HashSet<ResolvedDependencyKey> resolvedDependencies = new();
+                    HashSet<Node> visited = new();
+                    Queue<Node> queue = new();
+                    queue.Enqueue(_root);
+                    visited.Add(_root);
+
+                    while (queue.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        Node node = queue.Dequeue();
+                        GraphItem<RemoteResolveResult> item = node == _root ? projectItem : node.Entry.Info.Item;
+
+                        if (node.Disposition != Disposition.Rejected)
+                        {
+                            if (node.Key.Type == LibraryType.Unresolved)
+                            {
+                                if (node.Entry.Info.Key.VersionRange != null)
+                                {
+                                    unresolved.Add(node.Entry.Info.Key);
+                                }
+                            }
+                            else
+                            {
+                                if (node.Entry.Kind == NodeKind.CentralTransitive && !item.IsCentralTransitive)
+                                {
+                                    item = new GraphItem<RemoteResolveResult>(item.Key) { Data = item.Data, IsCentralTransitive = true };
+                                }
+
+                                flattened.Add(item);
+                            }
+                        }
+
+                        foreach (Node child in node.Children)
+                        {
+                            if (child.Key.Type != LibraryType.Unresolved)
+                            {
+                                resolvedDependencies.Add(new ResolvedDependencyKey(node.Key, child.Entry.Info.Key.VersionRange, child.Key));
+                            }
+
+                            if (visited.Add(child))
+                            {
+                                queue.Enqueue(child);
+                            }
+                        }
+                    }
+
+                    return (flattened, unresolved, resolvedDependencies);
+                }
+
+                public HashSet<RemoteMatch> GetRemoteMatches(RemoteWalkContext context)
+                {
+                    HashSet<RemoteMatch> matches = new();
+                    HashSet<Node> visited = new();
+                    Queue<Node> pending = new();
+                    pending.Enqueue(_root);
+                    while (pending.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        Node node = pending.Dequeue();
+                        if (!visited.Add(node))
+                        {
+                            continue;
+                        }
+                        if ((node.Disposition == Disposition.Rejected || node.Key.Type != LibraryType.Unresolved)
+                            && node.Entry.Info.Item.Data.Match.Provider is { } provider
+                            && context.RemoteLibraryProviders.Contains(provider))
+                        {
+                            matches.Add(node.Entry.Info.Item.Data.Match);
+                        }
+                        foreach (Node child in node.Children)
+                        {
+                            pending.Enqueue(child);
+                        }
+                    }
+                    return matches;
+                }
+
+                public GraphNode<RemoteResolveResult> CreateGraph(GraphItem<RemoteResolveResult> projectItem)
+                {
+                    GraphNode<RemoteResolveResult> root = new(_root.Entry.Info.Key)
+                    {
+                        Item = projectItem,
+                        Disposition = _root.Disposition,
+                    };
+                    Queue<(Node Source, GraphNode<RemoteResolveResult> Target)> pending = new();
+                    pending.Enqueue((_root, root));
+                    while (pending.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        (Node source, GraphNode<RemoteResolveResult> target) = pending.Dequeue();
+                        foreach (Node child in source.Children)
+                        {
+                            GraphItem<RemoteResolveResult> item = child.Entry.Info.Item;
+                            if (child.Entry.Kind == NodeKind.CentralTransitive && !item.IsCentralTransitive)
+                            {
+                                item = new GraphItem<RemoteResolveResult>(item.Key) { Data = item.Data, IsCentralTransitive = true };
+                            }
+                            GraphNode<RemoteResolveResult> childNode = new(child.Entry.Info.Key)
+                            {
+                                Item = item,
+                                Disposition = child.Disposition,
+                                OuterNode = target,
+                            };
+                            target.InnerNodes.Add(childNode);
+                            pending.Enqueue((child, childNode));
+                        }
+                    }
+
+                    Dictionary<string, List<GraphNode<RemoteResolveResult>>> declarers = new(StringComparer.OrdinalIgnoreCase);
+                    Stack<(Node Source, GraphNode<RemoteResolveResult> Target)> stack = new();
+                    stack.Push((_root, root));
+                    while (stack.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        (Node source, GraphNode<RemoteResolveResult> target) = stack.Pop();
+                        if (source.Entry.CentralTransitiveDependencies != null)
+                        {
+                            foreach (LibraryDependency dependency in source.Entry.CentralTransitiveDependencies)
+                            {
+                                if (!declarers.TryGetValue(dependency.Name, out List<GraphNode<RemoteResolveResult>>? parents))
+                                {
+                                    parents = new();
+                                    declarers.Add(dependency.Name, parents);
+                                }
+                                parents.Add(target);
+                            }
+                        }
+                        for (int i = source.Children.Length - 1; i >= 0; i--)
+                        {
+                            stack.Push((source.Children[i], target.InnerNodes[i]));
+                        }
+                    }
+
+                    for (int i = _centralStart; i < root.InnerNodes.Count; i++)
+                    {
+                        GraphNode<RemoteResolveResult> central = root.InnerNodes[i];
+                        foreach (GraphNode<RemoteResolveResult> parent in declarers[central.Item!.Key.Name])
+                        {
+                            central.ParentNodes.Add(parent);
+                        }
+                    }
+                    return root;
+                }
+
+                public Dictionary<string, List<(LibraryIdentity Requestor, LibraryRange Range)>> GetConflictRequests()
+                {
+                    Dictionary<Node, bool> containsAcceptable = new();
+                    Stack<(Node Node, int NextChild)> stack = new();
+                    stack.Push((_root, 0));
+
+                    while (stack.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        (Node node, int nextChild) = stack.Pop();
+                        if (nextChild < node.Children.Length)
+                        {
+                            stack.Push((node, nextChild + 1));
+                            Node child = node.Children[nextChild];
+                            if (!containsAcceptable.ContainsKey(child))
+                            {
+                                stack.Push((child, 0));
+                            }
+                            continue;
+                        }
+
+                        bool contains = node.Disposition == Disposition.Acceptable;
+                        foreach (Node child in node.Children)
+                        {
+                            contains |= containsAcceptable[child];
+                        }
+                        containsAcceptable.Add(node, contains);
+                    }
+
+                    Dictionary<string, List<(LibraryIdentity Requestor, LibraryRange Range)>> requests = new();
+                    if (!containsAcceptable[_root])
+                    {
+                        return requests;
+                    }
+
+                    Queue<(Node Node, LibraryIdentity? Parent)> queue = new();
+                    queue.Enqueue((_root, null));
+                    while (queue.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        (Node node, LibraryIdentity? parent) = queue.Dequeue();
+                        if (node.Disposition == Disposition.Acceptable)
+                        {
+                            LibraryRange range = node.Entry.Info.Key;
+                            if (!requests.TryGetValue(range.Name, out List<(LibraryIdentity Requestor, LibraryRange Range)>? ranges))
+                            {
+                                ranges = new();
+                                requests.Add(range.Name, ranges);
+                            }
+                            ranges.Add((parent ?? node.Key, range));
+                        }
+
+                        foreach (Node child in node.Children)
+                        {
+                            if (containsAcceptable[child])
+                            {
+                                queue.Enqueue((child, node.Key));
+                            }
+                        }
+                    }
+
+                    return requests;
+                }
+
+                public Dictionary<string, (LibraryIdentity Identity, bool IsCentral, string Path)> GetAcceptedPaths(GraphItem<RemoteResolveResult> projectItem)
+                {
+                    Dictionary<string, (LibraryIdentity Identity, bool IsCentral, string Path)> result = new(StringComparer.OrdinalIgnoreCase);
+                    foreach (KeyValuePair<string, AcceptedPath> accepted in _acceptedPaths)
+                    {
+                        GraphNode<RemoteResolveResult> node = CreatePath(accepted.Value, projectItem);
+                        result.Add(accepted.Key, (node.Item!.Key, node.Item.IsCentralTransitive, node.GetPath()));
+                    }
+                    return result;
+                }
+
+                public List<VersionConflictResult<RemoteResolveResult>> GetVersionConflicts(GraphItem<RemoteResolveResult> projectItem)
+                {
+                    Dictionary<Node, bool> containsConflict = new();
+                    Stack<(Node Node, int NextChild)> stack = new();
+                    stack.Push((_root, 0));
+                    while (stack.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        (Node node, int nextChild) = stack.Pop();
+                        if (nextChild < node.Children.Length)
+                        {
+                            stack.Push((node, nextChild + 1));
+                            Node child = node.Children[nextChild];
+                            if (!containsConflict.ContainsKey(child))
+                            {
+                                stack.Push((child, 0));
+                            }
+                            continue;
+                        }
+
+                        bool contains = false;
+                        foreach (Node child in node.Children)
+                        {
+                            contains |= containsConflict[child] || (node.Disposition == Disposition.Accepted && IsPotentialConflict(child, out _));
+                        }
+                        containsConflict.Add(node, contains);
+                    }
+
+                    List<VersionConflictResult<RemoteResolveResult>> conflicts = new();
+                    if (!containsConflict[_root])
+                    {
+                        return conflicts;
+                    }
+
+                    Dictionary<string, GraphNode<RemoteResolveResult>> selectedNodes = new(StringComparer.OrdinalIgnoreCase);
+                    Queue<AcceptedPath> queue = new();
+                    queue.Enqueue(new AcceptedPath(_root, null, 0));
+                    while (queue.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        AcceptedPath path = queue.Dequeue();
+                        Node node = path.Node;
+                        for (int i = 0; i < node.Children.Length; i++)
+                        {
+                            Node child = node.Children[i];
+                            AcceptedPath childPath = new(child, path, i);
+                            if (node.Disposition == Disposition.Accepted
+                                && IsPotentialConflict(child, out AcceptedPath? selected)
+                                && AcceptedPath.Compare(childPath, selected!) != 0)
+                            {
+                                if (!selectedNodes.TryGetValue(child.Entry.Info.Key.Name, out GraphNode<RemoteResolveResult>? selectedNode))
+                                {
+                                    selectedNode = CreatePath(selected!, projectItem);
+                                    selectedNodes.Add(child.Entry.Info.Key.Name, selectedNode);
+                                }
+                                conflicts.Add(new VersionConflictResult<RemoteResolveResult>
+                                {
+                                    Selected = selectedNode,
+                                    Conflicting = CreatePath(childPath, projectItem),
+                                });
+                            }
+
+                            if (containsConflict[child])
+                            {
+                                queue.Enqueue(childPath);
+                            }
+                        }
+                    }
+
+                    return conflicts;
+
+                    bool IsPotentialConflict(Node child, out AcceptedPath? selected)
+                    {
+                        LibraryRange range = child.Entry.Info.Key;
+                        if (range.VersionRange == null
+                            || !_acceptedPaths.TryGetValue(range.Name, out selected)
+                            || selected.Node.Key.Version == null)
+                        {
+                            selected = null;
+                            return false;
+                        }
+
+                        LibraryDependencyTarget selectedType = LibraryDependencyTargetUtils.Parse(selected.Node.Key.Type);
+                        return (selectedType & (LibraryDependencyTarget.Project | LibraryDependencyTarget.ExternalProject)) == LibraryDependencyTarget.None
+                            && (range.TypeConstraint & selectedType) != LibraryDependencyTarget.None
+                            && !range.VersionRange.Satisfies(selected.Node.Key.Version);
+                    }
+                }
+
+                private enum DowngradeState : byte
+                {
+                    Unknown,
+                    Blocked,
+                    Accepted,
+                }
+
+                public List<DowngradeResult<RemoteResolveResult>> GetDowngrades(GraphItem<RemoteResolveResult> projectItem)
+                {
+                    HashSet<LibraryRange> queries = new();
+                    HashSet<Node> visited = new();
+                    Stack<Node> discover = new();
+                    discover.Push(_root);
+                    while (discover.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        Node node = discover.Pop();
+                        if (node.Disposition != Disposition.Accepted || !visited.Add(node))
+                        {
+                            continue;
+                        }
+                        foreach (Leaf leaf in node.Entry.Leaves)
+                        {
+                            if (!leaf.IsCycle)
+                            {
+                                queries.Add(leaf.Dependency.LibraryRange);
+                            }
+                        }
+                        foreach (Node child in node.Children)
+                        {
+                            discover.Push(child);
+                        }
+                    }
+
+                    List<(int[] Position, DowngradeResult<RemoteResolveResult> Downgrade)> results = new();
+                    foreach (LibraryRange query in queries)
+                    {
+                        Dictionary<(Node Node, DowngradeState State), bool> containsDowngrade = new();
+                        Stack<(Node Node, DowngradeState State, int NextChild)> stack = new();
+                        stack.Push((_root, DowngradeState.Unknown, 0));
+                        while (stack.Count > 0)
+                        {
+                            _token.ThrowIfCancellationRequested();
+                            (Node node, DowngradeState incoming, int nextChild) = stack.Pop();
+                            DowngradeState state = ApplyDeclarations(node, incoming, query, out _);
+                            if (state == DowngradeState.Blocked)
+                            {
+                                containsDowngrade.Add((node, incoming), false);
+                                continue;
+                            }
+                            if (nextChild < node.Children.Length)
+                            {
+                                stack.Push((node, incoming, nextChild + 1));
+                                Node child = node.Children[nextChild];
+                                if (child.Disposition == Disposition.Accepted && !containsDowngrade.ContainsKey((child, state)))
+                                {
+                                    stack.Push((child, state, 0));
+                                }
+                                continue;
+                            }
+
+                            bool contains = false;
+                            if (state == DowngradeState.Accepted)
+                            {
+                                foreach (Leaf leaf in node.Entry.Leaves)
+                                {
+                                    contains |= !leaf.IsCycle && leaf.Dependency.LibraryRange.Equals(query);
+                                }
+                            }
+                            foreach (Node child in node.Children)
+                            {
+                                if (child.Disposition == Disposition.Accepted)
+                                {
+                                    contains |= containsDowngrade[(child, state)];
+                                }
+                            }
+                            containsDowngrade.Add((node, incoming), contains);
+                        }
+
+                        if (!containsDowngrade[(_root, DowngradeState.Unknown)])
+                        {
+                            continue;
+                        }
+
+                        Queue<(AcceptedPath Path, DowngradeState State, AcceptedPath? Target)> queue = new();
+                        queue.Enqueue((new AcceptedPath(_root, null, 0), DowngradeState.Unknown, null));
+                        while (queue.Count > 0)
+                        {
+                            _token.ThrowIfCancellationRequested();
+                            (AcceptedPath path, DowngradeState incoming, AcceptedPath? target) = queue.Dequeue();
+                            Node node = path.Node;
+                            DowngradeState state = ApplyDeclarations(node, incoming, query, out int targetIndex);
+                            if (targetIndex >= 0)
+                            {
+                                target = new AcceptedPath(node.Children[targetIndex], path, targetIndex);
+                            }
+
+                            if (state == DowngradeState.Accepted)
+                            {
+                                for (int i = 0; i < node.Entry.Leaves.Count; i++)
+                                {
+                                    Leaf leaf = node.Entry.Leaves[i];
+                                    if (leaf.IsCycle || !leaf.Dependency.LibraryRange.Equals(query))
+                                    {
+                                        continue;
+                                    }
+
+                                    int[] position = new int[path.Depth + 1];
+                                    for (AcceptedPath? step = path; step?.Parent != null; step = step.Parent)
+                                    {
+                                        position[step.Depth - 1] = step.Parent.Node.Entry.Leaves.Count + step.Index;
+                                    }
+                                    position[path.Depth] = i;
+                                    GraphNode<RemoteResolveResult> downgradedTo = CreatePath(target!, projectItem);
+                                    downgradedTo.Disposition = Disposition.Accepted;
+                                    results.Add((position, new DowngradeResult<RemoteResolveResult>
+                                    {
+                                        DowngradedFrom = new GraphNode<RemoteResolveResult>(leaf.Dependency.LibraryRange)
+                                        {
+                                            Disposition = Disposition.PotentiallyDowngraded,
+                                            OuterNode = CreatePath(path, projectItem),
+                                        },
+                                        DowngradedTo = downgradedTo,
+                                    }));
+                                }
+                            }
+
+                            for (int i = 0; i < node.Children.Length; i++)
+                            {
+                                Node child = node.Children[i];
+                                if (child.Disposition == Disposition.Accepted && containsDowngrade[(child, state)])
+                                {
+                                    queue.Enqueue((new AcceptedPath(child, path, i), state, target));
+                                }
+                            }
+                        }
+                    }
+
+                    results.Sort(static (left, right) => ComparePositions(left.Position, right.Position));
+                    List<DowngradeResult<RemoteResolveResult>> downgrades = new(results.Count);
+                    foreach (var result in results)
+                    {
+                        downgrades.Add(result.Downgrade);
+                    }
+                    return downgrades;
+                }
+
+                private static DowngradeState ApplyDeclarations(Node node, DowngradeState incoming, LibraryRange query, out int targetIndex)
+                {
+                    targetIndex = -1;
+                    if (incoming != DowngradeState.Unknown)
+                    {
+                        return incoming;
+                    }
+
+                    DowngradeState state = incoming;
+                    for (int i = 0; i < node.Children.Length; i++)
+                    {
+                        Node child = node.Children[i];
+                        LibraryRange side = child.Entry.Info.Key;
+                        if (!StringComparer.OrdinalIgnoreCase.Equals(side.Name, query.Name))
+                        {
+                            continue;
+                        }
+
+                        if (side.VersionRange != null && !RemoteDependencyWalker.IsGreaterThanOrEqualTo(side.VersionRange, query.VersionRange!))
+                        {
+                            NuGetVersion? resolvedVersion = child.Entry.Info.Item.Data?.Match?.Library?.Version;
+                            if (resolvedVersion != null && query.VersionRange!.Satisfies(resolvedVersion))
+                            {
+                                continue;
+                            }
+                            state = child.Disposition == Disposition.Accepted ? DowngradeState.Accepted : DowngradeState.Blocked;
+                            targetIndex = state == DowngradeState.Accepted ? i : -1;
+                        }
+                        else
+                        {
+                            state = DowngradeState.Blocked;
+                            targetIndex = -1;
+                        }
+                    }
+                    return state;
+                }
+
+                private static GraphNode<RemoteResolveResult> CreatePath(AcceptedPath path, GraphItem<RemoteResolveResult> projectItem)
+                {
+                    Stack<AcceptedPath> steps = new();
+                    for (AcceptedPath? step = path; step != null; step = step.Parent)
+                    {
+                        steps.Push(step);
+                    }
+
+                    GraphNode<RemoteResolveResult>? outer = null;
+                    while (steps.Count > 0)
+                    {
+                        AcceptedPath step = steps.Pop();
+                        GraphItem<RemoteResolveResult> item = step.Parent == null ? projectItem : step.Node.Entry.Info.Item;
+                        if (step.Node.Entry.Kind == NodeKind.CentralTransitive && !item.IsCentralTransitive)
+                        {
+                            item = new GraphItem<RemoteResolveResult>(item.Key) { Data = item.Data, IsCentralTransitive = true };
+                        }
+                        outer = new GraphNode<RemoteResolveResult>(step.Node.Entry.Info.Key) { Item = item, OuterNode = outer };
+                    }
+                    return outer!;
                 }
 
                 private LegacyConflictResolution(CancellationToken token)
@@ -875,8 +1511,14 @@ namespace NuGet.Commands
 
                         // Accept or reject the nodes that are not ambiguous and have an accepted parent
                         _acceptResults.Clear();
+                        _newlyAccepted.Clear();
 
                         root = Apply(root, Rewrite.Accept);
+
+                        if (_trackAcceptedPaths && _newlyAccepted.Count != 0)
+                        {
+                            RecordAcceptedPaths(root);
+                        }
 
                         incomplete = HasAcceptable(root);
                     }
@@ -944,13 +1586,13 @@ namespace NuGet.Commands
 
                     int nameCount = _nameIndexes.Count;
 
-                    _tracked = new List<LibraryIdentity>[nameCount];
+                    _tracked = new List<(LibraryIdentity, bool)>[nameCount];
                     _declarers = new List<int>[nameCount];
                     _ambiguous = new bool[nameCount];
 
                     for (int i = 0; i < nameCount; i++)
                     {
-                        _tracked[i] = new List<LibraryIdentity>(capacity: 0);
+                        _tracked[i] = new List<(LibraryIdentity, bool)>(capacity: 0);
                         _declarers[i] = new List<int>(capacity: 0);
                     }
 
@@ -973,7 +1615,7 @@ namespace NuGet.Commands
                 /// </summary>
                 private void Collect(Node root)
                 {
-                    foreach (List<LibraryIdentity> tracked in _tracked)
+                    foreach (List<(LibraryIdentity Identity, bool IsCentral)> tracked in _tracked)
                     {
                         tracked.Clear();
                     }
@@ -996,11 +1638,12 @@ namespace NuGet.Commands
                             continue;
                         }
 
-                        List<LibraryIdentity> tracked = _tracked[node.Name];
+                        List<(LibraryIdentity Identity, bool IsCentral)> tracked = _tracked[node.Name];
+                        (LibraryIdentity Identity, bool IsCentral) identity = (node.Key, node.Entry.Kind == NodeKind.CentralTransitive || node.Entry.Info.Item.IsCentralTransitive);
 
-                        if (!tracked.Contains(node.Key))
+                        if (!tracked.Contains(identity))
                         {
-                            tracked.Add(node.Key);
+                            tracked.Add(identity);
                         }
 
                         if (node.Entry.CentralTransitiveDependencies != null)
@@ -1022,7 +1665,7 @@ namespace NuGet.Commands
 
                 private bool IsBestVersion(Node node)
                 {
-                    foreach (LibraryIdentity known in _tracked[node.Name])
+                    foreach ((LibraryIdentity known, _) in _tracked[node.Name])
                     {
                         if (node.Key.Version < known.Version)
                         {
@@ -1246,6 +1889,10 @@ namespace NuGet.Commands
                             {
                                 target = GetWritable(node);
                                 target.Disposition = IsBestVersion(node) ? Disposition.Accepted : Disposition.Rejected;
+                                if (_trackAcceptedPaths && target.Disposition == Disposition.Accepted)
+                                {
+                                    _newlyAccepted.Add(target);
+                                }
                             }
 
                             // A node that is rejected here is not the best version of a disputed name, so the nodes under it are ambiguous or rejected and stay as they are
@@ -1263,6 +1910,110 @@ namespace NuGet.Commands
                 }
 
                 private static Node GetWritable(Node node) => node.References > 1 ? node.Copy() : node;
+
+                private void RecordAcceptedPaths(Node root)
+                {
+                    Dictionary<Node, int> incoming = new() { [root] = 0 };
+                    Queue<Node> discover = new();
+                    discover.Enqueue(root);
+                    while (discover.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        Node node = discover.Dequeue();
+                        foreach (Node child in node.Children)
+                        {
+                            if (incoming.TryGetValue(child, out int count))
+                            {
+                                incoming[child] = count + 1;
+                            }
+                            else
+                            {
+                                incoming.Add(child, 1);
+                                discover.Enqueue(child);
+                            }
+                        }
+                    }
+
+                    Dictionary<Node, AcceptedPath> paths = new() { [root] = new AcceptedPath(root, null, 0) };
+                    Dictionary<string, AcceptedPath> acceptedThisPass = new(StringComparer.OrdinalIgnoreCase);
+                    Queue<Node> ready = new();
+                    ready.Enqueue(root);
+                    while (ready.Count > 0)
+                    {
+                        _token.ThrowIfCancellationRequested();
+                        Node node = ready.Dequeue();
+                        AcceptedPath path = paths[node];
+                        if (_newlyAccepted.Contains(node)
+                            && (!acceptedThisPass.TryGetValue(node.Entry.Info.Key.Name, out AcceptedPath? previous) || AcceptedPath.Compare(path, previous) > 0))
+                        {
+                            acceptedThisPass[node.Entry.Info.Key.Name] = path;
+                        }
+
+                        for (int i = 0; i < node.Children.Length; i++)
+                        {
+                            Node child = node.Children[i];
+                            AcceptedPath candidate = new(child, path, i);
+                            if (!paths.TryGetValue(child, out AcceptedPath? previousPath) || AcceptedPath.Compare(candidate, previousPath) > 0)
+                            {
+                                paths[child] = candidate;
+                            }
+
+                            if (--incoming[child] == 0)
+                            {
+                                ready.Enqueue(child);
+                            }
+                        }
+                    }
+
+                    foreach (KeyValuePair<string, AcceptedPath> accepted in acceptedThisPass)
+                    {
+                        _acceptedPaths[accepted.Key] = accepted.Value;
+                    }
+                }
+
+                private sealed class AcceptedPath
+                {
+                    public AcceptedPath(Node node, AcceptedPath? parent, int index)
+                    {
+                        Node = node;
+                        Parent = parent;
+                        Index = index;
+                        Depth = parent == null ? 0 : parent.Depth + 1;
+                    }
+
+                    public Node Node { get; }
+                    public AcceptedPath? Parent { get; }
+                    public int Index { get; }
+                    public int Depth { get; }
+
+                    public static int Compare(AcceptedPath left, AcceptedPath right)
+                    {
+                        int depth = left.Depth.CompareTo(right.Depth);
+                        if (depth != 0)
+                        {
+                            return depth;
+                        }
+
+                        Stack<int> leftIndices = new();
+                        Stack<int> rightIndices = new();
+                        while (left.Parent != null && right.Parent != null)
+                        {
+                            leftIndices.Push(left.Index);
+                            rightIndices.Push(right.Index);
+                            left = left.Parent;
+                            right = right.Parent;
+                        }
+                        while (leftIndices.Count > 0)
+                        {
+                            int comparison = leftIndices.Pop().CompareTo(rightIndices.Pop());
+                            if (comparison != 0)
+                            {
+                                return comparison;
+                            }
+                        }
+                        return 0;
+                    }
+                }
 
                 /// <summary>
                 /// Represents the positions in the tree that have the same entry and the same dispositions in their subtrees.
@@ -2300,10 +3051,8 @@ namespace NuGet.Commands
                             }
                         }
 
-                        // A centrally managed version above a range without a lower bound is an upgrade outside of the range, which is reported as NU1608 instead
                         if (downgradedTo is (int toPathIndex, int toChildIndex)
-                            && IsAcceptedChild(path[toPathIndex].Entry, toChildIndex)
-                            && (leafRange.HasLowerBound || toChildIndex < path[toPathIndex].Entry.Children.Length))
+                            && IsAcceptedChild(path[toPathIndex].Entry, toChildIndex))
                         {
                             AddDowngrade(leaf, leafIndex, toPathIndex, toChildIndex);
                         }

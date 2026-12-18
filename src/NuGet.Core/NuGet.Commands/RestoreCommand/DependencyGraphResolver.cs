@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -71,11 +72,6 @@ namespace NuGet.Commands
         private readonly LibraryDependency _rootProjectLibraryDependency;
 
         /// <summary>
-        /// A provider that returns project dependencies the way the legacy resolver sees them, which includes the central package versions of projects that use transitive pinning.
-        /// </summary>
-        private readonly IDependencyProvider _legacyProjectProvider;
-
-        /// <summary>
         /// The names of the projects that use central package management with transitive pinning.
         /// </summary>
         private readonly HashSet<string> _centralTransitivePinningProjects;
@@ -86,14 +82,12 @@ namespace NuGet.Commands
         /// <param name="logger">A <see cref="RestoreCollectorLogger" /> to use for logging.</param>
         /// <param name="restoreRequest">The <see cref="RestoreRequest" /> for the restore.</param>
         /// <param name="telemetryActivity">A <see cref="TelemetryActivity" /> instance to use for logging telemetry.</param>
-        /// <param name="legacyProjectProvider">A provider that returns project dependencies the way the legacy resolver sees them.</param>
         /// <param name="centralTransitivePinningProjects">The names of the projects that use central package management with transitive pinning.</param>
-        public DependencyGraphResolver(RestoreCollectorLogger logger, RestoreRequest restoreRequest, TelemetryActivity telemetryActivity, IDependencyProvider legacyProjectProvider, HashSet<string> centralTransitivePinningProjects)
+        public DependencyGraphResolver(RestoreCollectorLogger logger, RestoreRequest restoreRequest, TelemetryActivity telemetryActivity, HashSet<string> centralTransitivePinningProjects)
         {
             _logger = logger;
             _request = restoreRequest;
             _telemetryActivity = telemetryActivity;
-            _legacyProjectProvider = legacyProjectProvider;
             _centralTransitivePinningProjects = centralTransitivePinningProjects;
 
             _rootProjectLibraryDependency = new LibraryDependency(
@@ -367,11 +361,6 @@ namespace NuGet.Commands
                 {
                     LibraryDependency childLibraryDependency = resolvedDependencyGraphItem.Item.Data.Dependencies[i];
 
-                    if (childLibraryDependency.LibraryRange.VersionRange == null)
-                    {
-                        continue;
-                    }
-
                     if (StringComparer.OrdinalIgnoreCase.Equals(childLibraryDependency.Name, resolvedDependencyGraphItem.Item.Key.Name) || StringComparer.OrdinalIgnoreCase.Equals(childLibraryDependency.Name, rootGraphNode.Key.Name))
                     {
                         // A cycle exists since the current child dependency has the same name as its parent or as the root node, which is reported by the analyzer
@@ -383,6 +372,11 @@ namespace NuGet.Commands
                     if (!resolvedDependencyGraphItems.TryGetValue(childLibraryDependencyIndex, out ResolvedDependencyGraphItem? childResolvedDependencyGraphItem))
                     {
                         // If there was no dependency in the resolved graph with the same name as this child dependency, it can be skipped and left out of the final graph
+                        continue;
+                    }
+
+                    if (childLibraryDependency.LibraryRange.VersionRange == null && !childResolvedDependencyGraphItem.IsCentrallyPinnedTransitivePackage)
+                    {
                         continue;
                     }
 
@@ -445,7 +439,7 @@ namespace NuGet.Commands
             } // End of walking all declared dependencies for cycles, downgrades, and conflicts
 
             // Analyze the declared dependencies for cycles, version conflicts, and downgrades, which can find items that are not in the resolved graph so it must happen before getting the packages to install
-            (AnalyzeResult<RemoteResolveResult> analyzeResult, GraphNode<RemoteResolveResult>? legacyTree, Dictionary<string, LibraryIncludeFlags>? centralTransitiveSuppressions) = await DependencyGraphAnalyzer.AnalyzeAsync(
+            (AnalyzeResult<RemoteResolveResult> analyzeResult, Dictionary<string, LibraryIncludeFlags>? centralTransitiveSuppressions, GraphNode<RemoteResolveResult>? includeFlagRoot, SharedGraph? sharedGraph) = await DependencyGraphAnalyzer.AnalyzeAsync(
                 projectResolvedDependencyGraphItem.Item,
                 projectResolvedDependencyGraphItem.LibraryDependency.LibraryRange,
                 flattenedGraphItems,
@@ -462,16 +456,25 @@ namespace NuGet.Commands
 
             string? runtimeIdentifier = string.IsNullOrWhiteSpace(frameworkRuntimeDefinition.RuntimeIdentifier) ? null : frameworkRuntimeDefinition.RuntimeIdentifier;
 
-            if (legacyTree != null)
+            if (sharedGraph != null)
             {
-                // The legacy resolver gives up when it can't accept or reject every item, reporting the items that are left as conflicts and keeping them all in the graph, and it
-                // keeps every item of a name that has the highest version
-                RestoreTargetGraph legacyRestoreTargetGraph = RestoreTargetGraph.Create(runtimeGraph, new[] { legacyTree }, context, frameworkRuntimeDefinition.TargetAlias, frameworkRuntimeDefinition.Framework, runtimeIdentifier);
-
-                UseLegacyProjectDependencies(legacyRestoreTargetGraph.Flattened, frameworkRuntimeDefinition, runtimeGraph, projectRestoreMetadata, projectTargetFramework);
-
-                // Like the legacy resolver, the restore fails if the graph has conflicts or unresolved items, which ResolutionSucceeded determines for every graph after they are created
-                return (true, legacyRestoreTargetGraph);
+                UseCentralProjectDependencies(sharedGraph.Flattened, frameworkRuntimeDefinition, runtimeGraph, projectRestoreMetadata, projectTargetFramework, context);
+                RestoreTargetGraph sharedRestoreTargetGraph = new(
+                    sharedGraph.Conflicts,
+                    frameworkRuntimeDefinition.TargetAlias,
+                    frameworkRuntimeDefinition.Framework,
+                    runtimeIdentifier,
+                    runtimeGraph,
+                    new[] { sharedGraph.Root },
+                    sharedGraph.Install,
+                    sharedGraph.Flattened,
+                    sharedGraph.Unresolved,
+                    analyzeResult,
+                    sharedGraph.ResolvedDependencies)
+                {
+                    IncludeFlagRoot = includeFlagRoot,
+                };
+                return (true, sharedRestoreTargetGraph);
             }
 
             // If central transitive pinning is enabled, we need to add all of its parent nodes.  This has to happen at the end after all of the nodes in graph have been created,
@@ -501,7 +504,7 @@ namespace NuGet.Commands
             // Unresolved items are selected for the analyzer, but like the legacy resolver they are not part of the flattened graph
             flattenedGraphItems.RemoveWhere(static item => item.Key.Type == LibraryType.Unresolved);
 
-            UseLegacyProjectDependencies(flattenedGraphItems, frameworkRuntimeDefinition, runtimeGraph, projectRestoreMetadata, projectTargetFramework);
+            UseCentralProjectDependencies(flattenedGraphItems, frameworkRuntimeDefinition, runtimeGraph, projectRestoreMetadata, projectTargetFramework, context);
 
             // Get the list of packages to install
             HashSet<RemoteMatch> packagesToInstall = await context.GetUnresolvedRemoteMatchesAsync();
@@ -521,6 +524,7 @@ namespace NuGet.Commands
                 resolvedDependencies: resolvedPackages)
             {
                 CentralTransitiveSuppressions = centralTransitiveSuppressions,
+                IncludeFlagRoot = includeFlagRoot,
             };
 
             return (unresolvedPackages.Count == 0, restoreTargetGraph);
@@ -531,22 +535,59 @@ namespace NuGet.Commands
         /// which include the central package versions that the project does not reference.  The legacy resolver doesn't walk these dependencies of a referenced project, but they are checked
         /// for versions above their upper bound (NU1608).
         /// </summary>
-        private void UseLegacyProjectDependencies(
+        private void UseCentralProjectDependencies(
             ISet<GraphItem<RemoteResolveResult>> flattenedGraphItems,
             FrameworkRuntimeDefinition frameworkRuntimeDefinition,
             RuntimeGraph? runtimeGraph,
             ProjectRestoreMetadata projectRestoreMetadata,
-            TargetFrameworkInformation projectTargetFramework)
+            TargetFrameworkInformation projectTargetFramework,
+            RemoteWalkContext context)
         {
             List<GraphItem<RemoteResolveResult>> projects = flattenedGraphItems.Where(item => item.Key.Type == LibraryType.Project && _centralTransitivePinningProjects.Contains(item.Key.Name)).ToList();
 
             foreach (GraphItem<RemoteResolveResult> project in projects)
             {
                 LibraryRange projectRange = new(project.Key.Name, new VersionRange(project.Key.Version), LibraryDependencyTarget.Project | LibraryDependencyTarget.ExternalProject);
-                Library library = _legacyProjectProvider.GetLibrary(
-                    projectRange,
-                    frameworkRuntimeDefinition.Framework,
-                    frameworkRuntimeDefinition.TargetAlias)!;
+                Library? library = null;
+                foreach (IDependencyProvider provider in context.ProjectLibraryProviders)
+                {
+                    if (provider.SupportsType(LibraryDependencyTarget.Project | LibraryDependencyTarget.ExternalProject))
+                    {
+                        library = provider.GetLibrary(projectRange, frameworkRuntimeDefinition.Framework, frameworkRuntimeDefinition.TargetAlias);
+                        if (library != null)
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                if (library == null)
+                {
+                    continue;
+                }
+
+                List<LibraryDependency> dependencies = library.Dependencies.ToList();
+                HashSet<string> dependencyNames = new(dependencies.Select(dependency => dependency.Name), StringComparer.OrdinalIgnoreCase);
+
+                if (library.Items.TryGetValue(KnownLibraryProperties.TargetFrameworkInformation, out object? targetFrameworkObject)
+                    && targetFrameworkObject is TargetFrameworkInformation targetFrameworkInformation)
+                {
+                    foreach (CentralPackageVersion centralPackageVersion in targetFrameworkInformation.CentralPackageVersions.Values)
+                    {
+                        if (dependencyNames.Add(centralPackageVersion.Name))
+                        {
+                            dependencies.Add(new LibraryDependency()
+                            {
+                                LibraryRange = new LibraryRange(
+                                    centralPackageVersion.Name,
+                                    centralPackageVersion.VersionRange,
+                                    LibraryDependencyTarget.Package),
+                                VersionCentrallyManaged = true,
+                                ReferenceType = LibraryDependencyReferenceType.None,
+                            });
+                        }
+                    }
+                }
 
                 HashSet<LibraryDependency>? runtimeDependencies = null;
                 if (runtimeGraph != null && !string.IsNullOrWhiteSpace(frameworkRuntimeDefinition.RuntimeIdentifier))
@@ -558,7 +599,7 @@ namespace NuGet.Commands
                 {
                     Data = new RemoteResolveResult()
                     {
-                        Dependencies = library.Dependencies.ToList(),
+                        Dependencies = dependencies,
                         Match = project.Data.Match
                     },
                 };
@@ -878,6 +919,43 @@ namespace NuGet.Commands
                 token.ThrowIfCancellationRequested();
                 DependencyGraphItem currentDependencyGraphItem = dependencyGraphItemQueue.Dequeue();
 
+                if (currentDependencyGraphItem.EvaluateCentralPin)
+                {
+                    if (alternatePaths.RequeueIfEclipsed(currentDependencyGraphItem, dependencyGraphItemQueue, evictions, itemsByRangeIndex, ref totalQueuedItemCount))
+                    {
+                        continue;
+                    }
+
+                    LibraryDependency pinnedDependency = new(currentDependencyGraphItem.LibraryDependency)
+                    {
+                        LibraryRange = new LibraryRange(currentDependencyGraphItem.LibraryDependency.LibraryRange)
+                        {
+                            VersionRange = pinnedPackageVersions![currentDependencyGraphItem.LibraryDependencyIndex],
+                            TypeConstraint = LibraryDependencyTarget.Package,
+                        },
+                    };
+                    HashSet<LibraryDependency>? pinnedRuntimeDependencies = null;
+                    EvaluateRuntimeDependencies(ref pinnedDependency, runtimeGraph, pair.RuntimeIdentifier, ref pinnedRuntimeDependencies);
+                    currentDependencyGraphItem = new DependencyGraphItem
+                    {
+                        LibraryDependency = pinnedDependency,
+                        LibraryDependencyIndex = currentDependencyGraphItem.LibraryDependencyIndex,
+                        LibraryRangeIndex = _indexingTable.Index(pinnedDependency.LibraryRange),
+                        Parent = currentDependencyGraphItem.Parent,
+                        Path = _rootedDependencyPath,
+                        Suppressions = new Dictionary<LibraryDependencyIndex, LibraryDependencyTarget>(),
+                        IsCentrallyPinnedTransitivePackage = true,
+                        RuntimeDependencies = pinnedRuntimeDependencies,
+                        FindLibraryTask = ResolverUtility.FindLibraryCachedAsync(
+                            pinnedDependency.LibraryRange,
+                            pair.Framework,
+                            runtimeIdentifier: findRuntimeIdentifier,
+                            pair.TargetAlias,
+                            context,
+                            token),
+                    };
+                }
+
                 // Determine if what is being processed is the root project itself which has different rules vs a transitive dependency
                 bool isRootProject = currentDependencyGraphItem.LibraryDependencyIndex == LibraryDependencyIndex.Project;
 
@@ -1180,6 +1258,10 @@ namespace NuGet.Commands
                     LibraryRangeIndex childLibraryRangeIndex = chosenResolvedItem.GetRangeIndexForDependencyAt(i);
                     bool isPackage = childDependency.LibraryRange.TypeConstraintAllows(LibraryDependencyTarget.Package);
                     bool isRootPackageReference = (currentDependencyGraphItem.LibraryDependencyIndex == LibraryDependencyIndex.Project) && isPackage;
+                    bool isCentrallyPinnedTransitiveDependency = isCentralPackageTransitivePinningEnabled
+                        && isPackage
+                        && pinnedPackageVersions!.ContainsKey(childLibraryDependencyIndex);
+                    bool evaluateCentralPin = isCentrallyPinnedTransitiveDependency && !isRootPackageReference;
 
                     // Skip this dependency if:
                     // 1. the VersionRange is null
@@ -1187,7 +1269,7 @@ namespace NuGet.Commands
                     //    since it is promoted to the project, so none of its dependencies are skipped this way.  For a cycle, only its own declaration is considered, since the
                     //    ancestors that declare it are only found on the alternate path.
                     // 3. This child is not a direct package reference and there is already a direct package reference to it that allows the same type, since a package-only reference does not eclipse a project
-                    if (childDependency.LibraryRange.VersionRange == null
+                    if ((childDependency.LibraryRange.VersionRange == null && !evaluateCentralPin)
                         || (cyclePosition < 0
                             ? IsSuppressedBy(suppressions!, childLibraryDependencyIndex, childDependency.LibraryRange.TypeConstraint)
                             : childDependency.SuppressParent == LibraryIncludeFlags.All)
@@ -1202,6 +1284,7 @@ namespace NuGet.Commands
                     // this path in case it changes how they are resolved.  A path where an ancestor declares this dependency is eclipsed, so it is queued and handled like any other
                     // eclipsed item, which is queued again along the alternate paths of the items below that ancestor.
                     if (cyclePosition < 0
+                        && !evaluateCentralPin
                         && resolvedDependencyGraphItems.TryGetValue(childLibraryDependencyIndex, out ResolvedDependencyGraphItem? childResolvedDependencyGraphItem)
                         && childResolvedDependencyGraphItem.LibraryRangeIndex == childLibraryRangeIndex
                         && childResolvedDependencyGraphItem.LibraryDependency.LibraryRange.TypeConstraint == childDependency.LibraryRange.TypeConstraint
@@ -1216,30 +1299,10 @@ namespace NuGet.Commands
                         continue;
                     }
 
-                    VersionRange? pinnedVersionRange = null;
-
-                    // Determine if the package is transitively pinned
-                    bool isCentrallyPinnedTransitiveDependency = isCentralPackageTransitivePinningEnabled
-                        && isPackage
-                        && pinnedPackageVersions!.TryGetValue(childLibraryDependencyIndex, out pinnedVersionRange);
-
-                    if (isCentrallyPinnedTransitiveDependency && !isRootPackageReference)
-                    {
-                        // If central transitive pinning is enabled the LibraryDependency must be recreated as not to mutate the in-memory copy.  Like the legacy resolver, the pinned
-                        // dependency is the central package version, so it only allows a package even if the dependency it replaces would also allow a project.
-                        childDependency = new LibraryDependency(childDependency)
-                        {
-                            LibraryRange = new LibraryRange(childDependency.LibraryRange) { VersionRange = pinnedVersionRange, TypeConstraint = LibraryDependencyTarget.Package },
-                        };
-
-                        // Since the version range could have changed, we must also update the LibraryRangeIndex
-                        childLibraryRangeIndex = _indexingTable.Index(childDependency.LibraryRange);
-                    }
-
                     HashSet<LibraryDependency>? runtimeDependencies = default;
 
                     // Like legacy, runtime redirects apply to the pinned range, not before pinning.
-                    if (EvaluateRuntimeDependencies(ref childDependency, runtimeGraph, pair.RuntimeIdentifier, ref runtimeDependencies))
+                    if (!evaluateCentralPin && EvaluateRuntimeDependencies(ref childDependency, runtimeGraph, pair.RuntimeIdentifier, ref runtimeDependencies))
                     {
                         childLibraryRangeIndex = _indexingTable.Index(childDependency.LibraryRange);
                         chosenResolvedItem.SetRangeIndexForDependencyAt(i, childLibraryRangeIndex);
@@ -1251,13 +1314,14 @@ namespace NuGet.Commands
                         LibraryDependency = childDependency,
                         LibraryDependencyIndex = childLibraryDependencyIndex,
                         LibraryRangeIndex = childLibraryRangeIndex,
-                        Path = cyclePosition < 0 && (isCentrallyPinnedTransitiveDependency || isRootPackageReference) ? _rootedDependencyPath : childPath ??= DependencyGraphItemIndexer.CreatePathToRef(currentDependencyGraphItem.Path, currentDependencyGraphItem.LibraryRangeIndex),
+                        Path = cyclePosition < 0 && isRootPackageReference ? _rootedDependencyPath : childPath ??= DependencyGraphItemIndexer.CreatePathToRef(currentDependencyGraphItem.Path, currentDependencyGraphItem.LibraryRangeIndex),
                         Parent = currentDependencyGraphItem.LibraryRangeIndex,
-                        Suppressions = isCentrallyPinnedTransitiveDependency && !isRootPackageReference ? new Dictionary<LibraryDependencyIndex, LibraryDependencyTarget>() : suppressions,
+                        Suppressions = suppressions,
                         IsRootPackageReference = isRootPackageReference,
-                        IsCentrallyPinnedTransitivePackage = isCentrallyPinnedTransitiveDependency,
+                        IsCentrallyPinnedTransitivePackage = isCentrallyPinnedTransitiveDependency && isRootPackageReference,
+                        EvaluateCentralPin = evaluateCentralPin,
                         RuntimeDependencies = runtimeDependencies,
-                        FindLibraryTask = cyclePosition < 0
+                        FindLibraryTask = cyclePosition < 0 && !evaluateCentralPin
                             ? ResolverUtility.FindLibraryCachedAsync(
                                 childDependency.LibraryRange,
                                 pair.Framework,

@@ -33,6 +33,11 @@ namespace NuGet.Commands
             public bool IsCentrallyPinnedTransitivePackage { get; init; }
 
             /// <summary>
+            /// Gets or initializes whether a central pin must be evaluated against this item's path before resolving it.
+            /// </summary>
+            public bool EvaluateCentralPin { get; init; }
+
+            /// <summary>
             /// Gets or initializes a value indicating whether or not this dependency graph item is a direct package reference from the root project.
             /// </summary>
             public bool IsRootPackageReference { get; init; }
