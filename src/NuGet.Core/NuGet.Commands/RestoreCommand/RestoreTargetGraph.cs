@@ -63,6 +63,10 @@ namespace NuGet.Commands
 
         public ISet<ResolvedDependencyKey> ResolvedDependencies { get; }
 
+        internal IReadOnlyDictionary<string, LibraryIncludeFlags> CentralTransitiveSuppressions { get; set; }
+
+        internal GraphNode<RemoteResolveResult> IncludeFlagRoot { get; set; }
+
         internal RestoreTargetGraph(IEnumerable<ResolverConflict> conflicts,
                                    string targetAlias,
                                    NuGetFramework framework,
@@ -115,21 +119,25 @@ namespace NuGet.Commands
             RemoteWalkContext context,
             string targetAlias,
             NuGetFramework framework,
-            string runtimeIdentifier)
+            string runtimeIdentifier,
+            AnalyzeResult<RemoteResolveResult> analysisOverride = null)
         {
             var install = new HashSet<RemoteMatch>();
             var flattened = new HashSet<GraphItem<RemoteResolveResult>>();
             var unresolved = new HashSet<LibraryRange>();
 
             var conflicts = new Dictionary<string, HashSet<ResolverRequest>>();
-            var analyzeResult = new AnalyzeResult<RemoteResolveResult>();
+            var analyzeResult = analysisOverride ?? new AnalyzeResult<RemoteResolveResult>();
             var resolvedDependencies = new HashSet<ResolvedDependencyKey>();
 
             foreach (var graph in graphs)
             {
                 var result = graph.Analyze();
 
-                analyzeResult.Combine(result);
+                if (analysisOverride == null)
+                {
+                    analyzeResult.Combine(result);
+                }
             }
 
             graphs.ForEach(node =>

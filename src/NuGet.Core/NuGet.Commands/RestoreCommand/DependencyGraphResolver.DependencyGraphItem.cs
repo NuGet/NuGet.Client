@@ -22,14 +22,20 @@ namespace NuGet.Commands
         public class DependencyGraphItem
         {
             /// <summary>
-            /// Gets or initializes a <see cref="Task{TResult}" /> that returns a <see cref="GraphItem{TItem}" /> containing a <see cref="RemoteResolveResult" /> that represents the resolved graph item after looking it up in the configured feeds.
+            /// Gets or initializes a <see cref="Task{TResult}" /> that returns a <see cref="GraphItem{TItem}" /> containing a <see cref="RemoteResolveResult" /> that represents the resolved graph item after looking it up in the configured feeds,
+            /// or <see langword="null" /> for an item that is a cycle on its path, which is only looked up when it is queued again under an alternate path.
             /// </summary>
-            public required Task<GraphItem<RemoteResolveResult>> FindLibraryTask { get; init; }
+            public required Task<GraphItem<RemoteResolveResult>>? FindLibraryTask { get; init; }
 
             /// <summary>
             /// Gets or initializes a value indicating whether or not this dependency graph item is a transitively pinned dependency.
             /// </summary>
             public bool IsCentrallyPinnedTransitivePackage { get; init; }
+
+            /// <summary>
+            /// Gets or initializes whether a central pin must be evaluated against this item's path before resolving it.
+            /// </summary>
+            public bool EvaluateCentralPin { get; init; }
 
             /// <summary>
             /// Gets or initializes a value indicating whether or not this dependency graph item is a direct package reference from the root project.
@@ -67,37 +73,51 @@ namespace NuGet.Commands
             public HashSet<LibraryDependency>? RuntimeDependencies { get; init; }
 
             /// <summary>
-            /// Gets or initializes a <see cref="HashSet{T}" /> containing <see cref="LibraryDependencyIndex" /> values representing any libraries that should be suppressed under this dependency graph item.
+            /// Gets or initializes a <see cref="Dictionary{TKey, TValue}" /> of the <see cref="LibraryDependencyIndex" /> values representing any libraries that should be suppressed under this
+            /// dependency graph item, along with the combined type constraints of the declarations that suppress them.
             /// </summary>
-            public HashSet<LibraryDependencyIndex>? Suppressions { get; init; }
+            public Dictionary<LibraryDependencyIndex, LibraryDependencyTarget>? Suppressions { get; init; }
 
             /// <summary>
             /// Gets the <see cref="GraphItem{TItem}" /> with the <see cref="RemoteResolveResult" /> of this dependency graph item from calling the delegate specified in <see cref="FindLibraryTask" />.
             /// </summary>
             /// <param name="projectRestoreMetadata">The <see cref="ProjectRestoreMetadata" /> of the current restore.</param>
-            /// <param name="packagesToPrune">An optional <see cref="IReadOnlyDictionary{TKey, TValue}" /> containing any packages to prune from the defined dependencies.</param>
+            /// <param name="packagesToPrune">An <see cref="IReadOnlyDictionary{TKey, TValue}" /> containing any packages to prune from the defined dependencies.</param>
             /// <param name="isRootProject">Indicates whether or not the dependency graph item is the root project.</param>
             /// <param name="logger">An <see cref="ILogger" /> used for logging.</param>
             /// <returns>A <see cref="GraphItem{TItem}" /> with the <see cref="RemoteResolveResult" /> of the result of finding the library.</returns>
             public async Task<GraphItem<RemoteResolveResult>> GetGraphItemAsync(
                 ProjectRestoreMetadata projectRestoreMetadata,
-                IReadOnlyDictionary<string, PrunePackageReference>? packagesToPrune,
+                IReadOnlyDictionary<string, PrunePackageReference> packagesToPrune,
                 bool enablePruningWarnings,
                 bool isRootProject,
                 string targetGraphName,
                 ILogger logger)
             {
                 // Call the task to get the library, this may returned a cached result
-                GraphItem<RemoteResolveResult> item = await FindLibraryTask;
+                GraphItem<RemoteResolveResult> item = await FindLibraryTask!;
 
+                return ApplyDependencyOverrides(item, RuntimeDependencies, projectRestoreMetadata, packagesToPrune, enablePruningWarnings, isRootProject, targetGraphName, logger);
+            }
+
+            internal static GraphItem<RemoteResolveResult> ApplyDependencyOverrides(
+                GraphItem<RemoteResolveResult> item,
+                HashSet<LibraryDependency>? runtimeDependencies,
+                ProjectRestoreMetadata projectRestoreMetadata,
+                IReadOnlyDictionary<string, PrunePackageReference> packagesToPrune,
+                bool enablePruningWarnings,
+                bool isRootProject,
+                string targetGraphName,
+                ILogger logger)
+            {
                 // If there are no runtime dependencies or packages to prune, just return the original result
-                if ((RuntimeDependencies == null || RuntimeDependencies.Count == 0) && (packagesToPrune == null || packagesToPrune.Count == 0))
+                if (runtimeDependencies == null && packagesToPrune.Count == 0)
                 {
                     return item;
                 }
 
                 // Create a new list that is big enough for the existing items plus any runtime dependencies
-                List<LibraryDependency> dependencies = new(capacity: (RuntimeDependencies?.Count ?? 0) + item.Data.Dependencies.Count);
+                List<LibraryDependency> dependencies = new(capacity: (runtimeDependencies?.Count ?? 0) + item.Data.Dependencies.Count);
 
                 // Loop through the defined dependencies, leaving out any pruned packages or runtime packages that replace them
                 for (int i = 0; i < item.Data.Dependencies.Count; i++)
@@ -106,7 +126,7 @@ namespace NuGet.Commands
 
                     // Skip any packages that should be pruned or will be replaced with a runtime dependency
                     if (ShouldPrunePackage(projectRestoreMetadata, packagesToPrune, enablePruningWarnings, dependency, item.Key, isRootProject, targetGraphName, logger)
-                        || RuntimeDependencies?.Contains(dependency) == true)
+                        || runtimeDependencies?.Contains(dependency) == true)
                     {
                         continue;
                     }
@@ -114,10 +134,10 @@ namespace NuGet.Commands
                     dependencies.Add(dependency);
                 }
 
-                if (RuntimeDependencies?.Count > 0)
+                if (runtimeDependencies?.Count > 0)
                 {
                     // Add any runtime dependencies unless they should be pruned
-                    foreach (LibraryDependency runtimeDependency in RuntimeDependencies)
+                    foreach (LibraryDependency runtimeDependency in runtimeDependencies)
                     {
                         if (ShouldPrunePackage(projectRestoreMetadata, packagesToPrune, enablePruningWarnings, runtimeDependency, item.Key, isRootProject, targetGraphName, logger) == true)
                         {
@@ -146,7 +166,7 @@ namespace NuGet.Commands
             /// A package is not pruned if it is a project reference or a direct package reference from the root project.
             /// </remarks>
             /// <param name="projectRestoreMetadata">The <see cref="ProjectRestoreMetadata" /> of the current restore.</param>
-            /// <param name="packagesToPrune">An optional <see cref="IReadOnlyDictionary{TKey, TValue}" /> containing any packages to prune from the defined dependencies.</param>
+            /// <param name="packagesToPrune">An <see cref="IReadOnlyDictionary{TKey, TValue}" /> containing any packages to prune from the defined dependencies.</param>
             /// <param name="dependency">The <see cref="LibraryDependency" /> of the defined dependency.</param>
             /// <param name="parentLibrary">The <see cref="LibraryIdentity" /> of the parent library that defined this dependency.</param>
             /// <param name="isRootProject">Indicates if the parent library is the root project.</param>
@@ -154,7 +174,7 @@ namespace NuGet.Commands
             /// <returns><see langword="true" /> if the package should be pruned, otherwise <see langword="false" />.</returns>
             private static bool ShouldPrunePackage(
                 ProjectRestoreMetadata projectRestoreMetadata,
-                IReadOnlyDictionary<string, PrunePackageReference>? packagesToPrune,
+                IReadOnlyDictionary<string, PrunePackageReference> packagesToPrune,
                 bool enablePruningWarnings,
                 LibraryDependency dependency,
                 LibraryIdentity parentLibrary,
@@ -162,14 +182,14 @@ namespace NuGet.Commands
                 string targetGraphName,
                 ILogger logger)
             {
-                if (packagesToPrune?.TryGetValue(dependency.Name, out PrunePackageReference? packageToPrune) != true
+                if (!packagesToPrune.TryGetValue(dependency.Name, out PrunePackageReference? packageToPrune)
                     || !dependency.LibraryRange!.VersionRange!.Satisfies(packageToPrune!.VersionRange!.MaxVersion!))
                 {
                     // There is either no packages to prune or the package to prune does not match the version range of the dependency
                     return false;
                 }
 
-                bool isPackage = dependency.LibraryRange?.TypeConstraintAllows(LibraryDependencyTarget.Package) == true;
+                bool isPackage = dependency.LibraryRange.TypeConstraintAllows(LibraryDependencyTarget.Package);
 
                 if (!isPackage)
                 {
