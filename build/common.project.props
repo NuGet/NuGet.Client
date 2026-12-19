@@ -11,14 +11,18 @@
     <NETFXTargetFrameworkVersion>v4.7.2</NETFXTargetFrameworkVersion>
     <NETFXTargetFramework>net472</NETFXTargetFramework>
     <NetStandardVersion>netstandard2.0</NetStandardVersion>
-    <NETCoreTargetFramework>net10.0</NETCoreTargetFramework>
-    <NETCoreTargetFramework Condition="'$(DotNetBuildSourceOnly)' == 'true' and '$(DotNetBuildFromVMR)' == 'true'">$(NetCurrent)</NETCoreTargetFramework>
-    <LatestNETCoreTargetFramework>net10.0</LatestNETCoreTargetFramework>
+    <NETCoreTargetFrameworkLTS>net10.0</NETCoreTargetFrameworkLTS>
+    <NETCoreTargetFrameworkLTS Condition="'$(DotNetBuildSourceOnly)' == 'true' and '$(DotNetBuildFromVMR)' == 'true'">$(NetCurrent)</NETCoreTargetFrameworkLTS>
+    <LatestNETCoreTargetFramework>net11.0</LatestNETCoreTargetFramework>
     <LatestNETCoreTargetFramework Condition="'$(DotNetBuildSourceOnly)' == 'true' and '$(DotNetBuildFromVMR)' == 'true'">$(NetCurrent)</LatestNETCoreTargetFramework>
 
-    <!-- Target frameworks for class libraries-->
-    <TargetFrameworksLibrary>$(NETCoreTargetFramework)</TargetFrameworksLibrary>
-    <TargetFrameworksLibrary Condition="'$(DotNetBuildSourceOnly)' == 'true'">$(LatestNETCoreTargetFramework)</TargetFrameworksLibrary>
+    <!-- The NuGet Client SDK targets the lowest LTS version of .NET still in support -->
+    <TargetFrameworksClientSdk>$(NETCoreTargetFrameworkLTS)</TargetFrameworksClientSdk>
+    <TargetFrameworksClientSdk Condition="'$(DotNetBuildSourceOnly)' == 'true'">$(LatestNETCoreTargetFramework)</TargetFrameworksClientSdk>
+    <TargetFrameworksClientSdk Condition="'$(DotNetBuildSourceOnly)' != 'true'">$(NETFXTargetFramework);$(TargetFrameworksClientSdk)</TargetFrameworksClientSdk>
+
+    <!-- Other library projects, that aren't published to nuget.org, target the latest version of .NET -->
+    <TargetFrameworksLibrary>$(LatestNETCoreTargetFramework)</TargetFrameworksLibrary>
     <TargetFrameworksLibrary Condition="'$(DotNetBuildSourceOnly)' != 'true'">$(NETFXTargetFramework);$(TargetFrameworksLibrary)</TargetFrameworksLibrary>
 
     <!-- Target framework for runnable apps -->
