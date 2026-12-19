@@ -48,15 +48,41 @@ namespace NuGet.Common
             Func<T, string> getPath,
             IEnumerable<string> wildcards)
         {
-            var matchedFiles = new HashSet<T>(GetMatches(source, getPath, wildcards));
+            Regex[] filters = wildcards.Select(WildcardToRegex).ToArray();
+            var matchedFiles = new HashSet<T>(source.Where(item => IsAnyMatch(filters, getPath(item))));
+            if (matchedFiles.Count == 0)
+            {
+                return Array.Empty<T>();
+            }
+
             List<T> toRemove = source.Where(matchedFiles.Contains).ToList();
 
-            foreach (T item in toRemove)
+            if (source is List<T> list)
             {
-                source.Remove(item);
+                list.RemoveAll(matchedFiles.Contains);
+            }
+            else
+            {
+                foreach (T item in toRemove)
+                {
+                    source.Remove(item);
+                }
             }
 
             return toRemove;
+        }
+
+        private static bool IsAnyMatch(Regex[] filters, string path)
+        {
+            foreach (Regex filter in filters)
+            {
+                if (filter.IsMatch(path))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         public static string NormalizeWildcardForExcludedFiles(string basePath, string wildcard)
@@ -116,6 +142,21 @@ namespace NuGet.Common
             bool includeEmptyDirectories,
             out string normalizedBasePath)
         {
+            return PerformWildcardSearch(basePath, searchPath, includeEmptyDirectories, out normalizedBasePath, cache: null);
+        }
+
+        /// <param name="basePath">The base path to resolve <paramref name="searchPath"/> from.</param>
+        /// <param name="searchPath">The path or wildcard pattern to search for.</param>
+        /// <param name="includeEmptyDirectories">Whether empty directories matching the pattern are returned.</param>
+        /// <param name="normalizedBasePath">The directory the search enumerated from.</param>
+        /// <param name="cache">Directory listings shared across searches, or <see langword="null"/> to always enumerate.</param>
+        public static IEnumerable<SearchPathResult> PerformWildcardSearch(
+            string basePath,
+            string searchPath,
+            bool includeEmptyDirectories,
+            out string normalizedBasePath,
+            SearchCache? cache)
+        {
             bool searchDirectory = false;
 
             // If the searchPath ends with \ or /, we treat searchPath as a directory,
@@ -130,7 +171,24 @@ namespace NuGet.Common
             normalizedBasePath = GetPathToEnumerateFrom(basePath, searchPath);
 
             // Append the basePath to searchPattern and get the search regex. We need to do this because the search regex is matched from line start.
-            Regex searchRegex = WildcardToRegex(Path.Combine(basePath, searchPath));
+            string fullSearchPath = Path.Combine(basePath, searchPath);
+            bool isLiteral = fullSearchPath.IndexOfAny(WildcardCharacters) == -1;
+            Regex? searchRegex = isLiteral ? null : WildcardToRegex(fullSearchPath);
+
+            bool IsMatch(string path)
+            {
+                if (isLiteral)
+                {
+                    LiteralMatch literalMatch = MatchLiteral(fullSearchPath, path);
+                    if (literalMatch != LiteralMatch.Maybe)
+                    {
+                        return literalMatch == LiteralMatch.Yes;
+                    }
+                }
+
+                searchRegex ??= WildcardToRegex(fullSearchPath);
+                return searchRegex.IsMatch(path);
+            }
 
             // This is a hack to prevent enumerating over the entire directory tree if the only wildcard characters are the ones in the file name. 
             // If the path portion of the search path does not contain any wildcard characters only iterate over the TopDirectory.
@@ -145,28 +203,118 @@ namespace NuGet.Common
             }
 
             // Starting from the base path, enumerate over all files and match it using the wildcard expression provided by the user.
-            // Note: We use Directory.GetFiles() instead of Directory.EnumerateFiles() here to support Mono
-            IEnumerable<SearchPathResult> matchedFiles = from file in Directory.GetFiles(normalizedBasePath, "*.*", searchOption).AsParallel()
-                                                         where searchRegex.IsMatch(file)
-                                                         select new SearchPathResult(file, isFile: true);
+            string[] files = cache != null
+                ? cache.GetFiles(normalizedBasePath, searchOption)
+                : Directory.GetFiles(normalizedBasePath, "*.*", searchOption);
+
+            var results = new List<SearchPathResult>();
+            foreach (string file in files)
+            {
+                if (IsMatch(file))
+                {
+                    results.Add(new SearchPathResult(file, isFile: true));
+                }
+            }
 
             if (!includeEmptyDirectories)
             {
-                return matchedFiles;
+                return results;
             }
 
-            // retrieve empty directories
-            // Note: We use Directory.GetDirectories() instead of Directory.EnumerateDirectories() here to support Mono
-            IEnumerable<SearchPathResult> matchedDirectories = from directory in Directory.GetDirectories(normalizedBasePath, "*.*", searchOption)
-                                                               where searchRegex.IsMatch(directory) && IsEmptyDirectory(directory)
-                                                               select new SearchPathResult(directory, isFile: false);
+            string[] directories = cache != null
+                ? cache.GetDirectories(normalizedBasePath, searchOption)
+                : Directory.GetDirectories(normalizedBasePath, "*.*", searchOption);
 
-            if (searchDirectory && IsEmptyDirectory(normalizedBasePath))
+            // A directory that is the parent of an enumerated entry is known to be non-empty without touching the disk again.
+            HashSet<string>? nonEmptyDirectories = null;
+            foreach (string directory in directories)
             {
-                matchedDirectories = matchedDirectories.Concat(new[] { new SearchPathResult(normalizedBasePath, isFile: false) });
+                if (IsMatch(directory))
+                {
+                    nonEmptyDirectories ??= GetParentDirectories(files, directories);
+                    if (!nonEmptyDirectories.Contains(directory) && IsEmptyDirectory(directory))
+                    {
+                        results.Add(new SearchPathResult(directory, isFile: false));
+                    }
+                }
             }
 
-            return matchedFiles.Concat(matchedDirectories);
+            if (searchDirectory && files.Length == 0 && directories.Length == 0 && IsEmptyDirectory(normalizedBasePath))
+            {
+                results.Add(new SearchPathResult(normalizedBasePath, isFile: false));
+            }
+
+            return results;
+        }
+
+        private static readonly char[] WildcardCharacters = ['*', '?'];
+
+        private enum LiteralMatch
+        {
+            No,
+            Yes,
+            Maybe,
+        }
+
+        /// <summary>
+        /// Decides whether <paramref name="path"/> matches the regex <see cref="WildcardToRegex"/> would build for a
+        /// wildcard-free <paramref name="literal"/>, without building it. Returns <see cref="LiteralMatch.Maybe"/>
+        /// when only the regex can tell (non-ASCII case folding, or '$' matching before a trailing newline).
+        /// </summary>
+        private static LiteralMatch MatchLiteral(string literal, string path)
+        {
+            if (path.Length != literal.Length)
+            {
+                return path.Length == literal.Length + 1 && path[path.Length - 1] == '\n' ? LiteralMatch.Maybe : LiteralMatch.No;
+            }
+
+            bool maybe = false;
+
+            // Paths enumerated from the same directory share their prefix, so mismatches are found sooner from the end.
+            for (int i = path.Length - 1; i >= 0; i--)
+            {
+                char expected = literal[i];
+                char actual = path[i];
+
+                if (expected == '/' && Path.DirectorySeparatorChar == '\\')
+                {
+                    expected = '\\';
+                }
+
+                if (expected == actual)
+                {
+                    continue;
+                }
+
+                if (expected > 0x7F || actual > 0x7F)
+                {
+                    maybe = true;
+                    continue;
+                }
+
+                char folded = (char)(expected | 0x20);
+                if (folded < 'a' || folded > 'z' || folded != (actual | 0x20))
+                {
+                    return LiteralMatch.No;
+                }
+            }
+
+            return maybe ? LiteralMatch.Maybe : LiteralMatch.Yes;
+        }
+
+        private static HashSet<string> GetParentDirectories(string[] files, string[] directories)
+        {
+            var parents = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string entry in files.Concat(directories))
+            {
+                string? parent = Path.GetDirectoryName(entry);
+                if (parent != null)
+                {
+                    parents.Add(parent);
+                }
+            }
+
+            return parents;
         }
 
         internal static string GetPathToEnumerateFrom(string basePath, string searchPath)
@@ -253,6 +401,39 @@ namespace NuGet.Common
             {
                 Path = path;
                 IsFile = isFile;
+            }
+        }
+
+        /// <summary>
+        /// Remembers directory listings so that searches sharing an instance enumerate each directory only once.
+        /// Changes made to the file system after a directory was first enumerated are not observed.
+        /// This type is not thread-safe.
+        /// </summary>
+        public sealed class SearchCache
+        {
+            private readonly Dictionary<(string Path, SearchOption Option), string[]> _files = new();
+            private readonly Dictionary<(string Path, SearchOption Option), string[]> _directories = new();
+
+            internal string[] GetFiles(string path, SearchOption searchOption)
+            {
+                if (!_files.TryGetValue((path, searchOption), out string[]? files))
+                {
+                    files = Directory.GetFiles(path, "*.*", searchOption);
+                    _files[(path, searchOption)] = files;
+                }
+
+                return files;
+            }
+
+            internal string[] GetDirectories(string path, SearchOption searchOption)
+            {
+                if (!_directories.TryGetValue((path, searchOption), out string[]? directories))
+                {
+                    directories = Directory.GetDirectories(path, "*.*", searchOption);
+                    _directories[(path, searchOption)] = directories;
+                }
+
+                return directories;
             }
         }
     }

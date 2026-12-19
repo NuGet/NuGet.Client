@@ -667,6 +667,93 @@ namespace NuGet.Common.Test
             Verify(expectedResults, actualFullPaths);
         }
 
+        [Fact]
+        public void PerformWildcardSearch_WithFileNameInDifferentCase_ReturnsPathCasingFromDisk()
+        {
+            IEnumerable<string> actualFullPaths = PathResolver.PerformWildcardSearch(_fixture.Path, Path.Combine("dir6", "file3.Empty"));
+
+            Verify(GetPlatformSpecificPaths(new[] { "{0}dir6{0}FILE3.EMPTY" }), actualFullPaths);
+        }
+
+        [Fact]
+        public void PerformWildcardSearch_WithNonAsciiFileNameInDifferentCase_ReturnsPathCasingFromDisk()
+        {
+            using TestDirectory directory = TestDirectory.Create();
+            File.WriteAllText(Path.Combine(directory.Path, "ΑΒΓ.txt"), string.Empty);
+            File.WriteAllText(Path.Combine(directory.Path, "ΑΒΔ.txt"), string.Empty);
+
+            IEnumerable<string> actualFullPaths = PathResolver.PerformWildcardSearch(directory.Path, "αβγ.TXT");
+
+            Assert.Equal(new[] { Path.Combine(directory.Path, "ΑΒΓ.txt") }, actualFullPaths);
+        }
+
+        [Theory]
+        [InlineData("file1.txt", false)]
+        [InlineData("dir6/file3.Empty", false)]
+        [InlineData("dir1/*.txt", false)]
+        [InlineData("**/file2.txt", false)]
+        [InlineData("dir1/dir2/", false)]
+        [InlineData("dir*", true)]
+        [InlineData("**/*", true)]
+        public void PerformWildcardSearch_WithSearchCache_ReturnsSameResultsAsWithout(string searchPath, bool includeEmptyDirectories)
+        {
+            var cache = new PathResolver.SearchCache();
+
+            // Searching twice makes the second search read the listings cached by the first one.
+            PathResolver.PerformWildcardSearch(_fixture.Path, searchPath, includeEmptyDirectories, out _, cache).ToList();
+            var cachedResults = PathResolver.PerformWildcardSearch(_fixture.Path, searchPath, includeEmptyDirectories, out string cachedBasePath, cache).ToList();
+            var expectedResults = PathResolver.PerformWildcardSearch(_fixture.Path, searchPath, includeEmptyDirectories, out string expectedBasePath).ToList();
+
+            Assert.Equal(expectedBasePath, cachedBasePath);
+            Assert.Equal(expectedResults.OrderBy(r => r.Path), cachedResults.OrderBy(r => r.Path));
+        }
+
+        [Fact]
+        public void PerformWildcardSearch_WithSearchCache_EnumeratesEachDirectoryOnce()
+        {
+            using TestDirectory directory = TestDirectory.Create();
+            File.WriteAllText(Path.Combine(directory.Path, "a.txt"), string.Empty);
+            var cache = new PathResolver.SearchCache();
+
+            Assert.Single(PathResolver.PerformWildcardSearch(directory.Path, "*.txt", includeEmptyDirectories: false, out _, cache));
+
+            File.WriteAllText(Path.Combine(directory.Path, "b.txt"), string.Empty);
+
+            Assert.Single(PathResolver.PerformWildcardSearch(directory.Path, "*.txt", includeEmptyDirectories: false, out _, cache));
+            Assert.Equal(2, PathResolver.PerformWildcardSearch(directory.Path, "*.txt", includeEmptyDirectories: false, out _, new PathResolver.SearchCache()).Count());
+        }
+
+        [Fact]
+        public void PerformWildcardSearch_WithGlobstarAndEmptyDirectories_ReturnsOnlyEmptyDirectories()
+        {
+            IEnumerable<PathResolver.SearchPathResult> actualResults = PathResolver.PerformWildcardSearch(
+                _fixture.Path,
+                "**/*",
+                includeEmptyDirectories: true,
+                normalizedBasePath: out _);
+
+            PathResolver.SearchPathResult directory = Assert.Single(actualResults, result => !result.IsFile);
+            Assert.Equal($"{Path.DirectorySeparatorChar}dir5", directory.Path.Substring(_fixture.Path.Length));
+        }
+
+        [Fact]
+        public void FilterPackageFiles_WithMultipleWildcards_RemovesMatchesOfAnyWildcard()
+        {
+            string[] paths = GetPlatformSpecificPaths(new[] { "a.txt", "b.cs", "c{0}d.txt", "c{0}e.dll", "f.dll" }).ToArray();
+            IEnumerable<string> wildcards = GetPlatformSpecificPaths(new[] { "**{0}*.txt", "c{0}*" });
+            IEnumerable<string> expectedResults = GetPlatformSpecificPaths(new[] { "b.cs", "f.dll" });
+
+            var list = new List<string>(paths);
+            var collection = new System.Collections.ObjectModel.Collection<string>(paths.ToList());
+
+            IEnumerable<string> removedFromList = PathResolver.GetFilteredPackageFiles(list, path => path, wildcards);
+            PathResolver.FilterPackageFiles(collection, path => path, wildcards);
+
+            Assert.Equal(expectedResults, list);
+            Assert.Equal(expectedResults, collection);
+            Assert.Equal(paths.Except(expectedResults), removedFromList);
+        }
+
         private void Verify(IEnumerable<string> expectedRelativePaths, IEnumerable<string> actualFullPaths)
         {
             IEnumerable<string> actualRelativePaths = actualFullPaths.Select(fullPath => fullPath.Substring(_fixture.Path.Length));
