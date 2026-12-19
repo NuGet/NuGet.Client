@@ -19,5 +19,11 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Update
         public required LogLevel LogLevel { get; init; }
 
         public required bool Vulnerable { get; init; }
+
+        /// <summary>
+        /// Whether packages that the preview restore reports as downgraded are also updated, to the versions required
+        /// by their dependents.
+        /// </summary>
+        public bool UpdateDependencies { get; init; }
     }
 }

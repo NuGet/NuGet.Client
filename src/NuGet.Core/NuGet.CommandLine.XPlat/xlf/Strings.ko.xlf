@@ -983,6 +983,11 @@ For more information, visit https://docs.nuget.org/docs/reference/command-line-r
         <target state="translated">프로젝트, 솔루션 파일, 파일 기반 앱 또는 프로젝트 디렉터리의 경로입니다.</target>
         <note />
       </trans-unit>
+      <trans-unit id="PackageUpdateCommand_UpdateDependenciesOptionDescription">
+        <source>Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</source>
+        <target state="new">Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="PackageUpdateCommand_VulnerableOptionDescription">
         <source>Upgrade packages with known vulnerabilities.</source>
         <target state="translated">알려진 취약점이 있는 패키지를 업그레이드하세요.</target>
@@ -1013,6 +1018,11 @@ For more information, visit https://docs.nuget.org/docs/reference/command-line-r
         <target state="translated">NuGetAuditMode가 direct로 설정되어 있어, 알려진 취약점이 있는 전이적 패키지는 업데이트되지 않습니다. 자세한 내용은 https://aka.ms/nuget/audit를 참조하세요.</target>
         <note>{Locked="NuGetAuditMode"}</note>
       </trans-unit>
+      <trans-unit id="PackageUpdate_DowngradedPackagesAwaitingCooldown">
+        <source>Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</source>
+        <target state="new">Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</target>
+        <note>{0}: Comma-separated package IDs</note>
+      </trans-unit>
       <trans-unit id="PackageUpdate_FinalSummary">
         <source>Updated {0} packages in {1} scanned packages.</source>
         <target state="translated">{1} 검사된 패키지에서 {0} 패키지가 업데이트되었습니다.</target>
@@ -1028,6 +1038,12 @@ For more information, visit https://docs.nuget.org/docs/reference/command-line-r
         <source>Loading Project(s).</source>
         <target state="translated">프로젝트를 로드하는 중입니다.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="PackageUpdate_NoVersionForDowngradedPackage">
+        <source>Unable to update downgraded package {0} because no eligible version {1} or higher was found.</source>
+        <target state="new">Unable to update downgraded package {0} because no eligible version {1} or higher was found.</target>
+        <note>{0}: package id
+{1}: the version that dependents of the package require</note>
       </trans-unit>
       <trans-unit id="PackageUpdate_NoVulnerablePackages">
         <source>No upgradable packages have known vulnerabilities.</source>
@@ -1060,6 +1076,16 @@ For more information, visit https://docs.nuget.org/docs/reference/command-line-r
         <note>{0}: package id
 {1}: existing version
 {2}: new version</note>
+      </trans-unit>
+      <trans-unit id="PackageUpdate_UpdatingDowngradedPackages">
+        <source>The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</source>
+        <target state="new">The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</target>
+        <note>{0}: Number of downgraded packages being updated</note>
+      </trans-unit>
+      <trans-unit id="PackageUpdate_UpdatingDowngradedPackagesInProject">
+        <source>Updating downgraded packages in {0}.</source>
+        <target state="new">Updating downgraded packages in {0}.</target>
+        <note>{0}: the project or solution that is being updated</note>
       </trans-unit>
       <trans-unit id="PackageUpdate_UpdatingOutdatedPackages">
         <source>Updating outdated packages in {0}.</source>
@@ -1484,12 +1510,6 @@ The search is a case-insensitive string comparison using the supplied value, whi
         <source>The name of the existing trusted signer to remove.</source>
         <target state="translated">제거할 기존 신뢰할 수 있는 서명자의 이름입니다.</target>
         <note />
-      </trans-unit>
-      <trans-unit id="Unsupported_UpdatePackageWithDifferentPerTfmVersions">
-        <source>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</source>
-        <target state="translated">패키지 {0}은(는) 서로 다른 대상 프레임워크에 대한 패키지의 다른 버전을 참조합니다. 이는 이 명령에서 지원되지 않습니다. 프로젝트 파일을 직접 편집하세요. ({1})</target>
-        <note>0 - The package id
-1 - The project path</note>
       </trans-unit>
       <trans-unit id="Unsupported_UpdatingMoreThanOneProject">
         <source>Unsupported: Updating more than one project is not yet supported</source>
