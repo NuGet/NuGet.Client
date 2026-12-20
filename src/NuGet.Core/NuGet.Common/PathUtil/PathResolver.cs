@@ -405,8 +405,9 @@ namespace NuGet.Common
         }
 
         /// <summary>
-        /// Remembers directory listings so that searches sharing an instance enumerate each directory only once.
-        /// Changes made to the file system after a directory was first enumerated are not observed.
+         /// Caches file and directory listings separately for each search root and search option.
+         /// Reusing a cached listing does not observe subsequent file system changes; other listing requests
+         /// and empty-directory checks may still access the current file system state.
         /// This type is not thread-safe.
         /// </summary>
         public sealed class SearchCache
