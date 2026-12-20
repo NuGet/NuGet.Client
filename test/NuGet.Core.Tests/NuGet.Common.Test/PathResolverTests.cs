@@ -679,12 +679,12 @@ namespace NuGet.Common.Test
         public void PerformWildcardSearch_WithNonAsciiFileNameInDifferentCase_ReturnsPathCasingFromDisk()
         {
             using TestDirectory directory = TestDirectory.Create();
-            File.WriteAllText(Path.Combine(directory.Path, "ΑΒΓ.txt"), string.Empty);
-            File.WriteAllText(Path.Combine(directory.Path, "ΑΒΔ.txt"), string.Empty);
+            File.WriteAllText(Path.Combine(directory.Path, "\u0391\u0392\u0393.txt"), string.Empty);
+            File.WriteAllText(Path.Combine(directory.Path, "\u0391\u0392\u0394.txt"), string.Empty);
 
-            IEnumerable<string> actualFullPaths = PathResolver.PerformWildcardSearch(directory.Path, "αβγ.TXT");
+            IEnumerable<string> actualFullPaths = PathResolver.PerformWildcardSearch(directory.Path, "\u03b1\u03b2\u03b3.TXT");
 
-            Assert.Equal(new[] { Path.Combine(directory.Path, "ΑΒΓ.txt") }, actualFullPaths);
+            Assert.Equal(new[] { Path.Combine(directory.Path, "\u0391\u0392\u0393.txt") }, actualFullPaths);
         }
 
         [Theory]
