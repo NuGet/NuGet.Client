@@ -2278,11 +2278,6 @@ namespace NuGet.Commands
                 }
             }
 
-            // Get external project references
-            // If the top level project already exists, update the package spec provided
-            // with the RestoreRequest spec.
-            var updatedExternalProjects = GetProjectReferences(_request);
-
             var projectRestoreRequest = new ProjectRestoreRequest(_request, _request.Project, _request.ExistingLockFile, _logger)
             {
                 ParentId = _operationId
@@ -2296,16 +2291,17 @@ namespace NuGet.Commands
 
             _logger.LogInformation(string.Format(CultureInfo.CurrentCulture, Strings.Log_RestoringPackages, _request.Project.FilePath));
 
+            // Get external project references
+            // If the top level project already exists, update the package spec provided
+            // with the RestoreRequest spec.
+            var updatedExternalProjects = GetProjectReferences(_request);
+
             // Load repositories
             // the external project provider is specific to the current restore project
             context.ProjectLibraryProviders.Add(
                     new PackageSpecReferenceDependencyProvider(updatedExternalProjects, _logger));
 
-            DependencyGraphResolver dependencyGraphResolver = new(
-                _logger,
-                _request,
-                telemetryActivity,
-                GetCentralTransitivePinningProjects(updatedExternalProjects));
+            DependencyGraphResolver dependencyGraphResolver = new(_logger, _request, telemetryActivity);
 
             List<RestoreTargetGraph> graphs = null;
             RuntimeGraph runtimes = null;
@@ -2459,59 +2455,6 @@ namespace NuGet.Commands
                 }
             }
             return false;
-        }
-
-        /// <summary>
-        /// Determines whether a project declares a dependency or a central package version whose name is the name of a project, which the legacy resolver can see as both a package and a project.
-        /// </summary>
-        internal static bool HasPackageOrCentralVersionWithProjectName(List<ExternalProjectReference> externalProjects)
-        {
-            var projectNames = new HashSet<string>(externalProjects.Select(static externalProject => externalProject.ProjectName), StringComparer.OrdinalIgnoreCase);
-
-            foreach (ExternalProjectReference externalProject in externalProjects)
-            {
-                PackageSpec packageSpec = externalProject.PackageSpec;
-
-                if (packageSpec == null)
-                {
-                    continue;
-                }
-
-                foreach (TargetFrameworkInformation targetFramework in packageSpec.TargetFrameworks)
-                {
-                    if (targetFramework.Dependencies.Any(dependency => projectNames.Contains(dependency.Name))
-                        || (packageSpec.RestoreMetadata?.CentralPackageVersionsEnabled == true
-                            && packageSpec.RestoreMetadata.CentralPackageTransitivePinningEnabled
-                            && targetFramework.CentralPackageVersions.Keys.Any(projectNames.Contains)))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Gets the names of the projects that use central package management with transitive pinning, whose central package versions the legacy resolver treats as dependencies.
-        /// </summary>
-        internal static HashSet<string> GetCentralTransitivePinningProjects(List<ExternalProjectReference> externalProjects)
-        {
-            // Like PackageSpecReferenceDependencyProvider, the first project with a name is used
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var centralTransitivePinningProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (ExternalProjectReference externalProject in externalProjects)
-            {
-                if (names.Add(externalProject.ProjectName)
-                    && externalProject.PackageSpec?.RestoreMetadata?.CentralPackageVersionsEnabled == true
-                    && externalProject.PackageSpec.RestoreMetadata.CentralPackageTransitivePinningEnabled)
-                {
-                    centralTransitivePinningProjects.Add(externalProject.ProjectName);
-                }
-            }
-
-            return centralTransitivePinningProjects;
         }
 
         internal static List<ExternalProjectReference> GetProjectReferences(RestoreRequest request)

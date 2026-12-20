@@ -62,24 +62,6 @@ namespace NuGet.Commands.Test
             }
         }
 
-        /// <summary>
-        /// Verifies that the <see cref="DependencyGraphResolver.LibraryRangeComparer" /> does not consider a missing <see cref="LibraryRange" /> or one without a version range equal to anything.
-        /// </summary>
-        [Fact]
-        public void LibraryRangeComparer_MissingRangeOrVersionRange_IsNotEqual()
-        {
-            DependencyGraphResolver.LibraryRangeComparer comparer = DependencyGraphResolver.LibraryRangeComparer.Instance;
-
-            LibraryRange withVersionRange = new LibraryRange("PackageA", new VersionRange(new NuGetVersion(1, 0, 0)), LibraryDependencyTarget.Package);
-            LibraryRange withoutVersionRange = new LibraryRange("PackageA", versionRange: null, LibraryDependencyTarget.Package);
-
-            comparer.Equals(null, withVersionRange).Should().BeFalse();
-            comparer.Equals(withVersionRange, null).Should().BeFalse();
-            comparer.Equals(withoutVersionRange, withVersionRange).Should().BeFalse();
-            comparer.Equals(withVersionRange, withoutVersionRange).Should().BeFalse();
-            comparer.Equals(withVersionRange, withVersionRange).Should().BeTrue();
-        }
-
         public static IEnumerable<object[]> TypeConstraintCombinations()
         {
             LibraryDependencyTarget[] typeConstraints =

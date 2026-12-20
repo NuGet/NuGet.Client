@@ -98,10 +98,7 @@ namespace NuGet.Commands
             }
 
             // Queue all direct references
-            IEnumerable<GraphNode<RemoteResolveResult>> roots = targetGraph.IncludeFlagRoot == null
-                ? targetGraph.Graphs
-                : new[] { targetGraph.IncludeFlagRoot };
-            foreach (var graph in roots)
+            foreach (var graph in targetGraph.Graphs)
             {
                 foreach (var root in graph.InnerNodes.Where(n => !n.Item.IsCentralTransitive))
                 {

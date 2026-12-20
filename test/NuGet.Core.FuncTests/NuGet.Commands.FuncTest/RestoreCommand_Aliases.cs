@@ -547,51 +547,6 @@ namespace NuGet.Commands.FuncTest
             result.Success.Should().BeTrue();
         }
 
-        // Project1 (apple) -> Project2 (package and project)
-        // Project1 (banana) -> Project2 (project)
-        // The legacy resolver can't restore aliases of the same framework, so the new resolver restores a package and a project with the same name.
-        [Fact]
-        public async Task RestoreCommand_WithAliasesOfSameFrameworkAndPackageWithNameOfProject_UsesProject()
-        {
-            using var pathContext = new SimpleTestPathContext();
-            var project1Spec = @"
-            {
-              ""frameworks"": {
-                ""apple"": {
-                    ""framework"": ""net10.0"",
-                    ""targetAlias"": ""apple"",
-                    ""dependencies"": {
-                            ""Project2"": {
-                                ""version"": ""1.0.0"",
-                                ""target"": ""Package"",
-                            }
-                    }
-                },
-                ""banana"": {
-                    ""framework"": ""net10.0"",
-                    ""targetAlias"": ""banana"",
-                    ""dependencies"": {
-                    }
-                }
-              }
-            }";
-            PackageSpec project1 = ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec("Project1", pathContext.SolutionRoot, project1Spec);
-            project1.RestoreMetadata.SdkAnalysisLevel = NuGetVersion.Parse("10.0.300");
-            project1.RestoreMetadata.UsingMicrosoftNETSdk = true;
-            PackageSpec project2 = ProjectTestHelpers.GetPackageSpec("Project2", pathContext.SolutionRoot, framework: "net10.0");
-            project1 = project1.WithTestProjectReference(project2);
-            RestoreCommand.HasPackageOrCentralVersionWithProjectName(
-                [new ExternalProjectReference("Project1", project1, project1.FilePath, ["Project2"]), new ExternalProjectReference("Project2", project2, project2.FilePath, [])])
-                .Should().BeTrue();
-
-            RestoreResult result = await RunRestoreAsync(pathContext, project1, project2);
-
-            result.Success.Should().BeTrue();
-            result.LockFile.LogMessages.Should().BeEmpty();
-            result.LockFile.GetTarget("apple", null).Libraries.Select(l => $"{l.Type}:{l.Name}").Should().Equal("project:Project2");
-            result.LockFile.GetTarget("banana", null).Libraries.Select(l => $"{l.Type}:{l.Name}").Should().Equal("project:Project2");
-        }
-
         private static async Task<RestoreResult> RunSimpleAliasedRestoreWithSDKAnalysisLevelAndSDKVersion(SimpleTestPathContext pathContext, string sdkAnalysisLevel, string sdkVersion)
         {
             // Setup packages

@@ -33,22 +33,26 @@ namespace NuGet.Commands
             /// <param name="item">The <see cref="GraphItem{TItem}" /> with a <see cref="RemoteResolveResult" /> of the resolved library.</param>
             /// <param name="dependencyGraphItem">The <see cref="DependencyGraphItem" /> that is being resolved.</param>
             /// <param name="indexingTable">The <see cref="DependencyGraphItemIndexer" /> to use when indexing dependencies.</param>
+            /// <param name="parents">An optional <see cref="HashSet{T}" /> containing parent <see cref="LibraryRangeIndex" /> values.</param>
             public ResolvedDependencyGraphItem(
                 GraphItem<RemoteResolveResult> item,
                 DependencyGraphItem dependencyGraphItem,
-                DependencyGraphItemIndexer indexingTable)
+                DependencyGraphItemIndexer indexingTable,
+                HashSet<LibraryRangeIndex>? parents = null)
             {
                 Item = item;
 
                 LibraryDependency = dependencyGraphItem.LibraryDependency;
-                LibraryDependencyIndex = dependencyGraphItem.LibraryDependencyIndex;
                 LibraryRangeIndex = dependencyGraphItem.LibraryRangeIndex;
                 Path = dependencyGraphItem.Path;
 
-                // Keep track of parents if the item is transitively pinned.  An item that replaces a chosen item with the same version does not keep its parents, because a chosen
-                // item with parents has no suppressions, so every later item with the same version is skipped instead of replacing it.
-                if (dependencyGraphItem.IsCentrallyPinnedTransitivePackage && !dependencyGraphItem.IsRootPackageReference)
+                if (parents != null)
                 {
+                    Parents = parents;
+                }
+                else if (dependencyGraphItem.IsCentrallyPinnedTransitivePackage && !dependencyGraphItem.IsRootPackageReference)
+                {
+                    // Keep track of parents if the item is transitively pinned
                     Parents = new HashSet<LibraryRangeIndex> { dependencyGraphItem.Parent };
                 }
 
@@ -96,20 +100,19 @@ namespace NuGet.Commands
             public LibraryDependency LibraryDependency { get; }
 
             /// <summary>
-            /// Gets the <see cref="LibraryDependencyIndex" /> of this dependency graph item.
-            /// </summary>
-            public LibraryDependencyIndex LibraryDependencyIndex { get; }
-
-            /// <summary>
             /// Gets the <see cref="LibraryRangeIndex" /> of this dependency graph item.
             /// </summary>
             public LibraryRangeIndex LibraryRangeIndex { get; }
 
             /// <summary>
-            /// Gets a <see cref="HashSet{T}" /> of all of the parent <see cref="LibraryRangeIndex" /> of this dependency graph item if it is a centrally pinned transitive item, otherwise <see langword="null" />.
-            /// Centrally pinned transitive items are queued with a path from the project, so their parents are only known from this set.
+            /// Gets or sets a <see cref="HashSet{T}" /> of parent <see cref="LibraryRangeIndex" /> that have been eclipsed by this dependency graph item.
             /// </summary>
-            public HashSet<LibraryRangeIndex>? Parents { get; private set; }
+            public HashSet<LibraryRangeIndex>? ParentPathsThatHaveBeenEclipsed { get; set; }
+
+            /// <summary>
+            /// Gets or sets a <see cref="HashSet{T}" /> of all of the parent <see cref="LibraryRangeIndex" /> of this dependency graph item.
+            /// </summary>
+            public HashSet<LibraryRangeIndex>? Parents { get; }
 
             /// <summary>
             /// Gets an array containing the <see cref="LibraryRangeIndex" /> values of all parent dependency graph items and their parent up to the root.
@@ -117,51 +120,9 @@ namespace NuGet.Commands
             public LibraryRangeIndex[] Path { get; }
 
             /// <summary>
-            /// Gets a <see cref="List{T}" /> of <see cref="LibraryRangeIndex" /> of other ranges that resolved to the same version and were replaced by this item. Children were queued
-            /// under these ranges, so they must be evicted along with this item.
+            /// Gets or sets a <see cref="List{T}" /> of <see cref="HashSet{T}" /> containing <see cref="LibraryDependencyIndex" /> representing dependencies that should be suppressed under this item.
             /// </summary>
-            public List<LibraryRangeIndex>? ReplacedRangeIndices { get; init; }
-
-            /// <summary>
-            /// Gets the <see cref="LibraryRangeIndex" /> values that a replacement for this item with the specified range must evict along with it.
-            /// </summary>
-            /// <param name="libraryRangeIndex">The <see cref="LibraryRangeIndex" /> of the item replacing this one.</param>
-            public List<LibraryRangeIndex>? GetRangeIndicesToReplace(LibraryRangeIndex libraryRangeIndex)
-            {
-                if (libraryRangeIndex == LibraryRangeIndex)
-                {
-                    return ReplacedRangeIndices;
-                }
-
-                List<LibraryRangeIndex> rangeIndices = new((ReplacedRangeIndices?.Count ?? 0) + 1) { LibraryRangeIndex };
-
-                if (ReplacedRangeIndices != null)
-                {
-                    foreach (LibraryRangeIndex rangeIndex in ReplacedRangeIndices)
-                    {
-                        if (rangeIndex != libraryRangeIndex)
-                        {
-                            rangeIndices.Add(rangeIndex);
-                        }
-                    }
-                }
-
-                return rangeIndices;
-            }
-
-            /// <summary>
-            /// Gets or sets a <see cref="List{T}" /> of <see cref="Dictionary{TKey, TValue}" /> containing <see cref="LibraryDependencyIndex" /> representing dependencies that should be suppressed under this item,
-            /// along with the combined type constraints of the declarations that suppress them.
-            /// </summary>
-            public required List<Dictionary<LibraryDependencyIndex, LibraryDependencyTarget>> Suppressions { get; init; }
-
-            /// <summary>
-            /// Adds a parent of this dependency graph item if it is a centrally pinned transitive item.
-            /// </summary>
-            public void AddParent(LibraryRangeIndex parent)
-            {
-                Parents?.Add(parent);
-            }
+            public required List<HashSet<LibraryDependencyIndex>> Suppressions { get; init; }
 
             /// <summary>
             /// Gets the <see cref="LibraryDependencyIndex" /> of the dependency at the specified position.
