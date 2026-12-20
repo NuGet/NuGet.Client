@@ -69,6 +69,37 @@ namespace NuGet.Protocol.Tests
             Assert.NotNull(httpHandlerResource);
             Assert.Equal(maxHttpRequestsPerSource, httpHandlerResource.ClientHandler.MaxConnectionsPerServer);
         }
+
+        [Fact]
+        public async Task DesktopHandlerPipeline_HandlesRedirectsThroughNuGet()
+        {
+            // Arrange
+            Mock<IProxyCache> proxyCache = new();
+            proxyCache.Setup(pc => pc.GetProxy(It.IsAny<Uri>())).Returns((IWebProxy)null);
+            PackageSource packageSource = new(_testPackageSourceURL, "source");
+            SourceRepository sourceRepository = new(packageSource, Array.Empty<INuGetResourceProvider>());
+            HttpHandlerResourceV3Provider target = new(proxyCache.Object);
+
+            // Act
+            var result = await target.TryCreate(sourceRepository, CancellationToken.None);
+            HttpHandlerResourceV3 resource = (HttpHandlerResourceV3)result.Item2;
+
+            // Assert
+            Assert.False(resource.ClientHandler.AllowAutoRedirect);
+            var redirectHandlerFound = false;
+            HttpMessageHandler current = resource.MessageHandler;
+            while (current is DelegatingHandler delegatingHandler)
+            {
+                if (delegatingHandler is HttpSourceRedirectHandler)
+                {
+                    redirectHandlerFound = true;
+                }
+
+                current = delegatingHandler.InnerHandler;
+            }
+
+            Assert.True(redirectHandlerFound);
+        }
 #elif IS_CORECLR
 
         [Theory]

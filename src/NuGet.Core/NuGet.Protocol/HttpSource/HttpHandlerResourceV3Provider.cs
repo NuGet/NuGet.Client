@@ -106,12 +106,24 @@ namespace NuGet.Protocol
             }
 
 #if !IS_CORECLR
+            // HttpClientHandler forwards custom request headers across redirects, including the
+            // X-NuGet-STS-Token header. Handle redirects in NuGet so credentials can be scoped
+            // to the package source's origin.
+            clientHandler.AllowAutoRedirect = false;
+            {
+                var innerHandler = messageHandler;
+
+                messageHandler = new HttpSourceRedirectHandler
+                {
+                    InnerHandler = innerHandler
+                };
+            }
             {
                 var innerHandler = messageHandler;
 
                 messageHandler = new StsAuthenticationHandler(packageSource, TokenStore.Instance)
                 {
-                    InnerHandler = messageHandler
+                    InnerHandler = innerHandler
                 };
             }
 #endif
