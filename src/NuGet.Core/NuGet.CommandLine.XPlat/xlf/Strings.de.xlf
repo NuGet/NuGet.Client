@@ -983,6 +983,11 @@ Weitere Informationen finden Sie unter https://docs.nuget.org/docs/reference/com
         <target state="translated">Pfad zu einem Projekt, einer Projektmappendatei, einer dateibasierten App oder einem Projektverzeichnis.</target>
         <note />
       </trans-unit>
+      <trans-unit id="PackageUpdateCommand_UpdateDependenciesOptionDescription">
+        <source>Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</source>
+        <target state="new">Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="PackageUpdateCommand_VulnerableOptionDescription">
         <source>Upgrade packages with known vulnerabilities.</source>
         <target state="translated">Pakete mit bekannten Sicherheitslücken aktualisieren.</target>
@@ -1013,6 +1018,11 @@ Weitere Informationen finden Sie unter https://docs.nuget.org/docs/reference/com
         <target state="translated">NuGetAuditMode ist auf „direkt“ festgelegt, was bedeutet, dass transitive Pakete mit bekannten Sicherheitslücken nicht aktualisiert werden. Weitere Informationen finden Sie unter https://aka.ms/nuget/audit.</target>
         <note>{Locked="NuGetAuditMode"}</note>
       </trans-unit>
+      <trans-unit id="PackageUpdate_DowngradedPackagesAwaitingCooldown">
+        <source>Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</source>
+        <target state="new">Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</target>
+        <note>{0}: Comma-separated package IDs</note>
+      </trans-unit>
       <trans-unit id="PackageUpdate_FinalSummary">
         <source>Updated {0} packages in {1} scanned packages.</source>
         <target state="translated">{0} Pakete in {1} gescannten Paketen wurden aktualisiert.</target>
@@ -1028,6 +1038,12 @@ Weitere Informationen finden Sie unter https://docs.nuget.org/docs/reference/com
         <source>Loading Project(s).</source>
         <target state="translated">Projekte werden geladen.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="PackageUpdate_NoVersionForDowngradedPackage">
+        <source>Unable to update downgraded package {0} because no eligible version {1} or higher was found.</source>
+        <target state="new">Unable to update downgraded package {0} because no eligible version {1} or higher was found.</target>
+        <note>{0}: package id
+{1}: the version that dependents of the package require</note>
       </trans-unit>
       <trans-unit id="PackageUpdate_NoVulnerablePackages">
         <source>No upgradable packages have known vulnerabilities.</source>
@@ -1060,6 +1076,16 @@ Weitere Informationen finden Sie unter https://docs.nuget.org/docs/reference/com
         <note>{0}: package id
 {1}: existing version
 {2}: new version</note>
+      </trans-unit>
+      <trans-unit id="PackageUpdate_UpdatingDowngradedPackages">
+        <source>The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</source>
+        <target state="new">The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</target>
+        <note>{0}: Number of downgraded packages being updated</note>
+      </trans-unit>
+      <trans-unit id="PackageUpdate_UpdatingDowngradedPackagesInProject">
+        <source>Updating downgraded packages in {0}.</source>
+        <target state="new">Updating downgraded packages in {0}.</target>
+        <note>{0}: the project or solution that is being updated</note>
       </trans-unit>
       <trans-unit id="PackageUpdate_UpdatingOutdatedPackages">
         <source>Updating outdated packages in {0}.</source>
@@ -1483,12 +1509,6 @@ Bei der Suche handelt es sich um einen ungültigen Zeichenfolgenvergleich mit de
         <source>The name of the existing trusted signer to remove.</source>
         <target state="translated">Der Name des vorhandenen vertrauenswürdigen Signaturgebers, der entfernt werden soll.</target>
         <note />
-      </trans-unit>
-      <trans-unit id="Unsupported_UpdatePackageWithDifferentPerTfmVersions">
-        <source>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</source>
-        <target state="translated">Das Paket {0} verweist für verschiedene Zielframeworks auf unterschiedliche Versionen des Pakets. Dies wird von diesem Befehl nicht unterstützt. Bearbeiten Sie die Projektdatei direkt. ({1})</target>
-        <note>0 - The package id
-1 - The project path</note>
       </trans-unit>
       <trans-unit id="Unsupported_UpdatingMoreThanOneProject">
         <source>Unsupported: Updating more than one project is not yet supported</source>

@@ -273,6 +273,21 @@ public class CliParserTests
         result.Vulnerable.Should().BeTrue();
     }
 
+    /// <summary>
+    /// The <c>--update-dependencies</c> option sets <see cref="PackageUpdateArgs.UpdateDependencies"/>, which is off by default.
+    /// </summary>
+    [Theory]
+    [InlineData("package update", false)]
+    [InlineData("package update --update-dependencies", true)]
+    public async Task UpdateDependenciesOption_SetsUpdateDependenciesFlag(string args, bool expected)
+    {
+        // Act
+        var result = await RunAsync(args);
+
+        // Assert
+        result.UpdateDependencies.Should().Be(expected);
+    }
+
     private ParseResult Parse(string commandLine, Func<PackageUpdateArgs, CancellationToken, Task<int>>? action = null)
     {
         RootCommand rootCommand = new RootCommand();

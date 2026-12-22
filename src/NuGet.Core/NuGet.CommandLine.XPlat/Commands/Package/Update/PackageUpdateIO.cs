@@ -64,6 +64,7 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
     public void Dispose()
     {
+        _msbuildUtility.UnloadStartedEvaluations();
         _sourceCacheContext.Dispose();
         GC.SuppressFinalize(this);
     }
@@ -135,10 +136,11 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         }
     }
 
-    /// <inheritdoc cref="IPackageUpdateIO.PreviewUpdatePackageReferenceAsync(DependencyGraphSpec, ILogger, CancellationToken)"/>
+    /// <inheritdoc cref="IPackageUpdateIO.PreviewUpdatePackageReferenceAsync(DependencyGraphSpec, ILogger, Action{IReadOnlyList{PackageDowngrade}}?, CancellationToken)"/>
     public async Task<IPackageUpdateIO.RestoreResult> PreviewUpdatePackageReferenceAsync(
         DependencyGraphSpec dgSpec,
         ILogger logger,
+        Action<IReadOnlyList<PackageDowngrade>>? downgradesFound,
         CancellationToken cancellationToken)
     {
         var providerCache = new RestoreCommandProvidersCache();
@@ -168,64 +170,135 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
             // Sources : No need to pass it, because SourceRepositories contains the already built SourceRepository objects
         };
 
-        var restoreRequests = await RestoreRunner.GetRequests(restoreContext);
-        var restoreResult = await RestoreRunner.RunWithoutCommitAsync(restoreRequests, restoreContext, cancellationToken);
+        IReadOnlyList<RestoreSummaryRequest> restoreRequests = await RestoreRunner.GetRequests(restoreContext);
 
-        var result = new RestoreResult
+        // The requests are run one at a time, as many concurrently as restore runs them, so that the downgrades of each project
+        // are reported as soon as its restore completes. The log of these arguments only receives the number of concurrent
+        // restores, which doesn't apply to a single request; the restore of each request logs to the log of the request.
+        var singleRequestArgs = new RestoreArgs { Log = NullLogger.Instance };
+        int maxConcurrentRestores = Environment.ProcessorCount;
+        var runningRestores = new List<Task<IReadOnlyList<RestoreResultPair>>>(maxConcurrentRestores);
+        var restoreResultPairs = new List<RestoreResultPair>(restoreRequests.Count);
+
+        foreach (RestoreSummaryRequest restoreRequest in restoreRequests)
         {
-            RestoreResultPairs = restoreResult
+            if (runningRestores.Count == maxConcurrentRestores)
+            {
+                await CompleteRestoreAsync();
+            }
+
+            runningRestores.Add(RestoreRunner.RunWithoutCommitAsync([restoreRequest], singleRequestArgs, cancellationToken));
+        }
+
+        while (runningRestores.Count > 0)
+        {
+            await CompleteRestoreAsync();
+        }
+
+        return new RestoreResult
+        {
+            RestoreResultPairs = restoreResultPairs
         };
-        return result;
+
+        async Task CompleteRestoreAsync()
+        {
+            Task<IReadOnlyList<RestoreResultPair>> completedRestore = await Task.WhenAny(runningRestores);
+            runningRestores.Remove(completedRestore);
+
+            foreach (RestoreResultPair restoreResultPair in await completedRestore)
+            {
+                restoreResultPairs.Add(restoreResultPair);
+
+                if (downgradesFound is not null)
+                {
+                    List<PackageDowngrade> downgrades = RestoreResult.GetDowngrades([restoreResultPair]);
+                    if (downgrades.Count > 0)
+                    {
+                        downgradesFound(downgrades);
+                    }
+                }
+            }
+        }
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.CommitAsync(IPackageUpdateIO.RestoreResult, CancellationToken)"/>
     public async Task CommitAsync(IPackageUpdateIO.RestoreResult restorePreviewResult, CancellationToken none)
     {
         var restoreResult = (RestoreResult)restorePreviewResult;
-        foreach (var restoreResultPair in restoreResult.RestoreResultPairs)
+
+        // Each result writes the outputs of its own project, so the results are committed concurrently, as restore does.
+        await Parallel.ForEachAsync(
+            restoreResult.RestoreResultPairs,
+            new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+            async (restoreResultPair, _) => await RestoreRunner.CommitAsync(restoreResultPair, CancellationToken.None));
+    }
+
+    /// <inheritdoc cref="IPackageUpdateIO.StartPreparingUpdates(string, IEnumerable{string})"/>
+    public void StartPreparingUpdates(string projectPath, IEnumerable<string> targetFrameworkAliases)
+        => _msbuildUtility.StartEvaluatingForUpdates(projectPath, targetFrameworkAliases);
+
+    /// <inheritdoc cref="IPackageUpdateIO.UpdatePackages(IReadOnlyList{ValueTuple{PackageSpec, IReadOnlyList{PackageUpdateResult}}}, IPackageUpdateIO.RestoreResult, ILogger)"/>
+    public void UpdatePackages(IReadOnlyList<(PackageSpec UpdatedPackageSpec, IReadOnlyList<PackageUpdateResult> Packages)> projects, IPackageUpdateIO.RestoreResult restorePreviewResult, ILogger logger)
+    {
+        var projectUpdates = new List<(string ProjectPath, IReadOnlyList<PackageVersionUpdate> Updates)>(projects.Count);
+
+        foreach (var (updatedPackageSpec, packages) in projects)
         {
-            await RestoreRunner.CommitAsync(restoreResultPair, CancellationToken.None);
+            List<PackageVersionUpdate> updates = GetPackageVersionUpdates(updatedPackageSpec, restorePreviewResult, packages, logger);
+            if (updates.Count > 0)
+            {
+                projectUpdates.Add((updatedPackageSpec.FilePath, updates));
+            }
+        }
+
+        if (projectUpdates.Count > 0)
+        {
+            _msbuildUtility.UpdatePackageVersions(projectUpdates);
         }
     }
 
-    /// <inheritdoc cref="IPackageUpdateIO.UpdatePackageReference(PackageSpec, IPackageUpdateIO.RestoreResult, List{string}, PackageToUpdate, ILogger)"/>
-    public void UpdatePackageReference(PackageSpec updatedPackageSpec, IPackageUpdateIO.RestoreResult restorePreviewResult, List<string> packageTfmAliases, PackageToUpdate packageToUpdate, ILogger logger)
+    private static List<PackageVersionUpdate> GetPackageVersionUpdates(PackageSpec updatedPackageSpec, IPackageUpdateIO.RestoreResult restorePreviewResult, IReadOnlyList<PackageUpdateResult> packages, ILogger logger)
     {
-        PackageDependency packageDependency = new PackageDependency(packageToUpdate.Id, packageToUpdate.NewVersion);
+        var updates = new List<PackageVersionUpdate>(packages.Count);
+        RestoreResultPair? restoreResultPair = null;
 
-        var restoreResult = (RestoreResult)restorePreviewResult;
-        var restoreResultPair = restoreResult.RestoreResultPairs.Single(pair =>
-            string.Equals(pair.SummaryRequest.Request.Project.FilePath, updatedPackageSpec.FilePath, StringComparison.OrdinalIgnoreCase));
-
-        if (!AddPackageReferenceCommandRunner.TryFindResolvedVersion(packageTfmAliases,
-            packageDependency.Id,
-            restoreResultPair.Result,
-            logger,
-            out NuGetVersion resolvedVersion))
+        foreach (PackageUpdateResult package in packages)
         {
-            return;
+            PackageToUpdate packageToUpdate = package.Package;
+            List<string> packageTfmAliases = package.TargetFrameworkAliases;
+
+            if (package.TransitivePin)
+            {
+                updates.Add(new CentralPackageVersionUpdate(packageToUpdate.Id, packageToUpdate.NewVersion, packageTfmAliases));
+                continue;
+            }
+
+            PackageDependency packageDependency = new PackageDependency(packageToUpdate.Id, packageToUpdate.NewVersion);
+
+            restoreResultPair ??= ((RestoreResult)restorePreviewResult).RestoreResultPairs.Single(pair =>
+                string.Equals(pair.SummaryRequest.Request.Project.FilePath, updatedPackageSpec.FilePath, StringComparison.OrdinalIgnoreCase));
+
+            if (!AddPackageReferenceCommandRunner.TryFindResolvedVersion(packageTfmAliases,
+                packageDependency.Id,
+                restoreResultPair.Result,
+                logger,
+                out NuGetVersion resolvedVersion))
+            {
+                continue;
+            }
+
+            // Generate the LibraryDependency using the same logic as AddPackageReferenceCommandRunner
+            var libraryDependency = AddPackageReferenceCommandRunner.GenerateLibraryDependency(
+                updatedPackageSpec,
+                customPackagesPath: null,
+                packageDependency,
+                resolvedVersion);
+
+            bool isAllFrameworks = packageTfmAliases.Count == updatedPackageSpec.TargetFrameworks.Count;
+            updates.Add(new PackageReferenceVersionUpdate(libraryDependency, packageTfmAliases, isAllFrameworks));
         }
 
-        // Generate the LibraryDependency using the same logic as AddPackageReferenceCommandRunner
-        var libraryDependency = AddPackageReferenceCommandRunner.GenerateLibraryDependency(
-            updatedPackageSpec,
-            customPackagesPath: null,
-            packageDependency,
-            resolvedVersion);
-
-        // MSBuildUtility only updated CPM Directory.Packages.props when "noVersion" is false.
-        const bool noVersion = false;
-
-        // Determine whether to add package reference conditionally or unconditionally
-        if (packageTfmAliases.Count == updatedPackageSpec.TargetFrameworks.Count)
-        {
-            // package is used by all project TFMs (no condition)
-            _msbuildUtility.AddPackageReference(updatedPackageSpec.FilePath, libraryDependency, noVersion);
-        }
-        else
-        {
-            _msbuildUtility.AddPackageReferencePerTFM(updatedPackageSpec.FilePath, libraryDependency, packageTfmAliases, noVersion);
-        }
+        return updates;
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.GetLatestVersionAsync(string, bool, IReadOnlyList{string}?, ILogger, CancellationToken)"/>
@@ -326,12 +399,25 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
     }
 
     /// <inheritdoc cref="IPackageUpdateIO.GetNonVulnerableAsync(string, IReadOnlyList{string}?, NuGetVersion, ILogger, IReadOnlyList{IReadOnlyDictionary{string, IReadOnlyList{PackageVulnerabilityInfo}}}, CancellationToken)"/>
-    public async Task<PackageVersionLookupResult> GetNonVulnerableAsync(
+    public Task<PackageVersionLookupResult> GetNonVulnerableAsync(
         string packageId,
         IReadOnlyList<string>? allowedSources,
         NuGetVersion minVersion,
         ILogger logger,
         IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>> knownVulnerabilities,
+        CancellationToken cancellationToken)
+    {
+        return GetLowestVersionAsync(packageId, minVersion, includePrerelease: false, allowedSources, knownVulnerabilities, logger, cancellationToken);
+    }
+
+    /// <inheritdoc cref="IPackageUpdateIO.GetLowestVersionAsync(string, NuGetVersion, bool, IReadOnlyList{string}?, IReadOnlyList{IReadOnlyDictionary{string, IReadOnlyList{PackageVulnerabilityInfo}}}?, ILogger, CancellationToken)"/>
+    public async Task<PackageVersionLookupResult> GetLowestVersionAsync(
+        string packageId,
+        NuGetVersion minVersion,
+        bool includePrerelease,
+        IReadOnlyList<string>? allowedSources,
+        IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>? knownVulnerabilities,
+        ILogger logger,
         CancellationToken cancellationToken)
     {
         var sources = GetSourcesForPackage(packageId, allowedSources);
@@ -342,10 +428,11 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         {
             SourceRepository sourceRepository = sources[source];
             // If package source is a local folder feed, it might not actually be async
-            lookups[source] = Task.Run(() => FindLowestNonVulnerablePackageVersionAsync(
+            lookups[source] = Task.Run(() => FindLowestPackageVersionAsync(
                 sourceRepository,
                 packageId,
                 minVersion,
+                includePrerelease,
                 isCooldownExempt,
                 utcNow,
                 knownVulnerabilities,
@@ -355,29 +442,29 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
         await Task.WhenAll(lookups);
 
-        NuGetVersion? lowestNonVulnerableVersion = null;
-        NuGetVersion? lowestNonVulnerableVersionInCooldown = null;
+        NuGetVersion? lowestVersion = null;
+        NuGetVersion? lowestVersionInCooldown = null;
         foreach (var task in lookups)
         {
             if (task.Result.Version is not null &&
-                (lowestNonVulnerableVersion is null || task.Result.Version < lowestNonVulnerableVersion))
+                (lowestVersion is null || task.Result.Version < lowestVersion))
             {
-                lowestNonVulnerableVersion = task.Result.Version;
+                lowestVersion = task.Result.Version;
             }
 
             if (task.Result.VersionInCooldown is not null &&
-                (lowestNonVulnerableVersionInCooldown is null || task.Result.VersionInCooldown < lowestNonVulnerableVersionInCooldown))
+                (lowestVersionInCooldown is null || task.Result.VersionInCooldown < lowestVersionInCooldown))
             {
-                lowestNonVulnerableVersionInCooldown = task.Result.VersionInCooldown;
+                lowestVersionInCooldown = task.Result.VersionInCooldown;
             }
         }
 
-        if (lowestNonVulnerableVersion is not null && lowestNonVulnerableVersionInCooldown >= lowestNonVulnerableVersion)
+        if (lowestVersion is not null && lowestVersionInCooldown >= lowestVersion)
         {
-            lowestNonVulnerableVersionInCooldown = null;
+            lowestVersionInCooldown = null;
         }
 
-        return new PackageVersionLookupResult(lowestNonVulnerableVersion, lowestNonVulnerableVersionInCooldown);
+        return new PackageVersionLookupResult(lowestVersion, lowestVersionInCooldown);
     }
 
     public PackageSourceMapping GetPackageSourceMapping()
@@ -415,13 +502,14 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         return sources;
     }
 
-    private async Task<PackageVersionLookupResult> FindLowestNonVulnerablePackageVersionAsync(
+    private async Task<PackageVersionLookupResult> FindLowestPackageVersionAsync(
         SourceRepository source,
         string packageId,
         NuGetVersion minVersion,
+        bool includePrerelease,
         bool isCooldownExempt,
         DateTimeOffset utcNow,
-        IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>> knownVulnerabilities,
+        IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>? knownVulnerabilities,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -433,7 +521,7 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
         var packageDetails = await packageMetadataResource.GetMetadataAsync(
             packageId,
-            includePrerelease: false,
+            includePrerelease: includePrerelease,
             includeUnlisted: false,
             _sourceCacheContext,
             logger,
@@ -476,6 +564,11 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
         bool PackageHasKnownVulnerability(PackageIdentity package)
         {
+            if (knownVulnerabilities is null)
+            {
+                return false;
+            }
+
             foreach (var sourceVulnerabilities in knownVulnerabilities)
             {
                 if (sourceVulnerabilities.TryGetValue(packageId, out var vulnerabilities))
@@ -587,7 +680,7 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        var previewRestoreResult = (RestoreResult)await PreviewUpdatePackageReferenceAsync(dgSpec, NullLogger.Instance, cancellationToken);
+        var previewRestoreResult = (RestoreResult)await PreviewUpdatePackageReferenceAsync(dgSpec, NullLogger.Instance, downgradesFound: null, cancellationToken);
         if (!previewRestoreResult.Success)
         {
             logger.LogError("Restore failed");
@@ -609,8 +702,99 @@ internal class PackageUpdateIO : IPackageUpdateIO, IDisposable
 
     internal class RestoreResult : IPackageUpdateIO.RestoreResult
     {
+        private IReadOnlyList<PackageDowngrade>? _downgrades;
+
         internal required IReadOnlyList<RestoreResultPair> RestoreResultPairs { get; init; }
 
         public override bool Success => RestoreResultPairs.All(pair => pair.Result.Success);
+
+        public override IReadOnlyList<PackageDowngrade> Downgrades => _downgrades ??= GetDowngrades(RestoreResultPairs);
+
+        /// <summary>Gets the downgrades in the results of restores, with the highest version required for each package,
+        /// project, and target framework.</summary>
+        /// <param name="restoreResultPairs">The results of the restores.</param>
+        /// <returns>The downgrades.</returns>
+        internal static List<PackageDowngrade> GetDowngrades(IEnumerable<RestoreResultPair> restoreResultPairs)
+        {
+            var downgrades = new Dictionary<(string ProjectPath, string TargetFrameworkAlias, string PackageId), NuGetVersion>(
+                ProjectTargetFrameworkPackageComparer.Instance);
+
+            foreach (RestoreResultPair pair in restoreResultPairs)
+            {
+                PackageSpec project = pair.SummaryRequest.Request.Project;
+
+                // Downgrades whose warnings are suppressed, for example with NoWarn, don't have log messages and aren't reported.
+                List<IAssetsLogMessage> downgradeMessages = pair.Result.LogMessages
+                    .Where(message => (message.Code == NuGetLogCode.NU1605 || message.Code == NuGetLogCode.NU1109) && message.LibraryId is not null)
+                    .ToList();
+                if (downgradeMessages.Count == 0)
+                {
+                    continue;
+                }
+
+                foreach (RestoreTargetGraph graph in pair.Result.RestoreGraphs)
+                {
+                    if (graph.AnalyzeResult.Downgrades.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    string? targetFrameworkAlias = graph.TargetAlias ?? AddPackageReferenceCommandRunner.GetAliasForFramework(project, graph.Framework);
+                    if (targetFrameworkAlias is null)
+                    {
+                        continue;
+                    }
+
+                    // Restore doesn't report downgrades of dependencies that resolve to projects.
+                    var nonPackageIds = new HashSet<string>(
+                        graph.Flattened.Where(item => item.Key.Type != LibraryModel.LibraryType.Package).Select(item => item.Key.Name),
+                        StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var downgrade in graph.AnalyzeResult.Downgrades)
+                    {
+                        string packageId = downgrade.DowngradedFrom.Key.Name;
+                        NuGetVersion? requiredVersion = downgrade.DowngradedFrom.Key.VersionRange?.MinVersion;
+                        if (requiredVersion is null
+                            || nonPackageIds.Contains(packageId)
+                            || !downgradeMessages.Any(message => IsMessageForGraph(message, packageId, graph.TargetGraphName)))
+                        {
+                            continue;
+                        }
+
+                        var key = (project.FilePath, targetFrameworkAlias, packageId);
+                        if (!downgrades.TryGetValue(key, out NuGetVersion? existingVersion) || requiredVersion > existingVersion)
+                        {
+                            downgrades[key] = requiredVersion;
+                        }
+                    }
+                }
+            }
+
+            return downgrades
+                .Select(downgrade => new PackageDowngrade(downgrade.Key.ProjectPath, downgrade.Key.TargetFrameworkAlias, downgrade.Key.PackageId, downgrade.Value))
+                .ToList();
+
+            static bool IsMessageForGraph(IAssetsLogMessage message, string packageId, string targetGraphName)
+                => string.Equals(message.LibraryId, packageId, StringComparison.OrdinalIgnoreCase)
+                    && (message.TargetGraphs is null
+                        || message.TargetGraphs.Count == 0
+                        || message.TargetGraphs.Contains(targetGraphName, StringComparer.OrdinalIgnoreCase));
+        }
+
+        private sealed class ProjectTargetFrameworkPackageComparer : IEqualityComparer<(string ProjectPath, string TargetFrameworkAlias, string PackageId)>
+        {
+            public static readonly ProjectTargetFrameworkPackageComparer Instance = new();
+
+            public bool Equals((string ProjectPath, string TargetFrameworkAlias, string PackageId) x, (string ProjectPath, string TargetFrameworkAlias, string PackageId) y)
+                => StringComparer.OrdinalIgnoreCase.Equals(x.ProjectPath, y.ProjectPath)
+                    && StringComparer.OrdinalIgnoreCase.Equals(x.TargetFrameworkAlias, y.TargetFrameworkAlias)
+                    && StringComparer.OrdinalIgnoreCase.Equals(x.PackageId, y.PackageId);
+
+            public int GetHashCode((string ProjectPath, string TargetFrameworkAlias, string PackageId) obj)
+                => HashCode.Combine(
+                    StringComparer.OrdinalIgnoreCase.GetHashCode(obj.ProjectPath),
+                    StringComparer.OrdinalIgnoreCase.GetHashCode(obj.TargetFrameworkAlias),
+                    StringComparer.OrdinalIgnoreCase.GetHashCode(obj.PackageId));
+        }
     }
 }

@@ -1063,11 +1063,6 @@ NuGet requires HTTPS sources. To use HTTP sources, you must explicitly set 'allo
     <comment>0 - a package name
 Do not translate "PackageVersion"</comment>
   </data>
-  <data name="Unsupported_UpdatePackageWithDifferentPerTfmVersions" xml:space="preserve">
-    <value>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</value>
-    <comment>0 - The package id
-1 - The project path</comment>
-  </data>
   <data name="PackageUpdateCommand_Description" xml:space="preserve">
     <value>Update referenced packages in a project or solution.</value>
   </data>
@@ -1143,6 +1138,26 @@ Do not translate "PackageVersion"</comment>
   </data>
   <data name="PackageUpdateCommand_VulnerableOptionDescription" xml:space="preserve">
     <value>Upgrade packages with known vulnerabilities.</value>
+  </data>
+  <data name="PackageUpdateCommand_UpdateDependenciesOptionDescription" xml:space="preserve">
+    <value>Update packages that the projects reference or pin to the higher versions that other packages require, when restore would otherwise downgrade them. If no packages are specified, only these packages are updated.</value>
+  </data>
+  <data name="PackageUpdate_UpdatingDowngradedPackages" xml:space="preserve">
+    <value>The preview restore detected package downgrades. Updating {0} downgraded packages to the versions required by their dependents.</value>
+    <comment>{0}: Number of downgraded packages being updated</comment>
+  </data>
+  <data name="PackageUpdate_UpdatingDowngradedPackagesInProject" xml:space="preserve">
+    <value>Updating downgraded packages in {0}.</value>
+    <comment>{0}: the project or solution that is being updated</comment>
+  </data>
+  <data name="PackageUpdate_DowngradedPackagesAwaitingCooldown" xml:space="preserve">
+    <value>Unable to update downgraded packages because the versions that their dependents require have not reached the configured minimum publish age: {0}.</value>
+    <comment>{0}: Comma-separated package IDs</comment>
+  </data>
+  <data name="PackageUpdate_NoVersionForDowngradedPackage" xml:space="preserve">
+    <value>Unable to update downgraded package {0} because no eligible version {1} or higher was found.</value>
+    <comment>{0}: package id
+{1}: the version that dependents of the package require</comment>
   </data>
   <data name="PackageUpdate_AlreadyUpToDate" xml:space="preserve">
     <value>All packages are up to date</value>

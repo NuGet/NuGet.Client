@@ -96,6 +96,7 @@ public class UpdatePackageReferenceTests
         var previewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(
             updatedDgSpec,
             NullLogger.Instance,
+            downgradesFound: null,
             CancellationToken.None);
         previewResult.Success.Should().BeTrue();
 
@@ -109,11 +110,9 @@ public class UpdatePackageReferenceTests
         var tfmAliases = projectSpec1.TargetFrameworks.Select(tf => tf.TargetAlias).ToList();
 
         // Act
-        packageUpdateIO.UpdatePackageReference(
-            projectSpec1,
+        packageUpdateIO.UpdatePackages(
+            [(projectSpec1, [new PackageUpdateResult { Package = packageToUpdate, TargetFrameworkAliases = tfmAliases }])],
             previewResult,
-            tfmAliases,
-            packageToUpdate,
             NullLogger.Instance);
 
         // Assert
@@ -187,6 +186,7 @@ public class UpdatePackageReferenceTests
         var previewResult = await packageUpdateIO.PreviewUpdatePackageReferenceAsync(
             updatedDgSpec,
             NullLogger.Instance,
+            downgradesFound: null,
             CancellationToken.None);
         previewResult.Success.Should().BeTrue();
 
@@ -200,11 +200,9 @@ public class UpdatePackageReferenceTests
         var tfmAliases = projectSpec1.TargetFrameworks.Select(tf => tf.TargetAlias).ToList();
 
         // Act
-        packageUpdateIO.UpdatePackageReference(
-            projectSpec1,
+        packageUpdateIO.UpdatePackages(
+            [(projectSpec1, [new PackageUpdateResult { Package = packageToUpdate, TargetFrameworkAliases = tfmAliases }])],
             previewResult,
-            tfmAliases,
-            packageToUpdate,
             NullLogger.Instance);
 
         // Assert

@@ -40,6 +40,10 @@ internal static class PackageUpdateCommand
         vulnerableOption.Description = Strings.PackageUpdateCommand_VulnerableOptionDescription;
         command.Options.Add(vulnerableOption);
 
+        var updateDependenciesOption = new Option<bool>("--update-dependencies");
+        updateDependenciesOption.Description = Strings.PackageUpdateCommand_UpdateDependenciesOptionDescription;
+        command.Options.Add(updateDependenciesOption);
+
         command.Options.Add(interactiveOption);
 
         var verbosityOption = CommonOptions.GetVerbosityOption();
@@ -54,6 +58,7 @@ internal static class PackageUpdateCommand
             VerbosityEnum verbosity = args.GetValue(verbosityOption) ?? VerbosityEnum.normal;
             LogLevel logLevel = verbosity.ToLogLevel();
             bool vulnerable = args.GetValue(vulnerableOption);
+            bool updateDependencies = args.GetValue(updateDependenciesOption);
 
             var commandArgs = new PackageUpdateArgs
             {
@@ -62,6 +67,7 @@ internal static class PackageUpdateCommand
                 Interactive = interactive,
                 LogLevel = logLevel,
                 Vulnerable = vulnerable,
+                UpdateDependencies = updateDependencies,
             };
 
             return await action(commandArgs, cancellationToken);

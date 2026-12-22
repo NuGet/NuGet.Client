@@ -173,7 +173,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -218,7 +218,7 @@ public class SingleProjectTests
 
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -256,7 +256,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -264,7 +264,7 @@ public class SingleProjectTests
             It.IsAny<ILogger>()),
             Times.Once);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -310,12 +310,248 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
             It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p => p.Id == "Contoso.Polyfill" && p.NewVersion.ToString() == "[1.2.3, )"),
             It.IsAny<ILogger>()), Times.Once);
+    }
+
+    /// <summary>
+    /// When no packages are specified and a package references different versions in different target frameworks,
+    /// each version is updated to the latest version independently, for only the target frameworks that reference it.
+    /// </summary>
+    [Fact]
+    public async Task MultiTargeting_AllPackages_PackageWithDifferentVersionsPerTfm_UpdatesEachVersion()
+    {
+        // Arrange
+        PackageSpec packageSpec = CreateMultiTargetingPackageSpecWithPerTfmVersions("1.0.0", "2.0.0");
+
+        TestData testData = InitTest([], packageSpec);
+        SetupLatestVersion(testData, "Contoso.Lib", prerelease: false, "3.0.0");
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
+        VerifyUpdatePackageReference(testData, ["netstandard2.0"], currentVersion: "[1.0.0, )", newVersion: "[3.0.0, )");
+        VerifyUpdatePackageReference(testData, ["net9.0"], currentVersion: "[2.0.0, )", newVersion: "[3.0.0, )");
+        testData.LoggerMock.Verify(x => x.LogMinimal(
+            string.Format(Strings.PackageUpdate_FinalSummary, 1, 1),
+            It.IsAny<ConsoleColor>()),
+            Times.Once);
+    }
+
+    /// <summary>
+    /// When a package references a stable version in one target framework and a prerelease version in another,
+    /// each version is updated to the latest stable or prerelease version respectively, and the preview restore
+    /// uses the new version for only the target frameworks that reference it.
+    /// </summary>
+    [Fact]
+    public async Task MultiTargeting_SpecificPackageWithoutVersion_StableAndPrereleaseVersionsPerTfm_UpdatesEachVersionInPreviewRestore()
+    {
+        // Arrange
+        PackageSpec packageSpec = CreateMultiTargetingPackageSpecWithPerTfmVersions("1.0.0", "2.0.0-beta.1");
+
+        TestData testData = InitTest([new Pkg { Id = "Contoso.Lib", VersionRange = null }], packageSpec);
+        SetupLatestVersion(testData, "Contoso.Lib", prerelease: false, "1.5.0");
+        SetupLatestVersion(testData, "Contoso.Lib", prerelease: true, "2.0.0-rc.1");
+
+        DependencyGraphSpec? previewDgSpec = null;
+        testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
+            It.IsAny<DependencyGraphSpec>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
+            It.IsAny<CancellationToken>()))
+            .Callback<DependencyGraphSpec, ILogger, Action<IReadOnlyList<PackageDowngrade>>?, CancellationToken>((dgSpec, _, _, _) => previewDgSpec = dgSpec)
+            .ReturnsAsync(Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success));
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
+        VerifyUpdatePackageReference(testData, ["netstandard2.0"], currentVersion: "[1.0.0, )", newVersion: "[1.5.0, )");
+        VerifyUpdatePackageReference(testData, ["net9.0"], currentVersion: "[2.0.0-beta.1, )", newVersion: "[2.0.0-rc.1, )");
+
+        previewDgSpec.Should().NotBeNull();
+        PackageSpec previewProject = previewDgSpec!.Projects.Single();
+        GetDependencyVersion(previewProject, "netstandard2.0", "Contoso.Lib").Should().Be("[1.5.0, )");
+        GetDependencyVersion(previewProject, "net9.0", "Contoso.Lib").Should().Be("[2.0.0-rc.1, )");
+    }
+
+    /// <summary>
+    /// When an explicit version is requested for a package that references different versions in different target
+    /// frameworks, only the target frameworks that don't already reference the requested version are updated, and no
+    /// "already using the same version" warning is logged.
+    /// </summary>
+    [Fact]
+    public async Task MultiTargeting_SpecificPackageWithVersion_OneTfmAlreadyUsesVersion_UpdatesOtherTfm()
+    {
+        // Arrange
+        PackageSpec packageSpec = CreateMultiTargetingPackageSpecWithPerTfmVersions("1.0.0", "2.0.0");
+
+        TestData testData = InitTest([new Pkg { Id = "Contoso.Lib", VersionRange = VersionRange.Parse("2.0.0") }], packageSpec);
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
+        VerifyUpdatePackageReference(testData, ["netstandard2.0"], currentVersion: "[1.0.0, )", newVersion: "[2.0.0, )");
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
+            It.IsAny<PackageSpec>(),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
+            It.IsAny<ILogger>()),
+            Times.Once);
+        testData.LoggerMock.Verify(x => x.LogMinimal(
+            string.Format(Strings.Warning_AlreadyUsingSameVersion, "Contoso.Lib", "2.0.0"),
+            It.IsAny<ConsoleColor>()),
+            Times.Never);
+    }
+
+    /// <summary>
+    /// When an explicit version is requested for a package that target frameworks reference with equal version ranges
+    /// written differently, the target frameworks are updated together by a single update.
+    /// </summary>
+    [Fact]
+    public async Task MultiTargeting_SpecificPackageWithVersion_EqualVersionRangesWrittenDifferently_UpdatesTfmsTogether()
+    {
+        // Arrange
+        PackageSpec packageSpec = CreateMultiTargetingPackageSpecWithPerTfmVersions("1.0.0", "[1.0.0, )");
+
+        TestData testData = InitTest([new Pkg { Id = "Contoso.Lib", VersionRange = VersionRange.Parse("2.0.0") }], packageSpec);
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
+        VerifyUpdatePackageReference(testData, ["netstandard2.0", "net9.0"], currentVersion: "[1.0.0, )", newVersion: "[2.0.0, )");
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
+            It.IsAny<PackageSpec>(),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
+            It.IsAny<ILogger>()),
+            Times.Once);
+    }
+
+    /// <summary>
+    /// When an explicit version is requested that equals the referenced version range but is written differently, the
+    /// package isn't updated and the "already using the same version" warning is logged.
+    /// </summary>
+    [Fact]
+    public async Task MultiTargeting_SpecificPackageWithVersion_EqualVersionRangeWrittenDifferently_DoesNotUpdate()
+    {
+        // Arrange
+        PackageSpec packageSpec = CreateMultiTargetingPackageSpecWithPerTfmVersions("2.0.0", "2.0.0");
+
+        TestData testData = InitTest([new Pkg { Id = "Contoso.Lib", VersionRange = VersionRange.Parse("[2.0.0, )") }], packageSpec);
+
+        // Act
+        await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
+            It.IsAny<PackageSpec>(),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
+            It.IsAny<ILogger>()),
+            Times.Never);
+        testData.LoggerMock.Verify(x => x.LogMinimal(
+            string.Format(Strings.Warning_AlreadyUsingSameVersion, "Contoso.Lib", "[2.0.0, )"),
+            It.IsAny<ConsoleColor>()),
+            Times.Once);
+    }
+
+    /// <summary>
+    /// When the latest version is requested for a package whose version in one target framework is already the
+    /// latest, only the other target framework is updated, and no "already highest version" warning is logged.
+    /// </summary>
+    [Fact]
+    public async Task MultiTargeting_SpecificPackageWithoutVersion_OneTfmAlreadyLatest_UpdatesOtherTfm()
+    {
+        // Arrange
+        PackageSpec packageSpec = CreateMultiTargetingPackageSpecWithPerTfmVersions("1.0.0", "2.0.0");
+
+        TestData testData = InitTest([new Pkg { Id = "Contoso.Lib", VersionRange = null }], packageSpec);
+        SetupLatestVersion(testData, "Contoso.Lib", prerelease: false, "2.0.0");
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
+        VerifyUpdatePackageReference(testData, ["netstandard2.0"], currentVersion: "[1.0.0, )", newVersion: "[2.0.0, )");
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
+            It.IsAny<PackageSpec>(),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
+            It.IsAny<ILogger>()),
+            Times.Once);
+        testData.LoggerMock.Verify(x => x.LogMinimal(
+            string.Format(Strings.Warning_AlreadyHighestVersion, "Contoso.Lib", "2.0.0", packageSpec.FilePath),
+            It.IsAny<ConsoleColor>()),
+            Times.Never);
+    }
+
+    private static PackageSpec CreateMultiTargetingPackageSpecWithPerTfmVersions(string netstandardVersion, string net9Version)
+    {
+        return new TestPackageSpecFactory(builder =>
+        {
+            builder.WithProperty("TargetFrameworks", "netstandard2.0;net9.0");
+        })
+            .WithInnerBuild(builder =>
+            {
+                builder.WithProperty("TargetFramework", "netstandard2.0")
+                       .WithItem("PackageReference", "Contoso.Lib", [new("Version", netstandardVersion)]);
+            })
+            .WithInnerBuild(builder =>
+            {
+                builder.WithProperty("TargetFramework", "net9.0")
+                       .WithItem("PackageReference", "Contoso.Lib", [new("Version", net9Version)]);
+            }).Build();
+    }
+
+    private static void SetupLatestVersion(TestData testData, string packageId, bool prerelease, string version)
+    {
+        testData.IoMock.Setup(x => x.GetLatestVersionAsync(
+            packageId,
+            prerelease,
+            It.IsAny<IReadOnlyList<string>>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PackageVersionLookupResult(NuGetVersion.Parse(version), VersionInCooldown: null));
+    }
+
+    private static void VerifyUpdatePackageReference(TestData testData, string[] targetFrameworkAliases, string currentVersion, string newVersion)
+    {
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
+            It.IsAny<PackageSpec>(),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.Is<List<string>>(aliases => aliases.SequenceEqual(targetFrameworkAliases)),
+            It.Is<PackageUpdateCommandRunner.PackageToUpdate>(p =>
+                p.Id == "Contoso.Lib"
+                && p.CurrentVersion.ToString() == currentVersion
+                && p.NewVersion.ToString() == newVersion),
+            It.IsAny<ILogger>()),
+            Times.Once);
+    }
+
+    private static string? GetDependencyVersion(PackageSpec project, string targetAlias, string packageId)
+    {
+        return project.TargetFrameworks
+            .Single(tfm => tfm.TargetAlias == targetAlias)
+            .Dependencies
+            .Single(dependency => dependency.Name == packageId)
+            .LibraryRange.VersionRange?.ToString();
     }
 
     [Fact]
@@ -357,7 +593,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(p => p.Count == 1 && p[0] == "dev"),
@@ -392,7 +628,7 @@ public class SingleProjectTests
         // Assert
         exitCode.Should().Be(0);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -448,7 +684,7 @@ public class SingleProjectTests
         exitCode.Should().Be(0);
 
         // Unconditional package (in all TFMs) - updated with both framework aliases
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(p => p.Count == 2),
@@ -457,7 +693,7 @@ public class SingleProjectTests
             Times.Once);
 
         // Conditional package (only in "apple") - updated with specific framework alias
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.Is<List<string>>(p => p.Count == 1 && p[0] == "apple"),
@@ -495,9 +731,10 @@ public class SingleProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()), Times.Never);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -529,9 +766,10 @@ public class SingleProjectTests
         testData.IoMock.Verify(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()), Times.Once);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -564,6 +802,7 @@ public class SingleProjectTests
         {
             CommandArgs = commandArgs,
             IoMock = ioMock,
+            UpdatesMock = PackageUpdateRecorder.Setup(ioMock),
             LoggerMock = loggerMock
         };
 
@@ -637,7 +876,7 @@ public class SingleProjectTests
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Error);
         testData.LoggerMock.Verify(x => x.LogError(Messages.Error_PackageSourceMappingNotFound("Test.Package")),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -676,7 +915,7 @@ public class SingleProjectTests
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Error);
         testData.LoggerMock.Verify(x => x.LogError(Messages.Error_PackageSourceMappingNotFound("Test.Package")),
             Times.Once);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -793,7 +1032,7 @@ public class SingleProjectTests
                 Times.Once);
         }
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -801,7 +1040,7 @@ public class SingleProjectTests
             It.IsAny<ILogger>()),
             Times.Once);
 
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -811,7 +1050,7 @@ public class SingleProjectTests
 
         if (auditMode.Equals("all", StringComparison.OrdinalIgnoreCase))
         {
-            testData.IoMock.Verify(x => x.UpdatePackageReference(
+            testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
                 It.IsAny<PackageSpec>(),
                 It.IsAny<IPackageUpdateIO.RestoreResult>(),
                 It.IsAny<List<string>>(),
@@ -866,7 +1105,7 @@ public class SingleProjectTests
 
         // Assert
         exitCode.Should().Be(PackageUpdateCommandRunner.ExitCodes.Success);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -945,7 +1184,7 @@ public class SingleProjectTests
             It.IsAny<IReadOnlyList<IReadOnlyDictionary<string, IReadOnlyList<PackageVulnerabilityInfo>>>>(),
             It.IsAny<CancellationToken>()),
             Times.Never);
-        testData.IoMock.Verify(x => x.UpdatePackageReference(
+        testData.UpdatesMock.Verify(x => x.UpdatePackageReference(
             It.IsAny<PackageSpec>(),
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<List<string>>(),
@@ -1047,16 +1286,9 @@ public class SingleProjectTests
         ioMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
             It.IsAny<DependencyGraphSpec>(),
             It.IsAny<ILogger>(),
+            It.IsAny<Action<IReadOnlyList<PackageDowngrade>>?>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(restoreResult);
-
-        ioMock.Setup(x => x.UpdatePackageReference(
-            It.IsAny<PackageSpec>(),
-            It.IsAny<IPackageUpdateIO.RestoreResult>(),
-            It.IsAny<List<string>>(),
-            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
-            It.IsAny<ILogger>()));
-
         ioMock.Setup(x => x.CommitAsync(
             It.IsAny<IPackageUpdateIO.RestoreResult>(),
             It.IsAny<CancellationToken>()))
@@ -1078,6 +1310,7 @@ public class SingleProjectTests
         {
             CommandArgs = commandArgs,
             IoMock = ioMock,
+            UpdatesMock = PackageUpdateRecorder.Setup(ioMock),
             LoggerMock = loggerMock
         };
         return testData;
@@ -1213,6 +1446,7 @@ public class SingleProjectTests
     {
         public required PackageUpdateArgs CommandArgs { get; init; }
         public required Mock<IPackageUpdateIO> IoMock { get; init; }
+        public required Mock<IPackageUpdateRecorder> UpdatesMock { get; init; }
         public required Mock<ILoggerWithColor> LoggerMock { get; init; }
     }
 }
