@@ -1,6 +1,9 @@
 // Copyright (c) .NET Foundation. All rights reserved.
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
+using System;
+using System.Diagnostics;
+using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Test.Apex.VisualStudio.Solution;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -24,10 +27,13 @@ namespace NuGet.Tests.Apex
             }
 
             using var testContext = new ApexTestContext(VisualStudio, projectTemplate, Logger, simpleTestPathContext: pathContext);
+            // init.ps1 also logs to a file, so runs can be observed without a PMC command, which itself triggers legacy initialization.
+            var initLogPath = Path.Combine(pathContext.WorkingDirectory, "init.log");
+            var escapedInitLogPath = initLogPath.Replace("'", "''");
             var first = new SimpleTestPackageContext("ExplicitInitScript", "1.0.0");
-            first.AddFile("tools/init.ps1", "$global:ExplicitInitCount++; function global:Get-ExplicitInitVersion { 'version-one' }");
+            first.AddFile("tools/init.ps1", $"$global:ExplicitInitCount++; Add-Content -LiteralPath '{escapedInitLogPath}' -Value 'version-one'; function global:Get-ExplicitInitVersion {{ 'version-one' }}");
             var second = new SimpleTestPackageContext("ExplicitInitScript", "2.0.0");
-            second.AddFile("tools/init.ps1", "$global:ExplicitInitCount++; function global:Get-ExplicitInitVersion { 'version-two' }");
+            second.AddFile("tools/init.ps1", $"$global:ExplicitInitCount++; Add-Content -LiteralPath '{escapedInitLogPath}' -Value 'version-two'; function global:Get-ExplicitInitVersion {{ 'version-two' }}");
             await SimpleTestPackageUtility.CreatePackagesAsync(pathContext.PackageSource, first, second);
 
             var console = GetConsole(testContext.Project);
@@ -67,10 +73,31 @@ namespace NuGet.Tests.Apex
             Assert.IsNotNull(solutionPath, console.GetText());
             testContext.SolutionService.SaveAndClose();
             console.Execute("$global:ExplicitInitCount = 0; Remove-Item function:\\Get-ExplicitInitVersion -ErrorAction Ignore");
+            File.Delete(initLogPath);
             testContext.SolutionService.Open(solutionPath);
             GetNuGetTestService().WaitForAutoRestore();
+
+            // Check solution-open initialization before running any PMC command.
+            if (ControlPowerShellScriptExecutionEnabled)
+            {
+                Assert.IsFalse(File.Exists(initLogPath), "init.ps1 ran automatically when the solution was reopened.");
+            }
+            else
+            {
+                var stopwatch = Stopwatch.StartNew();
+                while (!File.Exists(initLogPath) && stopwatch.Elapsed < TimeSpan.FromMinutes(1))
+                {
+                    await Task.Delay(500);
+                }
+                Assert.IsTrue(File.Exists(initLogPath), "init.ps1 didn't run automatically when the solution was reopened.");
+            }
+
             AssertInitState("after-reopen", ControlPowerShellScriptExecutionEnabled ? 0 : 1,
                 ControlPowerShellScriptExecutionEnabled ? "not-initialized" : "version-two");
+            if (ControlPowerShellScriptExecutionEnabled)
+            {
+                Assert.IsFalse(File.Exists(initLogPath), "init.ps1 ran automatically before a PMC command.");
+            }
 
             if (ControlPowerShellScriptExecutionEnabled)
             {

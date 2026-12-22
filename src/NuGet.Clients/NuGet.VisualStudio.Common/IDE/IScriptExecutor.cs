@@ -22,5 +22,8 @@ namespace NuGet.PackageManagement.VisualStudio
         bool TryMarkVisited(PackageIdentity packageIdentity, PackageInitPS1State initPS1State);
 
         Task<bool> ExecuteInitScriptAsync(PackageIdentity packageIdentity);
+
+        /// <summary>Appends a package's tools directory to the process PATH, if it isn't already present.</summary>
+        void AddToolsPath(string toolsPath);
     }
 }

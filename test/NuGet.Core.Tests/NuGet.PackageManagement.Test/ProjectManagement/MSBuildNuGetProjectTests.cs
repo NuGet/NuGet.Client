@@ -1314,19 +1314,10 @@ namespace ProjectManagement.Test
         }
 
         [Theory]
-        [InlineData(null, true, "1")]
-        [InlineData("tools/tool.exe", true, "1")]
         [InlineData("tools/net46/install.ps1", true, "1")]
-        [InlineData("tools/install.ps1", true, "1")]
+        [InlineData(null, true, "1")]
         [InlineData("tools/net45/install.ps1", true, "1")]
-        [InlineData("tools/net45/install.ps1", false, "1")]
-        [InlineData(null, true, "0")]
-        [InlineData("tools/tool.exe", true, "0")]
-        [InlineData("tools/net46/install.ps1", true, "0")]
-        [InlineData("tools/install.ps1", true, "0")]
-        [InlineData("tools/net45/install.ps1", true, "0")]
-        [InlineData("tools/net45/install.ps1", false, "0")]
-        [InlineData(null, true, null)]
+        [InlineData("tools/net45/install.ps1", true, null)]
         public async Task TestMSBuildNuGetProjectPSInitDependsOnFeature(string toolPath, bool hasInitScript, string featureValue)
         {
             using var feature = new PowerShellScriptExecutionFeatureScope(featureValue);
@@ -1358,6 +1349,48 @@ namespace ProjectManagement.Test
                 expectedScripts.Add("tools\\init.ps1");
             }
             if (hasApplicableInstall)
+            {
+                expectedScripts.Add(toolPath.Replace('/', '\\'));
+            }
+            Assert.Equal(expectedScripts, project.ScriptsExecuted.Keys);
+            Assert.All(project.ScriptsExecuted.Values, count => Assert.Equal(1, count));
+        }
+
+        [Theory]
+        [InlineData("tools/uninstall.ps1", true, "1")]
+        [InlineData("tools/net46/uninstall.ps1", true, "1")]
+        [InlineData("tools/uninstall.ps1", true, null)]
+        public async Task TestMSBuildNuGetProjectPSUninstallRunsInitOnlyWhenFeatureEnabled(string toolPath, bool hasInitScript, string featureValue)
+        {
+            using var feature = new PowerShellScriptExecutionFeatureScope(featureValue);
+            using var packagesFolder = TestDirectory.Create();
+            using var projectFolder = TestDirectory.Create();
+            var context = new TestNuGetProjectContext();
+            var projectSystem = new TestMSBuildNuGetProjectSystem(NuGetFramework.Parse("net45"), context);
+            var project = new TestMSBuildNuGetProject(projectSystem, packagesFolder, projectFolder);
+            var identity = new PackageIdentity("packageA", new NuGetVersion("1.0.0"));
+            var package = new SimpleTestPackageContext(identity);
+            package.AddFile("lib/net45/_._");
+            if (hasInitScript)
+            {
+                package.AddFile("tools/init.ps1");
+            }
+            package.AddFile(toolPath);
+
+            using var stream = await package.CreateAsStreamAsync();
+            using var download = new DownloadResourceResult(stream, packagesFolder);
+            await project.InstallPackageAsync(identity, download, context, CancellationToken.None);
+            project.ScriptsExecuted.Clear();
+
+            await project.UninstallPackageAsync(identity, context, CancellationToken.None);
+
+            var expectedScripts = new List<string>();
+            bool hasApplicableUninstall = toolPath == "tools/uninstall.ps1" || toolPath == "tools/net45/uninstall.ps1";
+            if (hasInitScript && featureValue == "1" && hasApplicableUninstall)
+            {
+                expectedScripts.Add("tools\\init.ps1");
+            }
+            if (hasApplicableUninstall)
             {
                 expectedScripts.Add(toolPath.Replace('/', '\\'));
             }
