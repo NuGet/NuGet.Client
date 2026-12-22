@@ -46,15 +46,18 @@ namespace NuGetConsole.Host.PowerShell.Test
         }
 
         [Theory]
-        [InlineData(true, false, 1, false)]
-        [InlineData(true, true, 0, false)]
-        [InlineData(false, false, 0, false)]
-        [InlineData(true, false, 2, true)]
-        public async Task Initialize_RaisesEventOnlyForUnvisitedInitScriptAsync(
-            bool hasInitScript, bool alreadyVisited, int expectedCount, bool changeSolutionBetweenScripts)
+        [InlineData(true, false, 1, false, false)]
+        [InlineData(true, true, 0, false, false)]
+        [InlineData(false, false, 0, false, false)]
+        [InlineData(true, false, 2, true, false)]
+        [InlineData(true, false, 0, false, true)]
+        [InlineData(false, false, 0, false, true)]
+        public async Task Initialize_ChecksToolsPathAndOnlyRunsUnvisitedInitScriptsWhenEnabledAsync(
+            bool hasInitScript, bool alreadyVisited, int expectedCount, bool changeSolutionBetweenScripts, bool disableAutomaticInitScripts)
         {
             using var pathContext = new SimpleTestPathContext();
             var package = new SimpleTestPackageContext("TestPackage", "1.0.0");
+            package.AddFile("tools/tool.txt");
             if (hasInitScript)
             {
                 package.AddFile("tools/init.ps1", "$global:InitScriptExecuted = $true");
@@ -124,7 +127,13 @@ namespace NuGetConsole.Host.PowerShell.Test
                 .Returns(Mock.Of<IRestoreProgressReporter>());
             _globalServiceProvider.AddService(typeof(SComponentModel), componentModel.Object);
 
+            // Simulate already registered tools directories without changing the test process PATH.
             var environment = new Mock<IEnvironmentVariableReader>();
+            environment.Setup(e => e.GetEnvironmentVariable("NUGET_CONTROL_POWERSHELL_SCRIPT_EXECUTION"))
+                .Returns(disableAutomaticInitScripts ? "1" : "0");
+            environment.Setup(e => e.GetEnvironmentVariable("path")).Returns(
+                Path.Combine(installPath, "tools") + Path.PathSeparator +
+                Path.Combine(pathContext.PackagesV2, "NextPackage.1.0.0", "tools"));
             using var runspace = RunspaceFactory.CreateRunspace();
             runspace.Open();
             var runspaceManager = new Mock<IRunspaceManager>();
@@ -157,10 +166,15 @@ namespace NuGetConsole.Host.PowerShell.Test
                     Assert.True(runspace.SessionStateProxy.GetVariable("NextInitScriptExecuted") is true);
                 }
 
+                environment.Verify(e => e.GetEnvironmentVariable("path"), Times.Exactly(packages.Count));
                 scriptExecutor.Verify(s => s.TryMarkVisited(
                     It.Is<PackageIdentity>(p => PackageIdentityComparer.Default.Equals(p, identity)),
                     PackageInitPS1State.FoundAndExecuted),
-                    Times.Exactly(hasInitScript ? 1 : 0));
+                    Times.Exactly(hasInitScript && !disableAutomaticInitScripts ? 1 : 0));
+                if (disableAutomaticInitScripts)
+                {
+                    scriptExecutor.Verify(s => s.TryMarkVisited(It.IsAny<PackageIdentity>(), It.IsAny<PackageInitPS1State>()), Times.Never);
+                }
             }
             finally
             {

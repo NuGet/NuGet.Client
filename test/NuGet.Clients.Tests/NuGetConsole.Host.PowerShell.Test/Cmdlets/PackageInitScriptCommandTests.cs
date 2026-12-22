@@ -41,7 +41,6 @@ namespace NuGetConsole.Host.PowerShell.Test
         private readonly string? _originalFeatureEnvironmentVariable;
         private readonly Mock<IComponentModel> _componentModel = new Mock<IComponentModel>();
         private readonly Mock<IVsSolutionManager> _solutionManager = new Mock<IVsSolutionManager>();
-        private readonly Mock<IScriptExecutor> _scriptExecutor = new Mock<IScriptExecutor>();
 
         public PackageInitScriptCommandTests(GlobalServiceProvider globalServiceProvider)
         {
@@ -57,10 +56,11 @@ namespace NuGetConsole.Host.PowerShell.Test
             _componentModel.Setup(model => model.GetService<IDeleteOnRestartManager>()).Returns(Mock.Of<IDeleteOnRestartManager>());
             _componentModel.Setup(model => model.GetService<IRestoreProgressReporter>()).Returns(Mock.Of<IRestoreProgressReporter>());
             var visitedScripts = new HashSet<PackageIdentity>(PackageIdentityComparer.Default);
-            _scriptExecutor.Setup(executor => executor.TryMarkVisited(
+            var scriptExecutor = new Mock<IScriptExecutor>();
+            scriptExecutor.Setup(executor => executor.TryMarkVisited(
                     It.IsAny<PackageIdentity>(), It.IsAny<PackageInitPS1State>()))
                 .Returns((PackageIdentity identity, PackageInitPS1State state) => visitedScripts.Add(identity));
-            _componentModel.Setup(model => model.GetService<IScriptExecutor>()).Returns(_scriptExecutor.Object);
+            _componentModel.Setup(model => model.GetService<IScriptExecutor>()).Returns(scriptExecutor.Object);
             globalServiceProvider.AddService(typeof(SComponentModel), _componentModel.Object);
             ServiceLocator.InitializePackageServiceProvider(this);
         }
@@ -493,7 +493,7 @@ namespace NuGetConsole.Host.PowerShell.Test
         }
 
         [Fact]
-        public async Task ImportPackageInitScript_AddsToolsPathAsync()
+        public async Task ImportPackageInitScript_AddsToolsPathToSessionPathAsync()
         {
             using var context = new SimpleTestPathContext();
             await SetupPackagesAsync(context);
@@ -503,7 +503,8 @@ namespace NuGetConsole.Host.PowerShell.Test
             fixture.InvokeScript("Import-PackageInitScript -Packages Root");
 
             fixture.Errors.Should().BeEmpty();
-            _scriptExecutor.Verify(executor => executor.AddToolsPath(toolsPath), Times.Once);
+            ((string)fixture.InvokeScript("$env:PATH").Single().BaseObject).Split(Path.PathSeparator).Should().Contain(toolsPath);
+            (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator).Should().NotContain(toolsPath);
         }
 
         [Theory]

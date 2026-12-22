@@ -21,11 +21,6 @@
     <PackageReference Include="Newtonsoft.Json" NoWarn="NU1605" />
   </ItemGroup>
 
-  <ItemGroup Label="NuGet Shared">
-    <Compile Include="$(SharedDirectory)\NuGetFeatureFlags.cs" />
-    <Compile Include="$(SharedDirectory)\AotCompatibilityAttributes.cs" />
-  </ItemGroup>
-
   <ItemGroup>
     <Compile Update="Resources.Designer.cs">
       <DesignTime>true</DesignTime>
