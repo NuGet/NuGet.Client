@@ -473,24 +473,21 @@ namespace NuGet.ProjectManagement
 
             // Step-2: Execute powershell script - uninstall.ps1
             var toolItemGroups = packageReader.GetToolItems();
-            var compatibleToolItemsGroup = MSBuildNuGetProjectSystemUtility
-                .GetMostCompatibleGroup(packageTargetFramework, toolItemGroups);
-            compatibleToolItemsGroup = MSBuildNuGetProjectSystemUtility.Normalize(compatibleToolItemsGroup);
-
-            if (MSBuildNuGetProjectSystemUtility.IsValid(compatibleToolItemsGroup))
+            var uninstallPS1RelativePath = PackageScriptExecution.GetScript(
+                toolItemGroups, packageTargetFramework, PowerShellScripts.Uninstall);
+            if (!string.IsNullOrEmpty(uninstallPS1RelativePath))
             {
-                var uninstallPS1RelativePath = compatibleToolItemsGroup.Items.FirstOrDefault(
-                    p => p.EndsWith(Path.DirectorySeparatorChar + PowerShellScripts.Uninstall,
-                                    StringComparison.OrdinalIgnoreCase));
-
-                if (!string.IsNullOrEmpty(uninstallPS1RelativePath))
+                var packageInstallPath = FolderNuGetProject.GetInstalledPath(packageIdentity);
+                PackageScriptExecution.ThrowIfUninstallFilesMissing(
+                    nuGetProjectContext, packageIdentity, Path.Combine(packageInstallPath, uninstallPS1RelativePath));
+                PackageScriptExecution.ThrowIfBlocked(nuGetProjectContext,
+                    new[] { Path.Combine(packageInstallPath, uninstallPS1RelativePath) });
+                var scriptBehavior = PackageScriptExecution.GetBehavior(nuGetProjectContext);
+                if (scriptBehavior == PackageScriptBehavior.Run || scriptBehavior == PackageScriptBehavior.RunWithInit)
                 {
-                    var packageInstallPath = FolderNuGetProject.GetInstalledPath(
-                        packageIdentity);
-
                     // Before automatic init.ps1 execution was disabled, init.ps1 ran before PMC commands, so uninstall.ps1 can depend on it.
-                    // Run init.ps1 first, as install does before install.ps1.
-                    if (NuGet.Shared.NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled())
+                    // Run init.ps1 first, as install does before install.ps1. GetBehavior returns Run when the feature is disabled.
+                    if (scriptBehavior == PackageScriptBehavior.RunWithInit)
                     {
                         await ExecuteInitPS1Async(packageIdentity, packageInstallPath, toolItemGroups, nuGetProjectContext, throwOnFailure: false, token);
                     }
