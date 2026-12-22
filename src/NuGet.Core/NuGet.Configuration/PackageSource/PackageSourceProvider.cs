@@ -1036,7 +1036,7 @@ namespace NuGet.Configuration
 
         internal static bool IsPackageSourceDisabled(AddItem? disabledSource)
         {
-            // Unrecognized values retain the legacy behavior of disabling the source.
+            // Unrecognized values disable the source.
             return disabledSource != null && (!bool.TryParse(disabledSource.Value, out var isDisabled) || isDisabled);
         }
 

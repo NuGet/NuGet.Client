@@ -394,7 +394,8 @@ namespace NuGet.Configuration
         [Theory]
         [InlineData("true", false)]
         [InlineData("false", true)]
-        public void DefaultAuditSources_ConfigWithDisabledEntry_UsesValue(string disabledValue, bool expectedEnabled)
+        public void DefaultAuditSources_ConfigWithDisabledEntry_DeterminesEnabledStateFromDisabledValue(
+            string disabledValue, bool expectedEnabled)
         {
             // Arrange
             using (var mockBaseDirectory = TestDirectory.CreateInTemp())

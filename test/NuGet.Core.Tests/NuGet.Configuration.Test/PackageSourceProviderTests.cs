@@ -716,7 +716,8 @@ namespace NuGet.Configuration.Test
         [InlineData("False", true)]
         [InlineData(" false ", true)]
         [InlineData("invalid", false)]
-        public void LoadPackageSources_WithDisabledEntry_UsesValue(string disabledValue, bool expectedEnabled)
+        public void LoadPackageSources_WithDisabledEntry_DeterminesEnabledStateFromDisabledValue(
+            string disabledValue, bool expectedEnabled)
         {
             // Arrange
             var settings = new Mock<ISettings>(MockBehavior.Strict);
@@ -995,7 +996,8 @@ namespace NuGet.Configuration.Test
         [InlineData("sdfds", false)]
         [InlineData("true", false)]
         [InlineData("false", true)]
-        public void IsPackageSourceEnabled_WithDisabledEntry_UsesValue(string disabledValue, bool expectedEnabled)
+        public void IsPackageSourceEnabled_WithDisabledEntry_DeterminesEnabledStateFromDisabledValue(
+            string disabledValue, bool expectedEnabled)
         {
             // Arrange
             var settings = new Mock<ISettings>(MockBehavior.Strict);
@@ -1437,16 +1439,16 @@ namespace NuGet.Configuration.Test
         }
 
         [Theory]
-        [InlineData(null)]
-        [InlineData("false")]
-        public void UpdatePackageSource_WithUpdateEnabled_DisablesEnabledSource(string? disabledValue)
+        [InlineData(false)]
+        [InlineData(true)]
+        public void UpdatePackageSource_WithUpdateEnabled_DisablesEnabledSource(bool hasDisabledEntry)
         {
             using var directory = TestDirectory.Create();
 
             // Arrange
-            var disabledSection = disabledValue is null
-                ? string.Empty
-                : $"""<disabledPackageSources><add key="source" value="{disabledValue}" /></disabledPackageSources>""";
+            var disabledSection = hasDisabledEntry
+                ? """<disabledPackageSources><add key="source" value="false" /></disabledPackageSources>"""
+                : string.Empty;
             var configContents = $"""
                 <?xml version="1.0" encoding="utf-8"?>
                 <configuration>
@@ -1475,16 +1477,16 @@ namespace NuGet.Configuration.Test
         }
 
         [Theory]
-        [InlineData(null)]
-        [InlineData("false")]
-        public void UpdatePackageSource_ShouldUpdateAllowInsecureConnections(string? disabledValue)
+        [InlineData(false)]
+        [InlineData(true)]
+        public void UpdatePackageSource_ShouldUpdateAllowInsecureConnections(bool hasDisabledEntry)
         {
             using var directory = TestDirectory.Create();
 
             // Arrange
-            var disabledSection = disabledValue is null
-                ? string.Empty
-                : $"""<disabledPackageSources><add key="default-http" value="{disabledValue}" /></disabledPackageSources>""";
+            var disabledSection = hasDisabledEntry
+                ? """<disabledPackageSources><add key="default-http" value="false" /></disabledPackageSources>"""
+                : string.Empty;
             var configContents = $"""
                 <?xml version="1.0" encoding="utf-8"?>
                 <configuration>
@@ -1516,7 +1518,8 @@ namespace NuGet.Configuration.Test
             var parsedSource = children[0];
             parsedSource.Key.Should().Be("default-http");
             parsedSource.AllowInsecureConnections.Should().Be("True");
-            SettingsUtility.GetValueForAddItem(settings, "disabledPackageSources", "default-http").Should().Be(disabledValue);
+            SettingsUtility.GetValueForAddItem(settings, "disabledPackageSources", "default-http")
+                .Should().Be(hasDisabledEntry ? "false" : null);
         }
 
         [Fact]
@@ -1608,18 +1611,19 @@ namespace NuGet.Configuration.Test
                         <add key="a" value="http://a.test" />
                     </packageSources>
                     """;
-                string parentDisabled = parentValue is null ? string.Empty : $"""<add key="a" value="{parentValue}" />""";
-                string childDisabled = childValue is null ? string.Empty : $"""<add key="a" value="{childValue}" />""";
+                string parentDisabledEntry = parentValue is null
+                    ? string.Empty : $"""<add key="a" value="{parentValue}" />""";
+                string childDisabledEntry = childValue is null ? string.Empty : $"""<add key="a" value="{childValue}" />""";
                 var parentConfig = $"""
                     <configuration>
                         {(sourceInChild ? string.Empty : SourceSection)}
-                        <disabledPackageSources>{parentDisabled}</disabledPackageSources>
+                        <disabledPackageSources>{parentDisabledEntry}</disabledPackageSources>
                     </configuration>
                     """;
                 var childConfig = $"""
                     <configuration>
                         {(sourceInChild ? SourceSection : string.Empty)}
-                        <disabledPackageSources>{childDisabled}</disabledPackageSources>
+                        <disabledPackageSources>{childDisabledEntry}</disabledPackageSources>
                     </configuration>
                     """;
                 SettingsTestUtils.CreateConfigurationFile("nuget.config", Path.Combine(directory, "a", "b"), parentConfig);
@@ -1718,12 +1722,12 @@ namespace NuGet.Configuration.Test
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void SavePackageSources_AddDisabledSourceToTheConfigContainingSource(bool hasFalseDisabledEntry)
+        public void SavePackageSources_AddDisabledSourceToTheConfigContainingSource(bool hasExistingEntry)
         {
             using (var directory = TestDirectory.Create())
             {
                 // Arrange
-                string disabledSection = hasFalseDisabledEntry
+                string disabledSection = hasExistingEntry
                     ? """<disabledPackageSources><add key="a" value="false" /></disabledPackageSources>"""
                     : string.Empty;
                 var config1Contents = $@"<?xml version=""1.0"" encoding=""utf-8""?>
@@ -2574,7 +2578,8 @@ namespace NuGet.Configuration.Test
         [Theory]
         [InlineData("true", false)]
         [InlineData("false", true)]
-        public void LoadAuditSources_ConfigWithDisabledEntry_UsesValue(string disabledValue, bool expectedEnabled)
+        public void LoadAuditSources_ConfigWithDisabledEntry_DeterminesEnabledStateFromDisabledValue(
+            string disabledValue, bool expectedEnabled)
         {
             // Arrange
             using TestDirectory testDirectory = TestDirectory.Create();
