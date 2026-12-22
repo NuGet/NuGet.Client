@@ -893,9 +893,10 @@ namespace NuGet.Packaging
 
         public void PopulateFiles(string basePath, IEnumerable<ManifestFile> files)
         {
+            var searchCache = new PathResolver.SearchCache();
             foreach (var file in files)
             {
-                AddFiles(basePath, file.Source!, file.Target, file.Exclude);
+                AddFiles(basePath, file.Source!, file.Target, file.Exclude, searchCache);
             }
         }
 
@@ -997,9 +998,14 @@ namespace NuGet.Packaging
 
         public void AddFiles(string basePath, string source, string? destination, string? exclude = null)
         {
+            AddFiles(basePath, source, destination, exclude, searchCache: null);
+        }
+
+        private void AddFiles(string basePath, string source, string? destination, string? exclude, PathResolver.SearchCache? searchCache)
+        {
             exclude = exclude?.Replace('\\', Path.DirectorySeparatorChar);
 
-            List<PhysicalPackageFile> searchFiles = ResolveSearchPattern(basePath, source.Replace('\\', Path.DirectorySeparatorChar), destination, _includeEmptyDirectories).ToList();
+            List<PhysicalPackageFile> searchFiles = ResolveSearchPattern(basePath, source.Replace('\\', Path.DirectorySeparatorChar), destination, _includeEmptyDirectories, searchCache).ToList();
 
             if (_includeEmptyDirectories)
             {
@@ -1021,10 +1027,10 @@ namespace NuGet.Packaging
             Files.AddRange(searchFiles);
         }
 
-        internal static IEnumerable<PhysicalPackageFile> ResolveSearchPattern(string basePath, string searchPath, string? targetPath, bool includeEmptyDirectories)
+        internal static IEnumerable<PhysicalPackageFile> ResolveSearchPattern(string basePath, string searchPath, string? targetPath, bool includeEmptyDirectories, PathResolver.SearchCache? searchCache = null)
         {
             string normalizedBasePath;
-            IEnumerable<PathResolver.SearchPathResult> searchResults = PathResolver.PerformWildcardSearch(basePath, searchPath, includeEmptyDirectories, out normalizedBasePath);
+            IEnumerable<PathResolver.SearchPathResult> searchResults = PathResolver.PerformWildcardSearch(basePath, searchPath, includeEmptyDirectories, out normalizedBasePath, searchCache);
 
             return searchResults.Select(result =>
                 result.IsFile
@@ -1106,12 +1112,9 @@ namespace NuGet.Packaging
             }
 
             // One or more exclusions may be specified in the file. Split it and prepend the base path to the wildcard provided.
-            var exclusions = exclude!.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var item in exclusions)
-            {
-                string wildCard = PathResolver.NormalizeWildcardForExcludedFiles(basePath, item);
-                PathResolver.FilterPackageFiles(searchFiles, p => p.SourcePath!, new[] { wildCard });
-            }
+            var wildCards = exclude!.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(item => PathResolver.NormalizeWildcardForExcludedFiles(basePath, item));
+            PathResolver.FilterPackageFiles(searchFiles, p => p.SourcePath!, wildCards);
         }
 
         private void CreatePart(ZipArchive package, string path, Stream sourceStream, DateTimeOffset lastWriteTime, StringBuilder warningMessage)
