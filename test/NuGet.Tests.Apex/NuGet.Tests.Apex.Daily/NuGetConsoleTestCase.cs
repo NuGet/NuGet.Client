@@ -257,7 +257,8 @@ namespace NuGet.Tests.Apex.Daily
                 // Assert
                 // EntityFramework has an install.ps1, so its init.ps1 runs during install; importing ensures it ran either way.
                 nugetConsole.Execute("Import-PackageInitScript -Packages EntityFramework");
-                nugetConsole.Execute("if (Get-Command Enable-Migrations -ErrorAction SilentlyContinue) { Write-Host 'ef-init-commands-available' }");
+                // Split the marker so it only appears in the output, not in the echoed command.
+                nugetConsole.Execute("if (Get-Command Enable-Migrations -ErrorAction SilentlyContinue) { Write-Host ('ef-init-commands-' + 'available') }");
                 Assert.IsTrue(nugetConsole.IsMessageFoundInPMC("ef-init-commands-available"), $"The EntityFramework init script did not run. PMC output: {nugetConsole.GetText()}");
 
                 // Act

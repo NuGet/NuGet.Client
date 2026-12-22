@@ -52,8 +52,9 @@ namespace NuGet.Tests.Apex
             else
             {
                 console.Execute("try { Get-PackageInitScript -ErrorAction Stop } catch { Write-Host ('get-disabled:' + $_.FullyQualifiedErrorId) }");
-                console.Execute("try { Import-PackageInitScript -ErrorAction Stop } catch { Write-Host ('import-disabled:' + $_.FullyQualifiedErrorId) }");
                 Assert.IsTrue(console.IsMessageFoundInPMC("get-disabled:NuGetPackageInitScriptFeatureDisabled"), console.GetText());
+
+                console.Execute("try { Import-PackageInitScript -ErrorAction Stop } catch { Write-Host ('import-disabled:' + $_.FullyQualifiedErrorId) }");
                 Assert.IsTrue(console.IsMessageFoundInPMC("import-disabled:NuGetPackageInitScriptFeatureDisabled"), console.GetText());
             }
             AssertInitState("after-commands", 1, "version-one");
