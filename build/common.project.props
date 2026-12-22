@@ -21,17 +21,9 @@
     <TargetFrameworksClientSdk Condition="'$(DotNetBuildSourceOnly)' == 'true'">$(LatestNETCoreTargetFramework)</TargetFrameworksClientSdk>
     <TargetFrameworksClientSdk Condition="'$(DotNetBuildSourceOnly)' != 'true'">$(NETFXTargetFramework);$(TargetFrameworksClientSdk)</TargetFrameworksClientSdk>
 
-    <!-- Other library projects, that aren't published to nuget.org, target the latest version of .NET -->
-    <TargetFrameworksLibrary>$(LatestNETCoreTargetFramework)</TargetFrameworksLibrary>
-    <TargetFrameworksLibrary Condition="'$(DotNetBuildSourceOnly)' != 'true'">$(NETFXTargetFramework);$(TargetFrameworksLibrary)</TargetFrameworksLibrary>
-
-    <!-- Target framework for runnable apps -->
-    <TargetFrameworksExe>$(LatestNETCoreTargetFramework)</TargetFrameworksExe>
-    <TargetFrameworksExe Condition="'$(DotNetBuildSourceOnly)' != 'true'">$(NETFXTargetFramework);$(TargetFrameworksExe)</TargetFrameworksExe>
-
-    <!-- Target frameworks for unit tests -->
-    <TargetFrameworksUnitTest>$(LatestNETCoreTargetFramework)</TargetFrameworksUnitTest>
-    <TargetFrameworksUnitTest Condition="'$(DotNetBuildSourceOnly)' != 'true'">$(NETFXTargetFramework);$(TargetFrameworksUnitTest)</TargetFrameworksUnitTest>
+    <!-- All other projects (libraries not published to nuget.org, apps, tests) target the latest version of .NET -->
+    <TargetFrameworksLatest>$(LatestNETCoreTargetFramework)</TargetFrameworksLatest>
+    <TargetFrameworksLatest Condition="'$(DotNetBuildSourceOnly)' != 'true'">$(NETFXTargetFramework);$(TargetFrameworksLatest)</TargetFrameworksLatest>
   </PropertyGroup>
 
   <!-- Common -->
