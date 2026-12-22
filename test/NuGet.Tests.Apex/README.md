@@ -7,6 +7,23 @@ Each individual tests starts a runner which will kick off a new Visual Studio pr
 Due to the fact that each tests starts its own Visual Studio process, these tests are repeatable and are not affected by state left from previous tests unlike the powershell based [End-to-End tests](../../scripts/e2etests/README.md) tests which run in sequence.
 In turn that makes these tests really slow, so be very mindful about not duplicating scenarios.
 
+## Testing feature flags
+
+Use `VisualStudio.Get<FeatureFlagService>().SetFeatureFlag` to override native Visual Studio feature flags.
+If NuGet reads or caches the flag during initialization, set it right after the Visual Studio host starts, before opening a solution or using NuGet services.
+
+`SetFeatureFlag` persists a local override that outlives the test.
+Before setting a flag, call `FeatureFlagTestService.CaptureOverride` to record the original local override, including whether one existed.
+Call `RestoreOverride` before stopping Visual Studio.
+When there was no local override, it removes the test's override instead of persisting the previous effective value, so remote settings keep their precedence.
+Don't use Apex's `FeatureFlagUpdateMethod.Transient` to avoid this, because it treats an absent value as `false`.
+
+If the feature can also be controlled by an environment variable, set that variable to an empty value in `VisualStudioHostConfiguration.Environment`.
+This keeps an override inherited from the test runner from masking the feature flag, without changing the runner's environment.
+
+To cover both flag states, put the scenario in a base class with a virtual property for the flag value, and derive separate enabled and disabled test classes from it.
+`SharedVisualStudioHostTestClass` shows the setup and cleanup sequence.
+
 ## Running Apex tests
 
 ### Running Apex tests in Visual Studio

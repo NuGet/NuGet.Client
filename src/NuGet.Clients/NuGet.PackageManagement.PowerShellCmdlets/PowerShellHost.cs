@@ -337,7 +337,7 @@ namespace NuGetConsole.Host.PowerShell.Implementation
 
                         NuGetPowerShellUsage.RaisePowerShellLoadEvent(isPMC: _isPmc);
 
-                        await ExecuteInitScriptsAsync(solutionSessionId);
+                        await InitializePackagesAsync(solutionSessionId);
 
                         // check if PMC console is actually opened, then only hook to solution load/close events.
                         if (_isPmc)
@@ -390,7 +390,7 @@ namespace NuGetConsole.Host.PowerShell.Implementation
             _scriptExecutor.Value.Reset();
 
             // Solution opened event is raised on the UI thread
-            // Go off the UI thread before calling likely expensive call of ExecuteInitScriptsAsync
+            // Go off the UI thread before calling the potentially expensive InitializePackagesAsync.
             // Also, it uses semaphores, do not call it from the UI thread
             Task.Run(async () =>
                 {
@@ -402,7 +402,7 @@ namespace NuGetConsole.Host.PowerShell.Implementation
                     {
                         if (await _solutionManager.Value.IsAllProjectsNominatedAsync())
                         {
-                            await ExecuteInitScriptsAsync(solutionSessionId);
+                            await InitializePackagesAsync(solutionSessionId);
                             break;
                         }
 
@@ -438,9 +438,9 @@ namespace NuGetConsole.Host.PowerShell.Implementation
             });
         }
 
-        private async Task ExecuteInitScriptsAsync(long solutionSessionId)
+        private async Task InitializePackagesAsync(long solutionSessionId)
         {
-            // Fix for Bug 1426 Disallow ExecuteInitScripts from being executed concurrently by multiple threads.
+            // Prevent package initialization from running concurrently.
 #pragma warning disable RS0030 // Do not used banned APIs
             using (await _initScriptsLock.EnterAsync())
             {
@@ -477,29 +477,39 @@ namespace NuGetConsole.Host.PowerShell.Implementation
 
                 var enumerator = new InstalledPackageEnumerator(_solutionManager.Value, _settings.Value);
                 var installedPackages = await enumerator.EnumeratePackagesAsync(packageManager, CancellationToken.None);
+                bool executeInitScripts = !NuGet.Shared.NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled(_environmentVariableReader);
 
                 foreach (var installedPackage in installedPackages)
                 {
-                    await ExecuteInitPs1Async(installedPackage.InstallPath, installedPackage.Identity, solutionSessionId);
+                    await InitializePackageAsync(installedPackage.InstallPath, installedPackage.Identity, solutionSessionId, executeInitScripts);
                 }
 
-                // We are done executing scripts, so record the restore and solution directory that we executed for.
-                // This aids the no-op logic above.
+                // Record the restore and solution directory to avoid repeating the scan.
                 _currentRestore = latestRestore;
                 _currentSolutionDirectory = latestSolutionDirectory;
             }
 #pragma warning restore RS0030 // Do not used banned APIs
         }
 
-        private async Task ExecuteInitPs1Async(string installPath, PackageIdentity identity, long solutionSessionId)
+        private async Task InitializePackageAsync(string installPath, PackageIdentity identity, long solutionSessionId, bool executeInitScript)
         {
             try
             {
                 var toolsPath = Path.Combine(installPath, "tools");
-                if (Directory.Exists(toolsPath))
+                bool hasToolsDirectory = Directory.Exists(toolsPath);
+                if (hasToolsDirectory)
                 {
                     AddPathToEnvironment(toolsPath, _environmentVariableReader);
+                }
 
+                // PATH makes tools available to PMC commands even when automatic script execution is disabled.
+                if (!executeInitScript)
+                {
+                    return;
+                }
+
+                if (hasToolsDirectory)
+                {
                     var scriptPath = Path.Combine(toolsPath, PowerShellScripts.Init);
                     if (File.Exists(scriptPath))
                     {
@@ -546,9 +556,9 @@ namespace NuGetConsole.Host.PowerShell.Implementation
             if (currentPaths.Add(path))
             {
                 var newPath = currentPath + Path.PathSeparator + path;
-#pragma warning disable RS0030 // Do not use banned APIs (This add a path to the PATH environment variable just for the PowerShell console session)
+#pragma warning disable RS0030 // Make package tools available in PMC by updating the Visual Studio process PATH.
                 Environment.SetEnvironmentVariable("path", newPath);
-#pragma warning restore RS0030 // Do not use banned APIs (This add a path to the PATH environment variable just for the PowerShell console session)
+#pragma warning restore RS0030
             }
         }
 
@@ -570,11 +580,10 @@ namespace NuGetConsole.Host.PowerShell.Implementation
 
             NuGetPowerShellUsage.RaiseCommandExecuteEvent(isPMC: console is IWpfConsole);
 
-            // since install.ps1/uninstall.ps1 could depend on init scripts, so we need to make sure
-            // to run it once for each solution
+            // Make newly installed tools available and run any enabled init scripts before dispatching the command.
             NuGetUIThreadHelper.JoinableTaskFactory.Run(async () =>
             {
-                await ExecuteInitScriptsAsync(solutionSessionId);
+                await InitializePackagesAsync(solutionSessionId);
             });
 
             ActiveConsole = console;
