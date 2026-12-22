@@ -505,7 +505,7 @@ namespace NuGetConsole.Host.PowerShell.Implementation
                 var toolsPath = Path.Combine(installPath, "tools");
                 if (Directory.Exists(toolsPath))
                 {
-                    AddPathToEnvironment(toolsPath, _environmentVariableReader);
+                    _scriptExecutor.Value.AddToolsPath(toolsPath);
 
                     var scriptPath = Path.Combine(toolsPath, PowerShellScripts.Init);
                     if (File.Exists(scriptPath))
@@ -539,23 +539,6 @@ namespace NuGetConsole.Host.PowerShell.Implementation
                 ReportError(ex);
 
                 ExceptionHelper.WriteErrorToActivityLog(ex);
-            }
-        }
-
-        private static void AddPathToEnvironment(string path, IEnvironmentVariableReader environmentVariableReader)
-        {
-            var currentPath = environmentVariableReader.GetEnvironmentVariable("path");
-
-            var currentPaths = new HashSet<string>(
-                currentPath.Split(Path.PathSeparator).Select(p => p.Trim()),
-                StringComparer.OrdinalIgnoreCase);
-
-            if (currentPaths.Add(path))
-            {
-                var newPath = currentPath + Path.PathSeparator + path;
-#pragma warning disable RS0030 // Do not use banned APIs (This add a path to the PATH environment variable just for the PowerShell console session)
-                Environment.SetEnvironmentVariable("path", newPath);
-#pragma warning restore RS0030 // Do not use banned APIs (This add a path to the PATH environment variable just for the PowerShell console session)
             }
         }
 

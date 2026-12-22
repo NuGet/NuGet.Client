@@ -255,8 +255,10 @@ namespace NuGet.Tests.Apex.Daily
                 nugetConsole.Execute($"install-package EntityFramework -source {source} -Verbose");
 
                 // Assert
-                nugetConsole.Execute("Import-PackageInitScript -Packages EntityFramework -Verbose");
-                Assert.IsTrue(nugetConsole.IsMessageFoundInPMC("init.ps1"), $"The EntityFramework init script was not explicitly imported. PMC output: {nugetConsole.GetText()}");
+                // EntityFramework has an install.ps1, so its init.ps1 runs during install; importing ensures it ran either way.
+                nugetConsole.Execute("Import-PackageInitScript -Packages EntityFramework");
+                nugetConsole.Execute("if (Get-Command Enable-Migrations -ErrorAction SilentlyContinue) { Write-Host 'ef-init-commands-available' }");
+                Assert.IsTrue(nugetConsole.IsMessageFoundInPMC("ef-init-commands-available"), $"The EntityFramework init script did not run. PMC output: {nugetConsole.GetText()}");
 
                 // Act
                 nugetConsole.Clear();

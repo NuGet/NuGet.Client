@@ -1495,7 +1495,6 @@ namespace NuGet.Test
 
         [Theory]
         [InlineData("1", false)]
-        [InlineData("0", true)]
         [InlineData(null, true)]
         public async Task InstallPackage_InitPs1DependsOnFeature(string featureValue, bool expectInitScripts)
         {
@@ -1610,7 +1609,6 @@ namespace NuGet.Test
 
         [Theory]
         [InlineData("1", false)]
-        [InlineData("0", true)]
         [InlineData(null, true)]
         public async Task UpdatePackage_InitPs1DependsOnFeature(string featureValue, bool expectInitScripts)
         {

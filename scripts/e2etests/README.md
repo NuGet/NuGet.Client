@@ -17,6 +17,7 @@ These tests run on the Visual Studio instance you need to test. They do not need
 1. Create or download the end-to-end test ZIP file and extract it to a directory. It is recommended you extract the files in the `artifacts` directory at the repo root.
 1. Run [SetupFunctionalTests.ps1](./SetupFunctionalTests.ps1). This step is executed once per machine.
 1. Start the Visual Studio instance you want to test. This can be a regular Visual Studio instance, with or without a VSIX that you want to test installed, but it can also be an [experimental Visual Studio instance](./../../docs/debugging.md#debugging-and-testing-nuget-in-visual-studio) you want to debug.
+   The tests expect automatic `init.ps1` execution to be disabled, so start Visual Studio from a command prompt where `NUGET_CONTROL_POWERSHELL_SCRIPT_EXECUTION` is set to `1`, as [RunFunctionalTests.ps1](./RunFunctionalTests.ps1) does.
 1. Open the Package Manager Console and load the module from the unzipped end-to-end test package, [NuGet.Tests.psm1](./../../test/EndToEnd/NuGet.Tests.psm1), by running `Import-Module <NuGet.Tests.psm1 file path>`.
 1. Run a test:
     - `Run-Test <TestName>` - The test name is the function name without a prefix `Test-`.

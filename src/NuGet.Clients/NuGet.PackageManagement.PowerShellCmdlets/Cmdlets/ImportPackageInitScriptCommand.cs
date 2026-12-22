@@ -6,7 +6,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
@@ -136,7 +135,7 @@ namespace NuGet.PackageManagement.PowerShellCmdlets
                         }
 
                         var request = new ScriptExecutionRequest(script.FullName, script.InstallPath, script.Identity, project: null);
-                        AddToolsPath(request.ToolsPath);
+                        _scriptExecutor.AddToolsPath(request.ToolsPath);
                         NuGetPowerShellUsage.RaiseInitPs1LoadEvent(isPMC: true);
                         WriteVerbose(string.Format(CultureInfo.CurrentCulture, Resources.Cmdlet_ExecutingScript, script.FullName));
                         try
@@ -186,18 +185,6 @@ namespace NuGet.PackageManagement.PowerShellCmdlets
             }
 
             return _scripts;
-        }
-
-        private void AddToolsPath(string toolsPath)
-        {
-            var currentPath = SessionState.PSVariable.GetValue("env:PATH") is string currentPathValue
-                ? currentPathValue
-                : string.Empty;
-            if (!currentPath.Split(Path.PathSeparator).Any(path =>
-                StringComparer.OrdinalIgnoreCase.Equals(path.Trim(), toolsPath)))
-            {
-                SessionState.PSVariable.Set("env:PATH", currentPath + Path.PathSeparator + toolsPath);
-            }
         }
     }
 }

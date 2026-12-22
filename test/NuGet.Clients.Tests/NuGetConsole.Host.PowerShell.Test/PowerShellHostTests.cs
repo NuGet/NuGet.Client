@@ -124,11 +124,7 @@ namespace NuGetConsole.Host.PowerShell.Test
                 .Returns(Mock.Of<IRestoreProgressReporter>());
             _globalServiceProvider.AddService(typeof(SComponentModel), componentModel.Object);
 
-            // Include the tools directory so initialization does not change the process PATH.
             var environment = new Mock<IEnvironmentVariableReader>();
-            environment.Setup(e => e.GetEnvironmentVariable("path")).Returns(
-                Path.Combine(installPath, "tools") + Path.PathSeparator +
-                Path.Combine(pathContext.PackagesV2, "NextPackage.1.0.0", "tools"));
             using var runspace = RunspaceFactory.CreateRunspace();
             runspace.Open();
             var runspaceManager = new Mock<IRunspaceManager>();

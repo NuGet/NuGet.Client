@@ -10,13 +10,19 @@ In turn that makes these tests really slow, so be very mindful about not duplica
 ## Testing feature flags
 
 Use `VisualStudio.Get<FeatureFlagService>().SetFeatureFlag` to override native Visual Studio feature flags.
-Set startup-sensitive flags before opening a solution or accessing NuGet services, because NuGet caches their values.
-`SharedVisualStudioHostTestClass` enables `NuGet.ControlPowerShellScriptExecution` during host setup and restores the original local override before stopping Visual Studio.
-If there was no local override, cleanup removes the test's override rather than persisting the previous effective value, so remote settings retain their precedence.
-Override `ControlPowerShellScriptExecutionEnabled` to return `false` for legacy behavior.
-The host configuration clears any inherited `NUGET_CONTROL_POWERSHELL_SCRIPT_EXECUTION` override so these tests exercise the native feature flag without changing the test runner's environment.
+If NuGet reads or caches the flag during initialization, set it right after the Visual Studio host starts, before opening a solution or using NuGet services.
 
-`NuGetConsoleScriptExecutionTestCase` and `NuGetConsoleLegacyScriptExecutionTestCase` run the same initialization scenario with the feature enabled and disabled, respectively, for both packages.config and PackageReference.
+`SetFeatureFlag` persists a local override that outlives the test.
+Before setting a flag, call `FeatureFlagTestService.CaptureOverride` to record the original local override, including whether one existed.
+Call `RestoreOverride` before stopping Visual Studio.
+When there was no local override, it removes the test's override instead of persisting the previous effective value, so remote settings keep their precedence.
+Don't use Apex's `FeatureFlagUpdateMethod.Transient` to avoid this, because it treats an absent value as `false`.
+
+If the feature can also be controlled by an environment variable, set that variable to an empty value in `VisualStudioHostConfiguration.Environment`.
+This keeps an override inherited from the test runner from masking the feature flag, without changing the runner's environment.
+
+To cover both flag states, put the scenario in a base class with a virtual property for the flag value, and derive separate enabled and disabled test classes from it.
+`SharedVisualStudioHostTestClass` shows the setup and cleanup sequence.
 
 ## Running Apex tests
 
