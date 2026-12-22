@@ -8,7 +8,6 @@ using System.Collections.Concurrent;
 using System.ComponentModel.Composition;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
@@ -17,7 +16,6 @@ using NuGet.PackageManagement.VisualStudio;
 using NuGet.Packaging;
 using NuGet.Packaging.Core;
 using NuGet.ProjectManagement;
-using NuGet.Shared;
 using NuGet.VisualStudio;
 using NuGet.VisualStudio.Common.Telemetry.PowerShell;
 using Task = System.Threading.Tasks.Task;
@@ -41,25 +39,8 @@ namespace NuGetConsole
         [Import]
         public IOutputConsoleProvider OutputConsoleProvider { get; set; }
 
-        private readonly NuGet.Common.IEnvironmentVariableReader _environmentVariableReader;
-        private readonly Action<string> _setPath;
-
-        // Static because PATH is shared by the whole process, not per instance.
-        private static readonly object PathLock = new object();
-
         public ScriptExecutor()
-            // PATH is process-wide, so this affects all of devenv.exe and any child processes it starts later, not only PowerShell.
-            // It's needed so commands in a package's tools directory can be run from the Package Manager Console, as they always have.
-#pragma warning disable RS0030 // Do not use banned APIs (Package tools directories have always been added to the devenv process PATH)
-            : this(NuGet.Common.EnvironmentVariableWrapper.Instance, path => Environment.SetEnvironmentVariable("path", path))
-#pragma warning restore RS0030 // Do not use banned APIs (Package tools directories have always been added to the devenv process PATH)
         {
-        }
-
-        internal ScriptExecutor(NuGet.Common.IEnvironmentVariableReader environmentVariableReader, Action<string> setPath)
-        {
-            _environmentVariableReader = environmentVariableReader;
-            _setPath = setPath;
             Host = new AsyncLazy<IHost>(GetHostAsync, ThreadHelper.JoinableTaskFactory);
             Reset();
         }
@@ -90,12 +71,6 @@ namespace NuGetConsole
 
                 var request = new ScriptExecutionRequest(scriptPath, installPath, identity, project);
 
-                // Before automatic init.ps1 execution was disabled, PowerShellHost added every package's tools directory to PATH.
-                // Now only packages whose init.ps1 runs get it, here during install or via Import-PackageInitScript.
-                // It's added just before the script runs, so it isn't added if the PowerShell host can't run it.
-                var addToolsPath = scriptPath.EndsWith(PowerShellScripts.Init, StringComparison.OrdinalIgnoreCase)
-                    && NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled(_environmentVariableReader);
-
                 var psNuGetProjectContext = nuGetProjectContext as IPSNuGetProjectContext;
                 if (psNuGetProjectContext != null
                     && psNuGetProjectContext.IsExecuting
@@ -109,11 +84,6 @@ namespace NuGetConsole
                     psVariable.Set("__package", request.ScriptPackage);
                     psVariable.Set("__project", request.Project);
 
-                    if (addToolsPath)
-                    {
-                        AddToolsPath(request.ToolsPath);
-                    }
-
                     psNuGetProjectContext.ExecutePSScript(request.ScriptPath, throwOnFailure);
                 }
                 else
@@ -123,7 +93,7 @@ namespace NuGetConsole
                     nuGetProjectContext.Log(MessageLevel.Info, logMessage);
                     try
                     {
-                        await ExecuteScriptCoreAsync(request, solutionSessionId, addToolsPath);
+                        await ExecuteScriptCoreAsync(request, solutionSessionId);
                     }
                     catch (Exception ex)
                     {
@@ -200,31 +170,10 @@ namespace NuGetConsole
             return result;
         }
 
-        public void AddToolsPath(string toolsPath)
-        {
-            // PATH is process-wide and callers can run on different threads, so serialize the read-check-write.
-            lock (PathLock)
-            {
-                var currentPath = _environmentVariableReader.GetEnvironmentVariable("path");
-                if (string.IsNullOrEmpty(currentPath))
-                {
-                    _setPath(toolsPath);
-                }
-                else if (!currentPath.Split(Path.PathSeparator).Any(path => StringComparer.OrdinalIgnoreCase.Equals(path.Trim(), toolsPath)))
-                {
-                    _setPath(currentPath + Path.PathSeparator + toolsPath);
-                }
-            }
-        }
-
-        private async Task ExecuteScriptCoreAsync(ScriptExecutionRequest request, long solutionSessionId, bool addToolsPath = false)
+        private async Task ExecuteScriptCoreAsync(ScriptExecutionRequest request, long solutionSessionId)
         {
             var console = await OutputConsoleProvider.CreatePowerShellConsoleAsync();
             var host = await Host.GetValueAsync();
-            if (addToolsPath)
-            {
-                AddToolsPath(request.ToolsPath);
-            }
 
             // Host.Execute calls powershell's pipeline.Invoke and blocks the calling thread
             // to switch to powershell pipeline execution thread. In order not to block the UI thread,
