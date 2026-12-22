@@ -237,7 +237,7 @@
       </trans-unit>
       <trans-unit id="InitScript_FeatureDisabled">
         <source>This feature is not yet enabled.</source>
-        <target state="new">This feature is not yet enabled.</target>
+        <target state="translated">Bu özellik henüz etkinleştirilmedi.</target>
         <note />
       </trans-unit>
       <trans-unit id="InitScript_InvalidPath">
