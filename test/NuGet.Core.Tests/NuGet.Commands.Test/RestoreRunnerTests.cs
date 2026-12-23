@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -2098,6 +2099,166 @@ namespace NuGet.Commands.Test
             p2AssetsFile.Targets[0].Libraries[1].Name.Should().Be("packageB");
             p2AssetsFile.Targets[0].Libraries[1].Version.Should().Be(new NuGetVersion("1.0.0"));
             p2AssetsFile.Targets[0].Libraries[1].Dependencies.Should().BeEmpty();
+        }
+
+        // A -> B -> C, D has an invalid framework and is not referenced.
+        [Fact]
+        public async Task RestoreRunner_WithUnreferencedProjectWithInvalidFramework_OnlyThatProjectFails()
+        {
+            // Arrange
+            using var pathContext = new SimpleTestPathContext();
+            var settings = Settings.LoadDefaultSettings(pathContext.SolutionRoot);
+            var projectD = ProjectTestHelpers.GetPackageSpec(settings, "D", pathContext.SolutionRoot, framework: InvalidFramework);
+            var projectC = ProjectTestHelpers.GetPackageSpec(settings, "C", pathContext.SolutionRoot);
+            var projectB = ProjectTestHelpers.GetPackageSpec(settings, "B", pathContext.SolutionRoot).WithTestProjectReference(projectC);
+            var projectA = ProjectTestHelpers.GetPackageSpec(settings, "A", pathContext.SolutionRoot).WithTestProjectReference(projectB);
+            var logger = new TestLogger();
+            using var cacheContext = new SourceCacheContext();
+            var restoreContext = CreateRestoreArgs(pathContext, cacheContext, logger, ProjectTestHelpers.GetDGSpecForAllProjects(projectA, projectB, projectC, projectD));
+
+            // Act
+            var summaries = await RestoreRunner.RunAsync(restoreContext);
+
+            // Assert
+            summaries.Should().HaveCount(4);
+            foreach (var project in new[] { projectA, projectB, projectC })
+            {
+                summaries.Single(e => e.InputPath == project.FilePath).Success.Should().BeTrue(because: string.Join(Environment.NewLine, logger.Messages));
+                ReadAssetsFile(project).LogMessages.Should().BeEmpty();
+            }
+
+            summaries.Single(e => e.InputPath == projectD.FilePath).Success.Should().BeFalse();
+            AssertInvalidFrameworkError(projectD);
+        }
+
+        // A -> B -> C -> D, D has an invalid framework.
+        [Fact]
+        public async Task RestoreRunner_WithTransitiveProjectReferenceToProjectWithInvalidFramework_ReferencingProjectsFailWithNU1201()
+        {
+            // Arrange
+            using var pathContext = new SimpleTestPathContext();
+            var settings = Settings.LoadDefaultSettings(pathContext.SolutionRoot);
+            var projectD = ProjectTestHelpers.GetPackageSpec(settings, "D", pathContext.SolutionRoot, framework: InvalidFramework);
+            var projectC = ProjectTestHelpers.GetPackageSpec(settings, "C", pathContext.SolutionRoot).WithTestProjectReference(projectD);
+            var projectB = ProjectTestHelpers.GetPackageSpec(settings, "B", pathContext.SolutionRoot).WithTestProjectReference(projectC);
+            var projectA = ProjectTestHelpers.GetPackageSpec(settings, "A", pathContext.SolutionRoot).WithTestProjectReference(projectB);
+            var logger = new TestLogger();
+            using var cacheContext = new SourceCacheContext();
+            var restoreContext = CreateRestoreArgs(pathContext, cacheContext, logger, ProjectTestHelpers.GetDGSpecForAllProjects(projectA, projectB, projectC, projectD));
+
+            // Act
+            var summaries = await RestoreRunner.RunAsync(restoreContext);
+
+            // Assert
+            summaries.Should().HaveCount(4);
+            summaries.Should().OnlyContain(e => !e.Success);
+            foreach (var project in new[] { projectA, projectB, projectC })
+            {
+                var message = ReadAssetsFile(project).LogMessages.Should().ContainSingle().Subject;
+                message.Code.Should().Be(NuGetLogCode.NU1201);
+                message.Message.Should().Contain("D");
+            }
+
+            AssertInvalidFrameworkError(projectD);
+        }
+
+        // A -> B -> C -> package D, project D has an invalid framework and is not referenced.
+        [Fact]
+        public async Task RestoreRunner_WithPackageReferenceMatchingUnreferencedProjectWithInvalidFramework_ResolvesPackage()
+        {
+            // Arrange
+            using var pathContext = new SimpleTestPathContext();
+            await SimpleTestPackageUtility.CreatePackagesAsync(pathContext.PackageSource, new SimpleTestPackageContext("D", "1.0.0"));
+            var settings = Settings.LoadDefaultSettings(pathContext.SolutionRoot);
+            var projectD = ProjectTestHelpers.GetPackageSpec(settings, "D", pathContext.SolutionRoot, framework: InvalidFramework);
+            var projectC = ProjectTestHelpers.GetPackageSpec(settings, "C", pathContext.SolutionRoot, "net5.0", dependencyName: "D");
+            var projectB = ProjectTestHelpers.GetPackageSpec(settings, "B", pathContext.SolutionRoot).WithTestProjectReference(projectC);
+            var projectA = ProjectTestHelpers.GetPackageSpec(settings, "A", pathContext.SolutionRoot).WithTestProjectReference(projectB);
+            var logger = new TestLogger();
+            using var cacheContext = new SourceCacheContext();
+            var restoreContext = CreateRestoreArgs(pathContext, cacheContext, logger, ProjectTestHelpers.GetDGSpecForAllProjects(projectA, projectB, projectC, projectD));
+
+            // Act
+            var summaries = await RestoreRunner.RunAsync(restoreContext);
+
+            // Assert
+            summaries.Should().HaveCount(4);
+            foreach (var project in new[] { projectA, projectB, projectC })
+            {
+                summaries.Single(e => e.InputPath == project.FilePath).Success.Should().BeTrue(because: string.Join(Environment.NewLine, logger.Messages));
+                var assetsFile = ReadAssetsFile(project);
+                assetsFile.LogMessages.Should().BeEmpty();
+                assetsFile.Libraries.Single(e => e.Name == "D").Type.Should().Be(LibraryType.Package);
+            }
+
+            summaries.Single(e => e.InputPath == projectD.FilePath).Success.Should().BeFalse();
+            AssertInvalidFrameworkError(projectD);
+        }
+
+        // A -> B -> C -> package D, B -> project D, project D has an invalid framework.
+        [Fact]
+        public async Task RestoreRunner_WithPackageAndProjectReferenceToProjectWithInvalidFramework_ProjectReferenceWins()
+        {
+            // Arrange
+            using var pathContext = new SimpleTestPathContext();
+            await SimpleTestPackageUtility.CreatePackagesAsync(pathContext.PackageSource, new SimpleTestPackageContext("D", "1.0.0"));
+            var settings = Settings.LoadDefaultSettings(pathContext.SolutionRoot);
+            var projectD = ProjectTestHelpers.GetPackageSpec(settings, "D", pathContext.SolutionRoot, framework: InvalidFramework);
+            var projectC = ProjectTestHelpers.GetPackageSpec(settings, "C", pathContext.SolutionRoot, "net5.0", dependencyName: "D");
+            var projectB = ProjectTestHelpers.GetPackageSpec(settings, "B", pathContext.SolutionRoot).WithTestProjectReference(projectC).WithTestProjectReference(projectD);
+            var projectA = ProjectTestHelpers.GetPackageSpec(settings, "A", pathContext.SolutionRoot).WithTestProjectReference(projectB);
+            var logger = new TestLogger();
+            using var cacheContext = new SourceCacheContext();
+            var restoreContext = CreateRestoreArgs(pathContext, cacheContext, logger, ProjectTestHelpers.GetDGSpecForAllProjects(projectA, projectB, projectC, projectD));
+
+            // Act
+            var summaries = await RestoreRunner.RunAsync(restoreContext);
+
+            // Assert
+            summaries.Should().HaveCount(4);
+            summaries.Single(e => e.InputPath == projectC.FilePath).Success.Should().BeTrue(because: string.Join(Environment.NewLine, logger.Messages));
+            var projectCAssetsFile = ReadAssetsFile(projectC);
+            projectCAssetsFile.LogMessages.Should().BeEmpty();
+            projectCAssetsFile.Libraries.Single(e => e.Name == "D").Type.Should().Be(LibraryType.Package);
+
+            foreach (var project in new[] { projectA, projectB })
+            {
+                summaries.Single(e => e.InputPath == project.FilePath).Success.Should().BeFalse();
+                var assetsFile = ReadAssetsFile(project);
+                assetsFile.LogMessages.Should().ContainSingle().Which.Code.Should().Be(NuGetLogCode.NU1201);
+                assetsFile.Libraries.Single(e => e.Name == "D").Type.Should().Be(LibraryType.Project);
+            }
+
+            summaries.Single(e => e.InputPath == projectD.FilePath).Success.Should().BeFalse();
+            AssertInvalidFrameworkError(projectD);
+        }
+
+        private const string InvalidFramework = "net.6.0";
+
+        private static RestoreArgs CreateRestoreArgs(SimpleTestPathContext pathContext, SourceCacheContext cacheContext, ILogger logger, DependencyGraphSpec dgSpec)
+        {
+            return new RestoreArgs()
+            {
+                CacheContext = cacheContext,
+                Log = logger,
+                GlobalPackagesFolder = pathContext.UserPackagesFolder,
+                CachingSourceProvider = new CachingSourceProvider(new TestPackageSourceProvider([new PackageSource(pathContext.PackageSource)])),
+                PreLoadedRequestProviders = [new DependencyGraphSpecRequestProvider(new RestoreCommandProvidersCache(), dgSpec)]
+            };
+        }
+
+        private static LockFile ReadAssetsFile(PackageSpec project)
+        {
+            var assetsFilePath = Path.Combine(project.RestoreMetadata.OutputPath, LockFileFormat.AssetsFileName);
+            File.Exists(assetsFilePath).Should().BeTrue(because: $"{project.Name} should have an assets file");
+            return new LockFileFormat().Read(assetsFilePath);
+        }
+
+        private static void AssertInvalidFrameworkError(PackageSpec project)
+        {
+            var message = ReadAssetsFile(project).LogMessages.Should().ContainSingle().Subject;
+            message.Code.Should().Be(NuGetLogCode.NU1105);
+            message.Message.Should().Be(string.Format(CultureInfo.CurrentCulture, Strings.SpecValidationInvalidFramework, project.TargetFrameworks.Single().TargetAlias));
         }
     }
 }

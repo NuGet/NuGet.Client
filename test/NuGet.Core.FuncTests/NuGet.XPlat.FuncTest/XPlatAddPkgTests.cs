@@ -14,6 +14,7 @@ using NuGet.CommandLine.XPlat;
 using NuGet.Commands;
 using NuGet.Common;
 using NuGet.Configuration;
+using NuGet.Frameworks;
 using NuGet.Packaging;
 using NuGet.Packaging.Core;
 using NuGet.ProjectModel;
@@ -513,6 +514,34 @@ namespace NuGet.XPlat.FuncTest
                 Assert.NotNull(itemGroup);
                 Assert.True(XPlatTestUtils.ValidateReference(itemGroup, packageX.Id, userInputVersion));
             }
+        }
+
+        [Fact]
+        public async Task AddPkg_ProjectWithInvalidTargetFramework_FailsWithoutToolingError()
+        {
+            using var pathContext = new SimpleTestPathContext();
+            var project = XPlatTestUtils.CreateProject(ProjectName, pathContext, "net8.0");
+            var package = XPlatTestUtils.CreatePackage();
+            await SimpleTestPackageUtility.CreateFolderFeedV3Async(
+                pathContext.PackageSource,
+                PackageSaveMode.Defaultv3,
+                package);
+
+            var logger = new TestCommandOutputLogger(_testOutputHelper);
+            var packageArgs = XPlatTestUtils.GetPackageReferenceArgs(logger, package.Id, package.Version, project);
+            DependencyGraphSpec dependencyGraphSpec = DependencyGraphSpec.Load(packageArgs.DgFilePath);
+            PackageSpec packageSpec = dependencyGraphSpec.Projects.Single();
+            packageSpec.TargetFrameworks[0] = new TargetFrameworkInformation(packageSpec.TargetFrameworks[0]) { FrameworkName = NuGetFramework.UnsupportedFramework };
+            dependencyGraphSpec.Save(packageArgs.DgFilePath);
+            string originalProject = File.ReadAllText(project.ProjectPath);
+            var commandRunner = new AddPackageReferenceCommandRunner();
+
+            int result = await commandRunner.ExecuteCommand(packageArgs, new MSBuildAPIUtility(logger, virtualProjectBuilder: null));
+
+            result.Should().Be(1);
+            logger.Logger.ErrorMessages.Should().Contain(message => message.Contains("NU1105", StringComparison.Ordinal));
+            logger.Logger.ErrorMessages.Should().NotContain(string.Format(CultureInfo.CurrentCulture, Strings.Error_AddPkgUnresolved, package.Id));
+            File.ReadAllText(project.ProjectPath).Should().Be(originalProject);
         }
 
         [Fact]

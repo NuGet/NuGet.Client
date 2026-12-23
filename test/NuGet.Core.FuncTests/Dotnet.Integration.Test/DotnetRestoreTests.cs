@@ -4355,26 +4355,25 @@ EndGlobal";
             result.ExitCode.Should().NotBe(0);
             result.AllOutput.Should().Contain("ProjectB");
 
-            // Assert - ProjectB's assets file behavior depends on the error path:
-            // Empty TFM throws during PackageSpec creation → caught → error spec with assets file
-            // Invalid/semicolon TFM parses silently → SpecValidationUtility rejects → no assets file
-            // https://github.com/NuGet/Home/issues/12943 tracks generating assets files in all error scenarios
+            // Assert - ProjectB gets an assets file with the NU1105 error in all cases:
+            // Empty TFM throws during PackageSpec creation → caught → error spec
+            // Invalid/semicolon TFM parses as unsupported → RestoreCommand logs NU1105 for that project
             var projectBAssetsFile = Path.Combine(projectBDirectory, "obj", "project.assets.json");
+            File.Exists(projectBAssetsFile).Should().BeTrue();
+            var projectBLockFile = new LockFileFormat().Read(projectBAssetsFile);
+            projectBLockFile.LogMessages.Should().NotBeEmpty();
+            projectBLockFile.LogMessages[0].Code.Should().Be(NuGetLogCode.NU1105);
             if (string.IsNullOrEmpty(invalidTargetFramework))
             {
-                File.Exists(projectBAssetsFile).Should().BeTrue();
-                var lockFileFormat = new LockFileFormat();
-                var projectBLockFile = lockFileFormat.Read(projectBAssetsFile);
-                projectBLockFile.LogMessages.Should().NotBeEmpty();
-                projectBLockFile.LogMessages[0].Code.Should().Be(NuGetLogCode.NU1105);
                 var frameworkError = Assert.Throws<FrameworkException>(() => new NuGetFramework("").GetShortFolderName());
                 projectBLockFile.LogMessages[0].Message.Should().Be(
                     string.Format(NuGet.Commands.Strings.Error_ReadingProjectInformation, projectBName, frameworkError.Message));
             }
             else
             {
-                File.Exists(projectBAssetsFile).Should().BeFalse();
-                result.AllOutput.Should().Contain(string.Format(NuGet.Commands.Strings.SpecValidationInvalidFramework, invalidTargetFramework));
+                var expectedMessage = string.Format(NuGet.Commands.Strings.SpecValidationInvalidFramework, invalidTargetFramework);
+                projectBLockFile.LogMessages[0].Message.Should().Be(expectedMessage);
+                result.AllOutput.Should().Contain(expectedMessage);
             }
         }
 
@@ -4563,26 +4562,25 @@ EndGlobal";
             result.ExitCode.Should().NotBe(0);
             result.AllOutput.Should().Contain("ProjectB");
 
-            // Assert - ProjectB's assets file behavior depends on the error path:
-            // Empty TFM throws during PackageSpec creation → caught → error spec with assets file
-            // Invalid/semicolon TFM parses silently → SpecValidationUtility rejects → no assets file
-            // https://github.com/NuGet/Home/issues/12943 tracks generating assets files in all error scenarios
+            // Assert - ProjectB gets an assets file with the NU1105 error in all cases:
+            // Empty TFM throws during PackageSpec creation → caught → error spec
+            // Invalid/semicolon TFM parses as unsupported → RestoreCommand logs NU1105 for that project
             var projectBAssetsFile = Path.Combine(projectBDirectory, "obj", "project.assets.json");
+            File.Exists(projectBAssetsFile).Should().BeTrue();
+            var projectBLockFile = new LockFileFormat().Read(projectBAssetsFile);
+            projectBLockFile.LogMessages.Should().NotBeEmpty();
+            projectBLockFile.LogMessages[0].Code.Should().Be(NuGetLogCode.NU1105);
             if (string.IsNullOrEmpty(invalidTargetFramework))
             {
-                File.Exists(projectBAssetsFile).Should().BeTrue();
-                var lockFileFormat = new LockFileFormat();
-                var projectBLockFile = lockFileFormat.Read(projectBAssetsFile);
-                projectBLockFile.LogMessages.Should().NotBeEmpty();
-                projectBLockFile.LogMessages[0].Code.Should().Be(NuGetLogCode.NU1105);
                 var frameworkError = Assert.Throws<FrameworkException>(() => new NuGetFramework("").GetShortFolderName());
                 projectBLockFile.LogMessages[0].Message.Should().Be(
                     string.Format(NuGet.Commands.Strings.Error_ReadingProjectInformation, projectBName, frameworkError.Message));
             }
             else
             {
-                File.Exists(projectBAssetsFile).Should().BeFalse();
-                result.AllOutput.Should().Contain(string.Format(NuGet.Commands.Strings.SpecValidationInvalidFramework, invalidTargetFramework));
+                var expectedMessage = string.Format(NuGet.Commands.Strings.SpecValidationInvalidFramework, invalidTargetFramework);
+                projectBLockFile.LogMessages[0].Message.Should().Be(expectedMessage);
+                result.AllOutput.Should().Contain(expectedMessage);
             }
         }
 
@@ -4743,10 +4741,13 @@ EndGlobal";
             result.ExitCode.Should().NotBe(0);
             result.AllOutput.Should().Contain(string.Format("{0} : error NU1105: {1}", projectFile, string.Format(NuGet.Commands.Strings.SpecValidationInvalidFramework, "net10.0;net8.0")));
 
-            // Assert - no assets file since SpecValidationUtility rejects the non-specific framework
-            // https://github.com/NuGet/Home/issues/12943 tracks generating assets files in all error scenarios
+            // Assert - the error is written to the project's assets file
             var assetsFile = Path.Combine(projectDirectory, "obj", "project.assets.json");
-            File.Exists(assetsFile).Should().BeFalse();
+            File.Exists(assetsFile).Should().BeTrue();
+            var lockFile = new LockFileFormat().Read(assetsFile);
+            var logMessage = lockFile.LogMessages.Should().ContainSingle().Subject;
+            logMessage.Code.Should().Be(NuGetLogCode.NU1105);
+            logMessage.Message.Should().Be(string.Format(NuGet.Commands.Strings.SpecValidationInvalidFramework, "net10.0;net8.0"));
         }
 
         private void AssertRelatedProperty(IList<LockFileItem> items, string path, string related)
