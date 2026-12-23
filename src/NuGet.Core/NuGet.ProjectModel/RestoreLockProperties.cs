@@ -7,6 +7,9 @@ using NuGet.Shared;
 
 namespace NuGet.ProjectModel
 {
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     public class RestoreLockProperties : IEquatable<RestoreLockProperties>
     {
         /// <summary>

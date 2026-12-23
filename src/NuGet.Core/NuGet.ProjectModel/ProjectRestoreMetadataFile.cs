@@ -6,6 +6,9 @@ using NuGet.Shared;
 
 namespace NuGet.ProjectModel
 {
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     public class ProjectRestoreMetadataFile : IEquatable<ProjectRestoreMetadataFile>, IComparable<ProjectRestoreMetadataFile>
     {
         /// <summary>

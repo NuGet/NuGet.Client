@@ -12,6 +12,9 @@ namespace NuGet.Versioning
     /// <summary>
     /// A strict SemVer implementation
     /// </summary>
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     [TypeConverter(typeof(SemanticVersionConverter))]
     public partial class SemanticVersion
     {

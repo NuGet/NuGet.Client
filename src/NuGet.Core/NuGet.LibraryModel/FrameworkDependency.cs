@@ -7,6 +7,9 @@ using NuGet.Shared;
 
 namespace NuGet.LibraryModel
 {
+    /// <remarks>
+    /// Immutable.
+    /// </remarks>
     public sealed class FrameworkDependency : IEquatable<FrameworkDependency>, IComparable<FrameworkDependency>
     {
         public string Name { get; }

@@ -14,6 +14,9 @@ namespace NuGet.Configuration
     /// <summary>
     /// Represents credentials required to authenticate user within package source web requests.
     /// </summary>
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     public class PackageSourceCredential : IEquatable<PackageSourceCredential>
     {
         /// <summary>

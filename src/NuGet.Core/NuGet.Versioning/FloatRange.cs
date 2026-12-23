@@ -12,6 +12,9 @@ namespace NuGet.Versioning
     /// <summary>
     /// The floating subset of a version range.
     /// </summary>
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     public class FloatRange : IEquatable<FloatRange>
     {
         private readonly NuGetVersion _minVersion;

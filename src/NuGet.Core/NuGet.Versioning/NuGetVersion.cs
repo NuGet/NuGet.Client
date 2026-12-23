@@ -11,6 +11,9 @@ namespace NuGet.Versioning
     /// not strictly enforcing it to
     /// allow older 4-digit versioning schemes to continue working.
     /// </summary>
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     public partial class NuGetVersion : SemanticVersion
     {
         private readonly string? _originalString;

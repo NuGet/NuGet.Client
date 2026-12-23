@@ -10,6 +10,9 @@ using NuGet.Versioning;
 
 namespace NuGet.LibraryModel
 {
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     public class LibraryDependency : IEquatable<LibraryDependency>
     {
         // private fields to allow for validating initialization values

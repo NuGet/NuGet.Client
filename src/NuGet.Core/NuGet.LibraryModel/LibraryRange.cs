@@ -9,6 +9,9 @@ using NuGet.Versioning;
 
 namespace NuGet.LibraryModel
 {
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     public class LibraryRange : IEquatable<LibraryRange>
     {
         public LibraryRange()

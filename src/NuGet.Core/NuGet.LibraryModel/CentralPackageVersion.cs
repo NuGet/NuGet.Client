@@ -8,6 +8,9 @@ using NuGet.Versioning;
 
 namespace NuGet.LibraryModel
 {
+    /// <remarks>
+    /// Immutable.
+    /// </remarks>
     public sealed class CentralPackageVersion : IEquatable<CentralPackageVersion>
     {
         public string Name { get; }

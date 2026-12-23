@@ -12,6 +12,9 @@ namespace NuGet.LibraryModel
     /// <summary>
     /// Represents a PrunePackageReference item.
     /// </summary>
+    /// <remarks>
+    /// Immutable.
+    /// </remarks>
     public sealed class PrunePackageReference : IEquatable<PrunePackageReference>
     {
         /// <summary>

@@ -9,6 +9,9 @@ namespace NuGet.Versioning
     /// <summary>
     /// A base version range that handles ranges only and not any of the preferred version logic.
     /// </summary>
+    /// <remarks>
+    /// Immutable, although subclasses may introduce mutable state.
+    /// </remarks>
     public abstract class VersionRangeBase : IEquatable<VersionRangeBase>
     {
         private readonly bool _includeMinVersion;
