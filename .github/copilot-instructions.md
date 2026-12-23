@@ -21,6 +21,7 @@ Before implementing code changes, identify and read the guidance relevant to the
 - For new features and behavior changes, read the [feature guide](../docs/feature-guide.md), including its requirements for feature configuration, `SdkAnalysisLevel` gating, and restore and pack considerations.
 - For public API additions, changes, removals, or shipping, read the [NuGet SDK guidance](../docs/nuget-sdk.md).
 - For C# implementation and error-handling patterns, read the [C# conventions and guidelines](agent_docs/csharp.md).
+- For writing or changing tests, read the [testing guidelines](../docs/coding-guidelines.md#unit-tests-and-functional-tests).
 - For localized resources, read the [localization guidance](agent_docs/localization.md).
 - For nullable migrations, read the [nullable migration guidance](agent_docs/nullable-migrations.md).
 - For performance measurements, read the [benchmarking guidance](agent_docs/benchmarking.md).

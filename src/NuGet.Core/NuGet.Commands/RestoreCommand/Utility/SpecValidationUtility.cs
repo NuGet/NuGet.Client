@@ -8,7 +8,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using NuGet.Common;
-using NuGet.Frameworks;
 using NuGet.LibraryModel;
 using NuGet.ProjectModel;
 using NuGet.Shared;
@@ -27,8 +26,6 @@ namespace NuGet.Commands
 
         public static void ValidateDependencySpec(DependencyGraphSpec spec, HashSet<string> projectsToSkip, ILogger logger)
         {
-            logger ??= NullLogger.Instance;
-
             if (spec == null)
             {
                 throw new ArgumentNullException(nameof(spec));
@@ -46,7 +43,7 @@ namespace NuGet.Commands
                 {
                     if (!projectsToSkip.Contains(projectSpec.FilePath))
                     {
-                        ValidateProjectSpec(projectSpec, logger);
+                        ValidateProjectSpec(projectSpec);
                     }
                 }
 
@@ -84,11 +81,6 @@ namespace NuGet.Commands
         }
 
         public static void ValidateProjectSpec(PackageSpec spec)
-        {
-            ValidateProjectSpec(spec, NullLogger.Instance);
-        }
-
-        private static void ValidateProjectSpec(PackageSpec spec, ILogger logger)
         {
             if (spec == null)
             {
@@ -131,7 +123,7 @@ namespace NuGet.Commands
                 switch (projectStyle)
                 {
                     case ProjectStyle.PackageReference:
-                        ValidateProjectSpecPackageReference(spec, files, logger);
+                        ValidateProjectSpecPackageReference(spec, files);
                         break;
 
                     default:
@@ -141,44 +133,25 @@ namespace NuGet.Commands
             }
         }
 
-        private static void ValidateFrameworks(PackageSpec spec, IEnumerable<string> files, ILogger logger)
+        private static void ValidateFrameworks(PackageSpec spec, IEnumerable<string> files)
         {
             if (spec.TargetFrameworks == null)
             {
                 throw RestoreSpecException.Create(Strings.SpecValidationNoFrameworks, files);
             }
 
-            bool hasInvalidFrameworks = false;
-            List<NuGetFramework> frameworkNames = new List<NuGetFramework>(spec.TargetFrameworks.Count);
-
-            foreach (var framework in spec.TargetFrameworks)
-            {
-                frameworkNames.Add(framework.FrameworkName);
-
-                if (!framework.FrameworkName.IsSpecificFramework)
-                {
-                    hasInvalidFrameworks |= true;
-                    var message = string.Format(CultureInfo.CurrentCulture, Strings.SpecValidationInvalidFramework, framework.TargetAlias);
-                    logger.Log(new RestoreLogMessage(LogLevel.Error, NuGetLogCode.NU1105, message) { FilePath = spec.FilePath, ProjectPath = spec.FilePath });
-                }
-            }
-
-            if (hasInvalidFrameworks)
-            {
-                throw RestoreSpecException.Create(string.Format(CultureInfo.CurrentCulture, Strings.Invalid_Framework), files);
-            }
-
+            // Non-specific frameworks are reported per project by RestoreCommand, so they don't fail restore for unrelated projects.
             // Must have at least 1 framework
-            if (frameworkNames.Count < 1)
+            if (spec.TargetFrameworks.Count < 1)
             {
                 throw RestoreSpecException.Create(Strings.SpecValidationNoFrameworks, files);
             }
         }
 
-        private static void ValidateProjectSpecPackageReference(PackageSpec spec, IEnumerable<string> files, ILogger logger)
+        private static void ValidateProjectSpecPackageReference(PackageSpec spec, IEnumerable<string> files)
         {
             // Verify frameworks
-            ValidateFrameworks(spec, files, logger);
+            ValidateFrameworks(spec, files);
 
             // NETCore may not specify a project.json file
             if (!string.IsNullOrEmpty(spec.RestoreMetadata.ProjectJsonPath))

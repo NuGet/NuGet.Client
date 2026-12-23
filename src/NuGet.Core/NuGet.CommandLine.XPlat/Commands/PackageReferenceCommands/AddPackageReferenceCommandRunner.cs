@@ -201,6 +201,12 @@ namespace NuGet.CommandLine.XPlat
 
             packageReferenceArgs.Logger.LogDebug("Restore Review completed");
 
+            // A failed restore with no graph nodes stopped before resolving dependencies (for example, an invalid target framework). Its errors are already logged.
+            if (!restorePreviewResult.Result.Success && restorePreviewResult.Result.RestoreGraphs.All(graph => graph.Flattened.Count == 0))
+            {
+                return 1;
+            }
+
             // 4. Process Restore Result
             var compatibleFrameworks = new HashSet<string>(
                 restorePreviewResult
