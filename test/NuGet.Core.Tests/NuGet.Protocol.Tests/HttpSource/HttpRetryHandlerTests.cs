@@ -65,6 +65,31 @@ namespace NuGet.Protocol.Tests
         }
 
         [Fact]
+        public async Task HttpRetryHandler_DisposesRetryableResponseBeforeBuildingNextRequest()
+        {
+            using var body = new MemoryStream(new byte[] { 1 });
+            var handler = new TestHandler
+            {
+                Response = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StreamContent(body) },
+            };
+            using var client = new HttpClient(handler);
+            int attempts = 0;
+            var request = new HttpRetryHandlerRequest(client, () => ++attempts == 1
+                ? new HttpRequestMessage(HttpMethod.Get, TestUrl)
+                : throw new InvalidOperationException())
+            {
+                MaxTries = 2,
+                RetryDelay = TimeSpan.Zero,
+            };
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new HttpRetryHandler().SendAsync(request, NullLogger.Instance, CancellationToken.None));
+
+            Assert.Equal(2, attempts);
+            Assert.False(body.CanRead);
+        }
+
+        [Fact]
         public async Task HttpRetryHandler_ReturnsContentHeaders()
         {
             // Arrange

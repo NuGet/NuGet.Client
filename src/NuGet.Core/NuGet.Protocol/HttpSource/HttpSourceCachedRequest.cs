@@ -91,5 +91,7 @@ namespace NuGet.Protocol
 
         /// <summary>Boolean representing whether this retry request is the last for the URL.</summary>
         public bool IsLastAttempt { get; set; } = true;
+
+        internal bool RedactSensitiveData { get; init; }
     }
 }

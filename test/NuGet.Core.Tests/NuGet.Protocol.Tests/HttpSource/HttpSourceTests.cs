@@ -153,6 +153,33 @@ namespace NuGet.Protocol.Tests
         }
 
         [Fact]
+        public async Task HttpSource_ProcessResponseAsync_UsesCustomPipelineWhenRedirectsAreDisabled()
+        {
+            var primaryHandler = new TestMessageHandler(new Dictionary<string, string> { [FakeSource] = "" }, "")
+            {
+                AllowAutoRedirect = true,
+            };
+            var handlerResource = new HttpHandlerResourceV3(primaryHandler, primaryHandler,
+                () => new TestMessageHandler(new Dictionary<string, string> { [FakeSource] = "{}" }, ""));
+            using var httpSource = new HttpSource(new PackageSource(FakeSource),
+                () => Task.FromResult<HttpHandlerResource>(handlerResource), NullThrottle.Instance);
+
+            HttpStatusCode withoutRedirects = await httpSource.ProcessResponseAsync(
+                new HttpSourceRequest(FakeSource, NullLogger.Instance) { AllowAutoRedirect = false },
+                response => Task.FromResult(response.StatusCode),
+                NullLogger.Instance,
+                CancellationToken.None);
+            HttpStatusCode withRedirects = await httpSource.ProcessResponseAsync(
+                new HttpSourceRequest(FakeSource, NullLogger.Instance),
+                response => Task.FromResult(response.StatusCode),
+                NullLogger.Instance,
+                CancellationToken.None);
+
+            Assert.Equal(HttpStatusCode.OK, withoutRedirects);
+            Assert.Equal(HttpStatusCode.NotFound, withRedirects);
+        }
+
+        [Fact]
         public async Task HttpSource_GetNoContent()
         {
             // Arrange

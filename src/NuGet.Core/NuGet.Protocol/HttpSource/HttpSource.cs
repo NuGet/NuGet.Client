@@ -73,6 +73,9 @@ namespace NuGet.Protocol
             CancellationToken token)
         {
             ThrowIfHttpUriAndInsecureConnectionsNotAllowed(request.Uri);
+            string displayUri = request.RedactSensitiveData
+                ? HttpRequestMessageConfiguration.GetRedactedUri(new Uri(request.Uri)).AbsoluteUri
+                : request.Uri;
 
             var cacheResult = HttpCacheUtility.InitializeHttpCacheResult(
                 HttpCacheDirectory,
@@ -89,7 +92,7 @@ namespace NuGet.Protocol
                     {
                         if (cacheResult.Stream != null)
                         {
-                            log.LogInformation(string.Format(CultureInfo.InvariantCulture, "  " + Strings.Http_RequestLog, "CACHE", request.Uri));
+                            log.LogInformation(string.Format(CultureInfo.InvariantCulture, "  " + Strings.Http_RequestLog, "CACHE", displayUri));
 
                             // Validate the content fetched from the cache.
                             try
@@ -110,16 +113,19 @@ namespace NuGet.Protocol
                                 cacheResult.Stream.Dispose();
                                 cacheResult.Stream = null;
 
-                                string message = string.Format(CultureInfo.CurrentCulture, Strings.Log_InvalidCacheEntry, request.Uri)
-                                                 + Environment.NewLine
-                                                 + ExceptionUtilities.DisplayMessage(e);
-                                log.LogWarning(message);
+                                string message = string.Format(CultureInfo.CurrentCulture, Strings.Log_InvalidCacheEntry, displayUri);
+                                log.LogWarning(request.RedactSensitiveData
+                                    ? message
+                                    : message + Environment.NewLine + ExceptionUtilities.DisplayMessage(e));
                             }
                         }
 
                         Func<HttpRequestMessage> requestFactory = () =>
                         {
-                            var requestMessage = HttpRequestMessageFactory.Create(HttpMethod.Get, request.Uri, log);
+                            var requestMessage = request.RedactSensitiveData
+                                ? HttpRequestMessageFactory.Create(
+                                    HttpMethod.Get, request.Uri, new HttpRequestMessageConfiguration(log) { RedactSensitiveData = true })
+                                : HttpRequestMessageFactory.Create(HttpMethod.Get, request.Uri, log);
 
                             foreach (var acceptHeaderValue in request.AcceptHeaderValues)
                             {

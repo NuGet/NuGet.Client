@@ -18,6 +18,21 @@ namespace NuGet.Protocol
         private readonly HttpMessageHandler _messageHandler;
 
         public HttpHandlerResourceV3(HttpClientHandler clientHandler, HttpMessageHandler messageHandler)
+            : this(clientHandler, messageHandler, createHandlerWithoutRedirects: null)
+        {
+        }
+
+        /// <summary>
+        /// Creates an HTTP handler resource with an optional separate pipeline for requests that cannot follow redirects.
+        /// </summary>
+        /// <param name="clientHandler">The primary client handler.</param>
+        /// <param name="messageHandler">The primary handler pipeline.</param>
+        /// <param name="createHandlerWithoutRedirects">A factory that creates a new pipeline with automatic redirects disabled.
+        /// If omitted, requests that cannot follow redirects require redirects to be disabled on the primary pipeline.</param>
+        public HttpHandlerResourceV3(
+            HttpClientHandler clientHandler,
+            HttpMessageHandler messageHandler,
+            Func<HttpMessageHandler>? createHandlerWithoutRedirects)
         {
             if (clientHandler == null)
             {
@@ -31,13 +46,14 @@ namespace NuGet.Protocol
 
             _clientHandler = clientHandler;
             _messageHandler = messageHandler;
+            CreateHandlerWithoutRedirects = createHandlerWithoutRedirects;
         }
 
         public override HttpClientHandler ClientHandler => _clientHandler;
 
         public override HttpMessageHandler MessageHandler => _messageHandler;
 
-        internal Func<HttpMessageHandler>? CreateHandlerWithoutRedirects { get; init; }
+        internal Func<HttpMessageHandler>? CreateHandlerWithoutRedirects { get; }
 
         public static Lazy<ICredentialService>? CredentialService { get; set; }
 

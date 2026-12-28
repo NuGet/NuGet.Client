@@ -15,6 +15,7 @@ using Newtonsoft.Json.Linq;
 using NuGet.Common;
 using NuGet.Configuration;
 using NuGet.Protocol.Core.Types;
+using NuGet.Protocol.Events;
 using NuGet.Protocol.Model;
 using NuGet.Protocol.Utility;
 using NuGet.Shared;
@@ -124,8 +125,12 @@ namespace NuGet.Protocol
             CancellationToken token)
         {
             var url = source.PackageSource.Source;
+            bool redactSourceUris = ProtocolDiagnostics.RedactSourceUris;
+            string displayUrl = redactSourceUris
+                ? HttpRequestMessageConfiguration.GetRedactedUri(source.PackageSource.SourceUri).AbsoluteUri
+                : url;
             var httpSourceResource = await source.GetResourceAsync<HttpSourceResource>(token)
-                ?? throw new InvalidOperationException($"The source '{source.PackageSource.Source}' does not provide {nameof(HttpSourceResource)}.");
+                ?? throw new InvalidOperationException($"The source '{displayUrl}' does not provide {nameof(HttpSourceResource)}.");
             var client = httpSourceResource.HttpSource;
 
             int maxRetries = _enhancedHttpRetryHelper.RetryCountOrDefault;
@@ -144,7 +149,8 @@ namespace NuGet.Protocol
                                 "service_index",
                                 cacheContext)
                             {
-                                EnsureValidContents = stream => HttpStreamValidation.ValidateJObject(url, stream, _environmentVariableReader),
+                                EnsureValidContents = stream => HttpStreamValidation.ValidateJObject(displayUrl, stream, _environmentVariableReader),
+                                RedactSensitiveData = redactSourceUris,
                                 MaxTries = 1,
                                 IsRetry = retry > 1,
                                 IsLastAttempt = retry == maxRetries
@@ -160,16 +166,19 @@ namespace NuGet.Protocol
                     }
                     catch (OperationCanceledException ex)
                     {
-                        var message = ExceptionUtilities.DisplayMessage(ex);
-                        log.LogMinimal(message);
+                        if (!redactSourceUris)
+                        {
+                            log.LogMinimal(ExceptionUtilities.DisplayMessage(ex));
+                        }
+
                         throw;
                     }
                     catch (Exception ex) when (retry < maxRetries)
                     {
-                        var message = string.Format(CultureInfo.CurrentCulture, Strings.Log_RetryingServiceIndex, url)
-                            + Environment.NewLine
-                            + ExceptionUtilities.DisplayMessage(ex);
-                        log.LogMinimal(message);
+                        var message = string.Format(CultureInfo.CurrentCulture, Strings.Log_RetryingServiceIndex, displayUrl);
+                        log.LogMinimal(redactSourceUris
+                            ? message
+                            : message + Environment.NewLine + ExceptionUtilities.DisplayMessage(ex));
 
                         if (ex.InnerException != null &&
                             ex.InnerException is IOException &&
@@ -185,9 +194,8 @@ namespace NuGet.Protocol
                     }
                     catch (Exception ex) when (retry == maxRetries)
                     {
-                        var message = string.Format(CultureInfo.CurrentCulture, Strings.Log_FailedToReadServiceIndex, url);
-
-                        throw new FatalProtocolException(message, ex);
+                        var message = string.Format(CultureInfo.CurrentCulture, Strings.Log_FailedToReadServiceIndex, displayUrl);
+                        throw redactSourceUris ? new FatalProtocolException(message) : new FatalProtocolException(message, ex);
                     }
                 }
             }

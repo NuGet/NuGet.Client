@@ -125,12 +125,12 @@ namespace NuGet.Protocol
                 };
             }
 
-            return new HttpHandlerResourceV3(clientHandler, messageHandler)
-            {
-                CreateHandlerWithoutRedirects = allowAutoRedirect
+            return new HttpHandlerResourceV3(
+                clientHandler,
+                messageHandler,
+                allowAutoRedirect
                     ? () => CreateResource(packageSource, allowAutoRedirect: false).MessageHandler
-                    : null,
-            };
+                    : null);
         }
     }
 }

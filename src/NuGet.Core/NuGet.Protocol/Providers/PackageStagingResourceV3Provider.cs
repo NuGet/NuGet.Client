@@ -5,6 +5,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using NuGet.Protocol.Core.Types;
+using NuGet.Protocol.Events;
 
 namespace NuGet.Protocol
 {
@@ -34,7 +35,9 @@ namespace NuGet.Protocol
                 throw new ArgumentNullException(nameof(source));
             }
 
-            ServiceIndexResourceV3? serviceIndex = await source.GetResourceAsync<ServiceIndexResourceV3>(token);
+            // Scope redaction to discovery without bypassing the repository's configured resource providers.
+            ServiceIndexResourceV3? serviceIndex = await ProtocolDiagnostics.WithRedactedSourceUrisAsync(
+                () => source.GetResourceAsync<ServiceIndexResourceV3>(token));
             Uri? endpoint = serviceIndex?.GetServiceEntryUri(ServiceTypes.PackageStaging);
 
             if (endpoint is null)
@@ -43,7 +46,8 @@ namespace NuGet.Protocol
             }
 
             HttpSourceResource httpSourceResource = await source.GetResourceAsync<HttpSourceResource>(token)
-                ?? throw new InvalidOperationException($"The source '{source.PackageSource.Source}' does not provide {nameof(HttpSourceResource)}.");
+                ?? throw new InvalidOperationException(
+                    $"The source '{HttpRequestMessageConfiguration.GetRedactedUri(source.PackageSource.SourceUri)}' does not provide {nameof(HttpSourceResource)}.");
 
             return new Tuple<bool, INuGetResource?>(true, new PackageStagingResourceV3(endpoint, httpSourceResource.HttpSource));
         }
