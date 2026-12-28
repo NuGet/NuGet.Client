@@ -33,6 +33,7 @@ namespace NuGet.Protocol.Tests.Resources
             using var pathContext = new SimpleTestPathContext();
             string packagePath = Path.Combine(pathContext.WorkingDirectory, "contoso.1.0.0.nupkg");
             File.WriteAllText(packagePath, "package");
+            var logger = new TestLogger();
             HttpRequestMessage? capturedRequest = null;
             bool isMultipartRequest = false;
             string? packageContent = null;
@@ -64,7 +65,7 @@ namespace NuGet.Protocol.Tests.Resources
                 groupId: "release-group",
                 requestTimeout: TimeSpan.FromMinutes(5),
                 allowInsecureConnections: false,
-                logger: NullLogger.Instance,
+                logger: logger,
                 cancellationToken: CancellationToken.None);
 
             // Assert
@@ -75,6 +76,8 @@ namespace NuGet.Protocol.Tests.Resources
             isMultipartRequest.Should().BeTrue();
             packageContent.Should().Be("package");
             groupContent.Should().Be("release-group");
+            logger.InformationMessages.Should().HaveCount(2)
+                .And.OnlyContain(message => message.Contains("https://unit.test/staging/package") && !message.Contains("token="));
         }
 
         [Fact]
@@ -286,7 +289,7 @@ namespace NuGet.Protocol.Tests.Resources
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public async Task GetStatusAsync_WhenServiceReturnsError_ShouldThrowHttpRequestException(bool symbols)
+        public async Task GetStatusAsync_WhenServiceReturnsError_ShouldReportOnlyStatusCode(bool symbols)
         {
             // Arrange
             var logger = new TestLogger();
@@ -296,7 +299,47 @@ namespace NuGet.Protocol.Tests.Resources
             Exception? exception = await Record.ExceptionAsync(() => GetArtifactStatusAsync(symbols, ResponseBody, logger, HttpStatusCode.Forbidden));
 
             // Assert
-            exception.Should().BeOfType<HttpRequestException>().Which.Message.Should().Contain("403").And.NotContain("Denied").And.NotContain("secret");
+            exception.Should().BeOfType<FatalProtocolException>().Which.Message
+                .Should().Be(string.Format(CultureInfo.CurrentCulture, Strings.Staging_UnexpectedStatus, 403));
+        }
+
+        [Fact]
+        public async Task GetPackageStatusAsync_WhenGroupIsOmitted_ShouldReturnUngroupedArtifact()
+        {
+            const string ResponseBody = """{"id":"contoso","version":"1.0.0","kind":"package","status":"ready","canPromote":true}""";
+
+            PackageStagingArtifact? result = await GetArtifactStatusAsync(symbols: false, ResponseBody, NullLogger.Instance);
+
+            Assert.NotNull(result);
+            Assert.Null(result.Group);
+            Assert.True(result.CanPromote);
+        }
+
+        [Fact]
+        public async Task GetPackageStatusAsync_WhenTransportFails_ShouldRedactRetryAndErrorMessages()
+        {
+            const string Endpoint = "https://unit.test/staging/";
+            const string RequestUri = Endpoint + "package/contoso/1.0.0/status?token=sample-query";
+            var responses = new Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>>
+            {
+                [RequestUri] = request => throw new HttpRequestException($"Test failure for {request.RequestUri}"),
+            };
+            using var httpSource = new TestHttpSource(new PackageSource("https://unit.test/v3/index.json"), responses)
+            {
+                RetryHandler = new HttpRetryHandler(new TestEnvironmentVariableReader(new Dictionary<string, string>
+                {
+                    [EnhancedHttpRetryHelper.DelayInMillisecondsEnvironmentVariableName] = "0",
+                })),
+            };
+            var resource = new PackageStagingResourceV3(new Uri(Endpoint + "?token=sample-query"), httpSource);
+            var logger = new TestLogger();
+
+            FatalProtocolException exception = await Assert.ThrowsAsync<FatalProtocolException>(() =>
+                resource.GetPackageStatusAsync("contoso", NuGetVersion.Parse("1.0.0"), apiKey: null, logger, CancellationToken.None));
+
+            exception.ToString().Should().Contain(Endpoint).And.NotContain("sample-query");
+            logger.InformationMessages.Should().Contain(message => message.Contains("retried"))
+                .And.OnlyContain(message => !message.Contains("sample-query"));
         }
 
         [Theory]
@@ -312,6 +355,7 @@ namespace NuGet.Protocol.Tests.Resources
         }
 
         [Theory]
+        [InlineData(false, HttpStatusCode.Redirect, "")]
         [InlineData(false, HttpStatusCode.NoContent, "")]
         [InlineData(true, HttpStatusCode.NoContent, "")]
         [InlineData(false, HttpStatusCode.OK, "null")]

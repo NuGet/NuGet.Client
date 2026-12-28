@@ -20,7 +20,9 @@ namespace NuGet.Protocol
     {
         private readonly Func<Task<HttpHandlerResource>> _messageHandlerFactory;
         private readonly Uri _sourceUri;
+        private HttpHandlerResource? _httpHandler;
         private HttpClient? _httpClient;
+        private HttpClient? _httpClientWithoutRedirects;
         private string? _httpCacheDirectory;
         private readonly PackageSource _packageSource;
         private readonly IThrottle _throttle;
@@ -136,7 +138,8 @@ namespace NuGet.Protocol
                             request.IsLastAttempt,
                             request.CacheContext.SourceCacheContext.SessionId,
                             log,
-                            lockedToken);
+                            lockedToken,
+                            allowAutoRedirect: true);
 
                         using (var throttledResponse = await throttledResponseFactory())
                         {
@@ -298,7 +301,8 @@ namespace NuGet.Protocol
                 request.IsLastAttempt,
                 sessionId,
                 log,
-                token);
+                token,
+                request.AllowAutoRedirect);
 
             using (var throttledResponse = await throttledResponseFactory())
             {
@@ -332,9 +336,10 @@ namespace NuGet.Protocol
             bool isLastAttempt,
             Guid sessionId,
             ILogger log,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool allowAutoRedirect)
         {
-            HttpClient httpClient = await GetHttpClientAsync();
+            HttpClient httpClient = await GetHttpClientAsync(allowAutoRedirect);
 
             var request = new HttpRetryHandlerRequest(httpClient, requestFactory)
             {
@@ -368,33 +373,40 @@ namespace NuGet.Protocol
             return new ThrottledResponse(_throttle, response);
         }
 
-        private async Task<HttpClient> GetHttpClientAsync()
+        private async Task<HttpClient> GetHttpClientAsync(bool allowAutoRedirect)
         {
-            // Create the http client on the first call
-            if (_httpClient == null)
+            HttpClient? client = allowAutoRedirect ? _httpClient : _httpClientWithoutRedirects;
+            if (client is not null)
             {
-                await _httpClientLock.WaitAsync();
-                try
-                {
-                    // Double check
-                    if (_httpClient == null)
-                    {
-                        _httpClient = await CreateHttpClientAsync();
-                    }
-                }
-                finally
-                {
-                    _httpClientLock.Release();
-                }
+                return client;
             }
 
-            return _httpClient;
+            await _httpClientLock.WaitAsync();
+            try
+            {
+                _httpHandler ??= await _messageHandlerFactory();
+                _httpClient ??= CreateHttpClient(_httpHandler.MessageHandler);
+                if (allowAutoRedirect)
+                {
+                    return _httpClient;
+                }
+
+                return _httpClientWithoutRedirects ??= _httpHandler switch
+                {
+                    { ClientHandler.AllowAutoRedirect: false } => _httpClient,
+                    HttpHandlerResourceV3 { CreateHandlerWithoutRedirects: { } createHandler } => CreateHttpClient(createHandler()),
+                    _ => throw new FatalProtocolException(Strings.Http_RedirectControlUnavailable),
+                };
+            }
+            finally
+            {
+                _httpClientLock.Release();
+            }
         }
 
-        private async Task<HttpClient> CreateHttpClientAsync()
+        private static HttpClient CreateHttpClient(HttpMessageHandler messageHandler)
         {
-            var httpHandler = await _messageHandlerFactory();
-            var httpClient = new HttpClient(httpHandler.MessageHandler)
+            var httpClient = new HttpClient(messageHandler)
             {
                 Timeout = Timeout.InfiniteTimeSpan
             };
@@ -472,11 +484,12 @@ namespace NuGet.Protocol
 
             if (disposing)
             {
-                if (_httpClient != null)
+                if (_httpClientWithoutRedirects != _httpClient)
                 {
-                    _httpClient.Dispose();
+                    _httpClientWithoutRedirects?.Dispose();
                 }
 
+                _httpClient?.Dispose();
                 _httpClientLock.Dispose();
             }
 

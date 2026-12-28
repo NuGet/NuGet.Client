@@ -39,6 +39,8 @@ namespace NuGet.Protocol
         /// </summary>
         public Func<HttpRequestMessage> RequestFactory { get; }
 
+        internal bool AllowAutoRedirect { get; set; } = true;
+
         /// <summary>
         /// When processing the <see cref="HttpResponseMessage"/>, this flag allows
         /// <code>404 Not Found</code> to be interpreted as a null response. This value defaults

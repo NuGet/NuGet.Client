@@ -25,12 +25,13 @@ namespace Test.Utility
 
         public TestMessageHandler(Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> responses)
         {
+            AllowAutoRedirect = false;
             _responses = responses;
         }
 
         public TestMessageHandler(Dictionary<string, string> responses, string errorContent)
+            : this(GetResponse(responses, errorContent))
         {
-            _responses = GetResponse(responses, errorContent);
         }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -57,7 +58,7 @@ namespace Test.Utility
             }
         }
 
-        private Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> GetResponse(Dictionary<string, string> responses, string errorContent)
+        private static Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> GetResponse(Dictionary<string, string> responses, string errorContent)
         {
             return responses.ToDictionary<KeyValuePair<string, string>, string, Func<HttpRequestMessage, Task<HttpResponseMessage>>>(
                 pair => pair.Key,
@@ -65,7 +66,7 @@ namespace Test.Utility
                 responses.Comparer);
         }
 
-        private HttpResponseMessage GetResponseMessage(string source, string errorContent)
+        private static HttpResponseMessage GetResponseMessage(string source, string errorContent)
         {
             var msg = new HttpResponseMessage(HttpStatusCode.OK);
 

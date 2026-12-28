@@ -20,6 +20,7 @@ namespace NuGet.Protocol
     /// <summary>
     /// Provides operations for uploading and inspecting packages in a V3 package staging service.
     /// </summary>
+    /// <remarks>Staging requests do not follow redirects. The advertised endpoint must serve the staging operations directly.</remarks>
     public sealed class PackageStagingResourceV3 : INuGetResource
     {
         private const string PackageRoute = "package";
@@ -165,7 +166,7 @@ namespace NuGet.Protocol
                 RequestTimeout = TimeSpan.FromMinutes(5),
             };
 
-            return await _httpSource.ProcessResponseAsync(
+            return await ProcessStagingResponseAsync(
                 request,
                 response => ReadArtifactResponseAsync(response, cancellationToken),
                 logger,
@@ -194,16 +195,40 @@ namespace NuGet.Protocol
                 RequestTimeout = requestTimeout,
             };
 
-            await _httpSource.ProcessResponseAsync(
+            await ProcessStagingResponseAsync(
                 request,
                 response =>
                 {
-                    response.EnsureSuccessStatusCode();
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        throw UnexpectedStatus(response.StatusCode);
+                    }
 
                     return TaskResult.Zero;
                 },
                 logger,
                 cancellationToken);
+        }
+
+        private async Task<T> ProcessStagingResponseAsync<T>(
+            HttpSourceRequest request,
+            Func<HttpResponseMessage, Task<T>> processResponse,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            request.AllowAutoRedirect = false;
+            try
+            {
+                return await _httpSource.ProcessResponseAsync(request, processResponse, logger, cancellationToken);
+            }
+            catch (HttpRequestException)
+            {
+                // Transport exception messages can include the original request URI.
+                throw new FatalProtocolException(string.Format(
+                    CultureInfo.CurrentCulture,
+                    Strings.Staging_RequestFailed,
+                    HttpRequestMessageConfiguration.GetRedactedUri(_endpoint)));
+            }
         }
 
         private Uri CreateRequestUri(string route, bool requireHttps, bool allowInsecureConnections = false)
@@ -218,15 +243,15 @@ namespace NuGet.Protocol
                 throw new FatalProtocolException(string.Format(
                     CultureInfo.CurrentCulture,
                     Strings.Staging_StatusRequiresHttps,
-                    requestUri));
+                    HttpRequestMessageConfiguration.GetRedactedUri(requestUri)));
             }
             if (!allowInsecureConnections && requestUri.Scheme == Uri.UriSchemeHttp)
             {
                 throw new FatalProtocolException(string.Format(
                     CultureInfo.CurrentCulture,
                     Strings.Error_Insecure_HTTP,
-                    _httpSource.PackageSource,
-                    requestUri));
+                    HttpRequestMessageConfiguration.GetRedactedUri(new Uri(_httpSource.PackageSource)),
+                    HttpRequestMessageConfiguration.GetRedactedUri(requestUri)));
             }
 
             return requestUri;
@@ -241,7 +266,10 @@ namespace NuGet.Protocol
             var request = HttpRequestMessageFactory.Create(
                 method,
                 requestUri,
-                new HttpRequestMessageConfiguration(logger, promptOn403: string.IsNullOrEmpty(apiKey)));
+                new HttpRequestMessageConfiguration(logger, promptOn403: string.IsNullOrEmpty(apiKey))
+                {
+                    RedactSensitiveData = true,
+                });
 
             if (!string.IsNullOrEmpty(apiKey))
             {
@@ -285,14 +313,9 @@ namespace NuGet.Protocol
             {
                 return null;
             }
-            response.EnsureSuccessStatusCode();
-
             if (response.StatusCode != HttpStatusCode.OK)
             {
-                throw new FatalProtocolException(string.Format(
-                    CultureInfo.CurrentCulture,
-                    Strings.Staging_UnexpectedStatus,
-                    (int)response.StatusCode));
+                throw UnexpectedStatus(response.StatusCode);
             }
 
             try
@@ -309,6 +332,12 @@ namespace NuGet.Protocol
                 throw new FatalProtocolException(Strings.Staging_InvalidResponse);
             }
         }
+
+        private static FatalProtocolException UnexpectedStatus(HttpStatusCode statusCode)
+            => new FatalProtocolException(string.Format(
+                CultureInfo.CurrentCulture,
+                Strings.Staging_UnexpectedStatus,
+                (int)statusCode));
 
         private static Task<Stream> ReadResponseStreamAsync(HttpResponseMessage response, CancellationToken cancellationToken)
         {

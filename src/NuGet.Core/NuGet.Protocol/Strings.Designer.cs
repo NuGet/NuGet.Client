@@ -268,6 +268,15 @@ namespace NuGet.Protocol {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The HTTP handler configured for this source does not support disabling redirects..
+        /// </summary>
+        internal static string Http_RedirectControlUnavailable {
+            get {
+                return ResourceManager.GetString("Http_RedirectControlUnavailable", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to {0} {1}.
         /// </summary>
         internal static string Http_RequestLog {
@@ -1042,6 +1051,15 @@ namespace NuGet.Protocol {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to The HTTP request to the staging service &apos;{0}&apos; failed..
+        /// </summary>
+        internal static string Staging_RequestFailed {
+            get {
+                return ResourceManager.GetString("Staging_RequestFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to The staging status endpoint &apos;{0}&apos; must use HTTPS..
         /// </summary>
         internal static string Staging_StatusRequiresHttps {
@@ -1051,7 +1069,7 @@ namespace NuGet.Protocol {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to The staging service returned HTTP {0}; expected HTTP 200..
+        ///   Looks up a localized string similar to The staging service returned an unexpected HTTP status code: {0}..
         /// </summary>
         internal static string Staging_UnexpectedStatus {
             get {

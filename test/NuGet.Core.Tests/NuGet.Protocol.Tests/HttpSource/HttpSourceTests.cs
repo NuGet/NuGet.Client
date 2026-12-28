@@ -122,6 +122,37 @@ namespace NuGet.Protocol.Tests
         }
 
         [Fact]
+        public async Task HttpSource_ProcessResponseAsync_CanDisableRedirectsForOneRequest()
+        {
+            using var server = new MockServer();
+            server.Get.Add("/start", _ => (Action<HttpListenerResponse>)(response =>
+            {
+                response.StatusCode = (int)HttpStatusCode.Redirect;
+                response.RedirectLocation = server.Uri + "end";
+            }));
+            server.Get.Add("/end", _ => HttpStatusCode.OK);
+            server.Start();
+
+            var source = new PackageSource(server.Uri) { AllowInsecureConnections = true };
+            using var httpSource = HttpSource.Create(Repository.Factory.GetCoreV3(source));
+            string start = server.Uri + "start";
+
+            HttpStatusCode withoutRedirects = await httpSource.ProcessResponseAsync(
+                new HttpSourceRequest(start, NullLogger.Instance) { AllowAutoRedirect = false },
+                response => Task.FromResult(response.StatusCode),
+                NullLogger.Instance,
+                CancellationToken.None);
+            HttpStatusCode withRedirects = await httpSource.ProcessResponseAsync(
+                new HttpSourceRequest(start, NullLogger.Instance),
+                response => Task.FromResult(response.StatusCode),
+                NullLogger.Instance,
+                CancellationToken.None);
+
+            Assert.Equal(HttpStatusCode.Redirect, withoutRedirects);
+            Assert.Equal(HttpStatusCode.OK, withRedirects);
+        }
+
+        [Fact]
         public async Task HttpSource_GetNoContent()
         {
             // Arrange

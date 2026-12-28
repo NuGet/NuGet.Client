@@ -37,6 +37,8 @@ namespace NuGet.Protocol
 
         public override HttpMessageHandler MessageHandler => _messageHandler;
 
+        internal Func<HttpMessageHandler>? CreateHandlerWithoutRedirects { get; init; }
+
         public static Lazy<ICredentialService>? CredentialService { get; set; }
 
         /// <summary>

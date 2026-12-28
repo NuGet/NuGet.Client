@@ -110,7 +110,13 @@ namespace NuGet.Protocol
 #else
                     requestMessage.Properties[StopwatchPropertyName] = stopwatches;
 #endif
-                    var requestUri = requestMessage.RequestUri!;
+                    bool redactSensitiveData = requestMessage.GetOrCreateConfiguration().RedactSensitiveData;
+                    Uri requestUri = redactSensitiveData
+                        ? HttpRequestMessageConfiguration.GetRedactedUri(requestMessage.RequestUri!)
+                        : requestMessage.RequestUri!;
+                    string diagnosticSource = redactSensitiveData && Uri.TryCreate(source, UriKind.Absolute, out Uri? sourceUri)
+                        ? HttpRequestMessageConfiguration.GetRedactedUri(sourceUri).AbsoluteUri
+                        : source;
 
                     try
                     {
@@ -172,7 +178,7 @@ namespace NuGet.Protocol
 #endif
                             var timeoutStream = new DownloadTimeoutStream(requestUri.ToString(), networkStream, request.DownloadTimeout);
                             var inProgressEvent = new ProtocolDiagnosticInProgressHttpEvent(
-                                source,
+                                diagnosticSource,
                                 requestUri,
                                 headerStopwatch?.Elapsed,
                                 (int)response.StatusCode,
@@ -245,7 +251,7 @@ namespace NuGet.Protocol
 
                         ProtocolDiagnostics.RaiseEvent(new ProtocolDiagnosticHttpEvent(
                             timestamp: DateTime.UtcNow,
-                            source,
+                            diagnosticSource,
                             requestUri,
                             headerDuration: null,
                             eventDuration: bodyStopwatch.Elapsed,
@@ -264,7 +270,7 @@ namespace NuGet.Protocol
 
                         ProtocolDiagnostics.RaiseEvent(new ProtocolDiagnosticHttpEvent(
                             timestamp: DateTime.UtcNow,
-                            source,
+                            diagnosticSource,
                             requestUri,
                             headerDuration: null,
                             eventDuration: bodyStopwatch.Elapsed,
@@ -280,14 +286,14 @@ namespace NuGet.Protocol
                             throw;
                         }
 
-                        log.LogInformation(string.Format(
+                        string retryMessage = string.Format(
                             CultureInfo.CurrentCulture,
                             Strings.Log_RetryingHttp,
                             requestMessage.Method,
-                            requestUri,
-                            requestMessage)
-                            + Environment.NewLine
-                            + ExceptionUtilities.DisplayMessage(e));
+                            requestUri);
+                        log.LogInformation(redactSensitiveData
+                            ? retryMessage
+                            : retryMessage + Environment.NewLine + ExceptionUtilities.DisplayMessage(e));
                     }
                 }
             }

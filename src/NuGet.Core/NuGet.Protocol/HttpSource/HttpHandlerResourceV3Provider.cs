@@ -48,13 +48,13 @@ namespace NuGet.Protocol
 
             if (source.PackageSource.IsHttp)
             {
-                curResource = CreateResource(source.PackageSource);
+                curResource = CreateResource(source.PackageSource, allowAutoRedirect: true);
             }
 
             return Task.FromResult(new Tuple<bool, INuGetResource?>(curResource != null, curResource));
         }
 
-        private HttpHandlerResourceV3 CreateResource(PackageSource packageSource)
+        private HttpHandlerResourceV3 CreateResource(PackageSource packageSource, bool allowAutoRedirect)
         {
             var sourceUri = packageSource.SourceUri;
             var proxy = _proxyCache.GetProxy(sourceUri);
@@ -64,6 +64,7 @@ namespace NuGet.Protocol
             {
                 Proxy = proxy,
                 AutomaticDecompression = (DecompressionMethods.GZip | DecompressionMethods.Deflate),
+                AllowAutoRedirect = allowAutoRedirect,
             };
 
 #if NETSTANDARD2_0
@@ -124,9 +125,12 @@ namespace NuGet.Protocol
                 };
             }
 
-            var resource = new HttpHandlerResourceV3(clientHandler, messageHandler);
-
-            return resource;
+            return new HttpHandlerResourceV3(clientHandler, messageHandler)
+            {
+                CreateHandlerWithoutRedirects = allowAutoRedirect
+                    ? () => CreateResource(packageSource, allowAutoRedirect: false).MessageHandler
+                    : null,
+            };
         }
     }
 }

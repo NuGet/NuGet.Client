@@ -119,6 +119,11 @@
         <target state="translated">'{0}' 원본에 액세스할 때 서버에서 HTTP '401 권한이 없음'으로 응답했습니다. 서버에서 ID를 인증하려면 자격 증명이 필요합니다. 이 리소스에 액세스할 자격 증명을 제공하세요.</target>
         <note>{0} is the source that needs credentials to be accessed.</note>
       </trans-unit>
+      <trans-unit id="Http_RedirectControlUnavailable">
+        <source>The HTTP handler configured for this source does not support disabling redirects.</source>
+        <target state="new">The HTTP handler configured for this source does not support disabling redirects.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="Http_RequestLog">
         <source>{0} {1}</source>
         <target state="translated">{0} {1}</target>
@@ -570,14 +575,19 @@ The "ms" should be localized to the abbreviation for milliseconds.</note>
         <target state="new">The staging service returned an invalid artifact response.</target>
         <note />
       </trans-unit>
+      <trans-unit id="Staging_RequestFailed">
+        <source>The HTTP request to the staging service '{0}' failed.</source>
+        <target state="new">The HTTP request to the staging service '{0}' failed.</target>
+        <note>0 - staging service endpoint URL</note>
+      </trans-unit>
       <trans-unit id="Staging_StatusRequiresHttps">
         <source>The staging status endpoint '{0}' must use HTTPS.</source>
         <target state="new">The staging status endpoint '{0}' must use HTTPS.</target>
         <note>0 - staging service endpoint URL</note>
       </trans-unit>
       <trans-unit id="Staging_UnexpectedStatus">
-        <source>The staging service returned HTTP {0}; expected HTTP 200.</source>
-        <target state="new">The staging service returned HTTP {0}; expected HTTP 200.</target>
+        <source>The staging service returned an unexpected HTTP status code: {0}.</source>
+        <target state="new">The staging service returned an unexpected HTTP status code: {0}.</target>
         <note>0 - HTTP status code</note>
       </trans-unit>
       <trans-unit id="StringCannotBeNullOrEmpty">

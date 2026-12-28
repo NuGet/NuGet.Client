@@ -131,7 +131,7 @@ namespace NuGet.Protocol
                         response.StatusCode,
                         beforeLockVersion,
                         _credentialService,
-                        configuration.Logger,
+                        configuration,
                         areLastKnownGoodCredentialsTried,
                         cancellationToken);
 
@@ -166,7 +166,7 @@ namespace NuGet.Protocol
             HttpStatusCode statusCode,
             Guid credentialsVersion,
             ICredentialService credentialService,
-            ILogger log,
+            HttpRequestMessageConfiguration configuration,
             bool areLastKnownGoodCredentialsTried,
             CancellationToken cancellationToken)
         {
@@ -195,13 +195,16 @@ namespace NuGet.Protocol
                 // Construct a reasonable message for the prompt to use.
                 CredentialRequestType type;
                 string message;
+                string source = configuration.RedactSensitiveData
+                    ? HttpRequestMessageConfiguration.GetRedactedUri(_packageSource.SourceUri).AbsoluteUri
+                    : _packageSource.Source;
                 if (statusCode == HttpStatusCode.Unauthorized)
                 {
                     type = CredentialRequestType.Unauthorized;
                     message = string.Format(
                         CultureInfo.CurrentCulture,
                         Strings.Http_CredentialsForUnauthorized,
-                        _packageSource.Source);
+                        source);
                 }
                 else
                 {
@@ -209,7 +212,7 @@ namespace NuGet.Protocol
                     message = string.Format(
                         CultureInfo.CurrentCulture,
                         Strings.Http_CredentialsForForbidden,
-                        _packageSource.Source);
+                        source);
                 }
 
                 ICredentials? promptCredentials = null;
@@ -224,7 +227,7 @@ namespace NuGet.Protocol
                     type,
                     message,
                     authState,
-                    log,
+                    configuration.Logger,
                     cancellationToken);
 
                 if (promptCredentials == null)
