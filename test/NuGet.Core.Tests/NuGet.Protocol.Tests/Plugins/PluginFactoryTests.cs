@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using NuGet.Common;
 using NuGet.Test.Utility;
 using Xunit;
 
@@ -37,6 +38,29 @@ namespace NuGet.Protocol.Plugins.Tests
                 factory.Dispose();
                 factory.Dispose();
             }
+        }
+
+        [Fact]
+        public async Task Dispose_WhenPluginIsStarting_EndsPluginProcess()
+        {
+            // This process never answers the handshake, so the plugin is starting until the handshake times out.
+            (string filePath, string argument) = RuntimeEnvironmentHelper.IsWindows ? ("findstr", "text") : ("sleep", "120");
+            TimeSpan timeout = TimeSpan.FromMinutes(10);
+            var factory = new PluginFactory(Timeout.InfiniteTimeSpan);
+
+            Task<IPlugin> creation = factory.GetOrCreateAsync(
+                new PluginFile(filePath, new Lazy<PluginFileState>(() => PluginFileState.Valid), requiresDotnetHost: false),
+                new[] { argument },
+                new RequestHandlers(),
+                new ConnectionOptions(ProtocolConstants.CurrentVersion, ProtocolConstants.Version100, timeout, timeout),
+                CancellationToken.None);
+            Assert.False(creation.IsCompleted);
+
+            factory.Dispose();
+
+            // Before the timeout, the creation only fails if the process has exited.
+            Assert.Same(creation, await Task.WhenAny(creation, Task.Delay(TimeSpan.FromMinutes(1))));
+            await Assert.ThrowsAsync<PluginException>(() => creation);
         }
 
         [Theory]

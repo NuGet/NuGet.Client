@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,6 +26,10 @@ namespace NuGet.Protocol.Plugins
         private readonly TimeSpan _pluginIdleTimeout;
         private readonly ConcurrentDictionary<string, Lazy<Task<IPlugin>>> _plugins;
         private readonly IEnvironmentVariableReader _environmentVariableReader;
+
+        // The processes of all plugins that were started and have not exited, including those that are still connecting.
+        // Locked while a process is started, so that Dispose() either sees the process or prevents its start.
+        private readonly HashSet<PluginProcess> _pluginProcesses = new HashSet<PluginProcess>();
 
         /// <summary>
         /// Instantiates a new <see cref="PluginFactory" /> class.
@@ -68,9 +73,17 @@ namespace NuGet.Protocol.Plugins
         /// </summary>
         public virtual void Dispose()
         {
-            if (_isDisposed)
+            PluginProcess[] pluginProcesses;
+
+            lock (_pluginProcesses)
             {
-                return;
+                if (_isDisposed)
+                {
+                    return;
+                }
+
+                _isDisposed = true;
+                pluginProcesses = _pluginProcesses.ToArray();
             }
 
             foreach (var entry in _plugins)
@@ -79,10 +92,14 @@ namespace NuGet.Protocol.Plugins
 
                 if (lazyTask.IsValueCreated && lazyTask.Value.Status == TaskStatus.RanToCompletion)
                 {
-                    var plugin = lazyTask.Value.Result;
-
-                    plugin.Dispose();
+                    Dispose(lazyTask.Value.Result);
                 }
+            }
+
+            // The remaining plugins are still starting. They have no work to finish, so end them right away.
+            foreach (PluginProcess pluginProcess in pluginProcesses)
+            {
+                pluginProcess.Kill(gracePeriod: TimeSpan.Zero);
             }
 
             // Do not dispose of _logger. This factory does not own it: it is the shared, process-wide
@@ -90,8 +107,6 @@ namespace NuGet.Protocol.Plugins
             // write to it, and other consumers (Connection, MessageDispatcher) deliberately do not dispose it either.
 
             GC.SuppressFinalize(this);
-
-            _isDisposed = true;
         }
 
         /// <summary>
@@ -221,6 +236,11 @@ namespace NuGet.Protocol.Plugins
                 {
                     exitedProcess.Exited -= onExited;
 
+                    lock (_pluginProcesses)
+                    {
+                        _pluginProcesses.Remove(pluginProcess);
+                    }
+
                     OnPluginProcessExited(exitedProcess, pluginId);
 
                     if (connection?.State == ConnectionState.Handshaking)
@@ -233,7 +253,16 @@ namespace NuGet.Protocol.Plugins
 
                 var stopwatch = Stopwatch.StartNew();
 
-                pluginProcess.Start();
+                lock (_pluginProcesses)
+                {
+                    if (_isDisposed)
+                    {
+                        throw new ObjectDisposedException(nameof(PluginFactory));
+                    }
+
+                    pluginProcess.Start();
+                    _pluginProcesses.Add(pluginProcess);
+                }
 
                 if (_logger.IsEnabled)
                 {
