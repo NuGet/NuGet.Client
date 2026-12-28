@@ -1989,6 +1989,77 @@ EndGlobal";
             }
         }
 
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        public async Task PackageDownload_GeneratesVersionSpecificPathProperties(bool useStaticGraphRestore, bool usePackageSpecFactory)
+        {
+            using SimpleTestPathContext pathContext = _dotnetFixture.CreateSimpleTestPathContext();
+            await SimpleTestPackageUtility.CreateFolderFeedV3Async(
+                pathContext.PackageSource,
+                PackageSaveMode.Defaultv3,
+                new SimpleTestPackageContext("Example.Tool", "1.0.0"),
+                new SimpleTestPackageContext("Example.Tool", "2.0.0-beta"),
+                new SimpleTestPackageContext("Example.OtherTool", "1.0.0"),
+                new SimpleTestPackageContext("Example.OptedOut", "1.0.0"));
+
+            var project = SimpleTestProjectContext.CreateNETCore("App", pathContext.SolutionRoot, FrameworkConstants.CommonFrameworks.Net70);
+            var solution = new SimpleTestSolutionContext(pathContext.SolutionRoot);
+            solution.Projects.Add(project);
+            solution.Create();
+            var xml = XDocument.Load(project.ProjectPath);
+            XNamespace ns = xml.Root.Name.Namespace;
+            var namedDownload = new XElement(ns + "PackageDownload",
+                new XAttribute("Include", "Example.Tool"),
+                new XAttribute("Version", "[2.0.0-beta];[1.0.0]"),
+                new XAttribute("GeneratePathProperty", "true"),
+                new XAttribute("GeneratePathPropertyName", "ToolCurrent;ToolRollback"));
+            xml.Root.Add(new XElement(ns + "ItemGroup",
+                namedDownload,
+                new XElement(ns + "PackageDownload",
+                    new XAttribute("Include", "Example.OtherTool"),
+                    new XAttribute("Version", "[1.0.0]"),
+                    new XAttribute("GeneratePathProperty", "true")),
+                new XElement(ns + "PackageDownload",
+                    new XAttribute("Include", "Example.OptedOut"),
+                    new XAttribute("Version", "[1.0.0]"),
+                    new XAttribute("GeneratePathProperty", "false"))));
+            xml.Save(project.ProjectPath);
+
+            string arguments = $"restore \"{project.ProjectPath}\" /p:RestoreUseStaticGraphEvaluation={useStaticGraphRestore}";
+            var environmentVariables = new Dictionary<string, string>
+            {
+                { PackageSpecFactory.EnvironmentVariableName, usePackageSpecFactory.ToString() }
+            };
+            _dotnetFixture.RunDotnetExpectSuccess(pathContext.SolutionRoot, arguments, environmentVariables, testOutputHelper: _testOutputHelper);
+
+            string propsPath = Path.Combine(Path.GetDirectoryName(project.ProjectPath), "obj", "App.csproj.nuget.g.props");
+            var props = XDocument.Load(propsPath);
+            AssertPackageProperty(props, "ToolCurrent", "example.tool", "2.0.0-beta");
+            AssertPackageProperty(props, "ToolRollback", "example.tool", "1.0.0");
+            AssertPackageProperty(props, "PkgDownloadExample_OtherTool", "example.othertool", "1.0.0");
+            Assert.DoesNotContain(props.Descendants(), element => element.Name.LocalName == "PkgDownloadExample_OptedOut");
+
+            var noOpResult = _dotnetFixture.RunDotnetExpectSuccess(pathContext.SolutionRoot, arguments, environmentVariables, testOutputHelper: _testOutputHelper);
+            noOpResult.AllOutput.Should().Contain("All projects are up-to-date for restore.");
+
+            namedDownload.SetAttributeValue("GeneratePathPropertyName", "ToolPreview;ToolRollback");
+            xml.Save(project.ProjectPath);
+            _dotnetFixture.RunDotnetExpectSuccess(pathContext.SolutionRoot, arguments, environmentVariables, testOutputHelper: _testOutputHelper);
+
+            props = XDocument.Load(propsPath);
+            AssertPackageProperty(props, "ToolPreview", "example.tool", "2.0.0-beta");
+            Assert.DoesNotContain(props.Descendants(), element => element.Name.LocalName == "ToolCurrent");
+
+            void AssertPackageProperty(XDocument document, string name, string id, string version)
+            {
+                var property = Assert.Single(document.Descendants().Where(element => element.Name.LocalName == name));
+                Assert.Equal(Path.Combine(pathContext.UserPackagesFolder, id, version), property.Value);
+                Assert.True(Directory.Exists(property.Value));
+            }
+        }
+
         [Fact]
         public async Task WhenPackageSourceMappingConfiguredInstallsPackageReferencesAndDownloadsFromExpectedSources_Success()
         {

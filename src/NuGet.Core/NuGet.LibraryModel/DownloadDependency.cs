@@ -17,6 +17,11 @@ namespace NuGet.LibraryModel
 
         public VersionRange VersionRange { get; }
 
+        /// <summary>
+        /// The name of the MSBuild property that restore sets to the package directory, or <see langword="null"/> if restore does not generate a property.
+        /// </summary>
+        public string? PathPropertyName { get; init; }
+
         public DownloadDependency(
             string name,
             VersionRange versionRange)
@@ -66,7 +71,7 @@ namespace NuGet.LibraryModel
                     compare = VersionRange.GetHashCode().CompareTo(other.VersionRange.GetHashCode());
                 }
             }
-            return compare;
+            return compare == 0 ? string.CompareOrdinal(PathPropertyName, other.PathPropertyName) : compare;
         }
 
         public override string ToString()
@@ -84,6 +89,7 @@ namespace NuGet.LibraryModel
 
             hashCode.AddObject(Name.ToLowerInvariant());
             hashCode.AddObject(VersionRange);
+            hashCode.AddObject(PathPropertyName);
 
             return hashCode.CombinedHash;
         }
@@ -106,7 +112,8 @@ namespace NuGet.LibraryModel
             }
 
             return Name.Equals(other.Name, StringComparison.OrdinalIgnoreCase) &&
-                   EqualityUtility.EqualsWithNullCheck(VersionRange, other.VersionRange);
+                   EqualityUtility.EqualsWithNullCheck(VersionRange, other.VersionRange) &&
+                   string.Equals(PathPropertyName, other.PathPropertyName, StringComparison.Ordinal);
         }
     }
 }

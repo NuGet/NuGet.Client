@@ -26,6 +26,20 @@ namespace NuGet.LibraryModel
             }
         }
 
+        [Theory]
+        [InlineData("ToolCurrent", "ToolCurrent", true)]
+        [InlineData("ToolCurrent", "ToolRollback", false)]
+        [InlineData("ToolCurrent", null, false)]
+        public void Equals_WithPathPropertyNames_ReturnsExpected(string? pathPropertyName, string? otherPathPropertyName, bool expected)
+        {
+            var versionRange = VersionRange.Parse("[1.0.0]");
+            var dependency = new DownloadDependency("package", versionRange) { PathPropertyName = pathPropertyName };
+            var other = new DownloadDependency("package", versionRange) { PathPropertyName = otherPathPropertyName };
+
+            Assert.Equal(expected, dependency.Equals(other));
+            Assert.Equal(expected, dependency.CompareTo(other) == 0);
+        }
+
         [Fact]
         public void Constructor_WithNullName_Throws()
         {

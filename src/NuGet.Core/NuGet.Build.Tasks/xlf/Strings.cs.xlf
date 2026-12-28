@@ -32,16 +32,6 @@
         <target state="translated">Specifikace grafu závislostí se nedá zapsat, protože chybí RestoreGraphOutputPath.</target>
         <note />
       </trans-unit>
-      <trans-unit id="Error_PackageDownload_NoVersion">
-        <source>Package '{0}' does not have an exact version like '[1.0.0]'. Only exact versions are allowed with PackageDownload.</source>
-        <target state="translated">Balíček {0} nemá přesnou verzi, například [1.0.0]. S PackageDownload se povolují jenom přesné verze.</target>
-        <note>0 - The package that does not have an exact version. Do not translate 'PackageDownload'.</note>
-      </trans-unit>
-      <trans-unit id="Error_PackageDownload_OnlyExactVersionsAreAllowed">
-        <source>Package '{0} {1}' does not have an exact version like '[1.0.0]'. Only exact versions are allowed with PackageDownload.</source>
-        <target state="translated">Balíček {0} {1} nemá přesnou verzi, například [1.0.0]. S PackageDownload se povolují jenom přesné verze.</target>
-        <note>0 - The package that does not have an exact version. Do not translate 'PackageDownload'. 1 - the version string that's not exact.</note>
-      </trans-unit>
       <trans-unit id="Error_PackagesConfigParseError">
         <source>Error parsing packages.config file at {0}: {1}</source>
         <target state="translated">Při parsování souboru packages.config na cestě {0} došlo k chybě: {1}</target>

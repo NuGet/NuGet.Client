@@ -512,11 +512,17 @@ namespace NuGet.ProjectModel
 
             foreach (var dependency in downloadDependencies.GroupBy(dep => dep.Name).OrderBy(dep => dep.Key))
             {
-                var version = string.Join(";", dependency.Select(dep => dep.VersionRange).OrderBy(dep => dep.MinVersion).Select(dep => dep.ToNormalizedString()));
+                var downloads = dependency.OrderBy(dep => dep.VersionRange.MinVersion).ToArray();
+                var version = string.Join(";", downloads.Select(dep => dep.VersionRange.ToNormalizedString()));
 
                 writer.WriteObjectStart();
                 SetValue(writer, "name", dependency.Key);
                 SetValue(writer, "version", version);
+                if (downloads.Any(download => download.PathPropertyName != null))
+                {
+                    SetValue(writer, "pathPropertyNames", string.Join(";", downloads.Select(download => download.PathPropertyName)));
+                }
+
                 writer.WriteObjectEnd();
 
             }

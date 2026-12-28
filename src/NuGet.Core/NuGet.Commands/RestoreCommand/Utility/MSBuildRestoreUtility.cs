@@ -860,34 +860,18 @@ namespace NuGet.Commands
 
         internal static void AddPackageDownloads(PackageSpec spec, IEnumerable<IMSBuildItem> items)
         {
-            var splitChars = new[] { ';' };
-
             foreach (var item in GetItemByType(items, "DownloadDependency"))
             {
-                var id = item.GetProperty("Id");
-                var versionString = item.GetProperty("VersionRange");
-                if (string.IsNullOrEmpty(versionString))
+                foreach (DownloadDependency download in PackageDownloadUtility.Parse(
+                    item.GetProperty("Id"),
+                    item.GetProperty("VersionRange"),
+                    item.GetProperty("GeneratePathProperty"),
+                    item.GetProperty("GeneratePathPropertyName")))
                 {
-                    throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_NoVersion, id));
-                }
-
-                var versions = versionString.Split(splitChars, StringSplitOptions.RemoveEmptyEntries);
-
-                foreach (var version in versions)
-                {
-                    var versionRange = GetVersionRange(version, defaultValue: VersionRange.All);
-
-                    if (!(versionRange.HasLowerAndUpperBounds && versionRange.MinVersion.Equals(versionRange.MaxVersion)))
-                    {
-                        throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_OnlyExactVersionsAreAllowed, id, versionRange.OriginalString));
-                    }
-
-                    var downloadDependency = new DownloadDependency(id, versionRange);
-
                     var frameworks = GetFrameworks(item, spec.RestoreMetadata.CrossTargeting);
                     foreach (var framework in frameworks)
                     {
-                        AddDownloadDependencyIfNotExist(spec, framework, downloadDependency);
+                        AddDownloadDependencyIfNotExist(spec, framework, download);
                     }
                 }
             }

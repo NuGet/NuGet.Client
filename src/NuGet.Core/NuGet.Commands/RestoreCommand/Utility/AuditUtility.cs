@@ -160,10 +160,12 @@ namespace NuGet.Commands.Restore.Utility
 
                             result ??= new();
 
-                            if (!result.TryGetValue(downloadDependency, out PackageDownloadAuditInfo? auditInfo))
+                            // The key does not include the path property name, so that the audit counts each package version one time.
+                            var package = new DownloadDependency(downloadDependency.Name, downloadDependency.VersionRange);
+                            if (!result.TryGetValue(package, out PackageDownloadAuditInfo? auditInfo))
                             {
-                                auditInfo = new(downloadDependency);
-                                result.Add(downloadDependency, auditInfo);
+                                auditInfo = new(package);
+                                result.Add(package, auditInfo);
                             }
 
                             if (!auditInfo.GraphsPerVulnerability.TryGetValue(knownVulnerability, out List<string>? affectedGraphs))

@@ -12,16 +12,6 @@
         <target state="translated">还原 NuGet 程序包时出错: {0}</target>
         <note />
       </trans-unit>
-      <trans-unit id="Error_PackageDownload_NoVersion">
-        <source>Package '{0}' does not have an exact version like '[1.0.0]'. Only exact versions are allowed with PackageDownload.</source>
-        <target state="translated">包“{0}”不是类似 "[1.0.0]" 的精确版本。仅可对 PackageDownload 使用精确版本。</target>
-        <note>0 - The package that does not have an exact version. Do not translate 'PackageDownload'.</note>
-      </trans-unit>
-      <trans-unit id="Error_PackageDownload_OnlyExactVersionsAreAllowed">
-        <source>Package '{0} {1}' does not have an exact version like '[1.0.0]'. Only exact versions are allowed with PackageDownload.</source>
-        <target state="translated">包“{0} {1}”不是类似 "[1.0.0]" 的精确版本。仅可对 PackageDownload 使用精确版本。</target>
-        <note>0 - The package that does not have an exact version. Do not translate 'PackageDownload'. 1 - the version string that's not exact.</note>
-      </trans-unit>
       <trans-unit id="InfoBar_HyperlinkFixVulnerabilitiesWithCopilot">
         <source>Fix with GitHub Copilot</source>
         <target state="translated">使用 GitHub Copilot 修复</target>

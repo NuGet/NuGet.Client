@@ -245,7 +245,7 @@ namespace NuGet.Build.Tasks.Console.Test
                 {
                     var _ = MSBuildStaticGraphRestore.GetPackageDownloads(project).ToList();
                 };
-                string expectedMessage = string.Format(Strings.Error_PackageDownload_OnlyExactVersionsAreAllowed, packageName, expected ?? version);
+                string expectedMessage = string.Format(CultureInfo.CurrentCulture, NuGet.Commands.Strings.Error_PackageDownload_OnlyExactVersionsAreAllowed, packageName, expected ?? version);
                 act.Should().Throw<ArgumentException>().WithMessage(expectedMessage);
             }
         }
@@ -271,7 +271,7 @@ namespace NuGet.Build.Tasks.Console.Test
                 var _ = MSBuildStaticGraphRestore.GetPackageDownloads(project).ToList();
             };
 
-            action.Should().Throw<ArgumentException>().WithMessage(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_NoVersion, packageName));
+            action.Should().Throw<ArgumentException>().WithMessage(string.Format(CultureInfo.CurrentCulture, NuGet.Commands.Strings.Error_PackageDownload_NoVersion, packageName));
         }
 
         [Fact]

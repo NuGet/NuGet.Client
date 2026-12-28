@@ -1,2 +1,4 @@
 #nullable enable
+NuGet.Commands.PackageDownloadUtility
+static NuGet.Commands.PackageDownloadUtility.Parse(string! id, string? versions, string? generatePathProperty, string? pathPropertyNames) -> System.Collections.Generic.IEnumerable<NuGet.LibraryModel.DownloadDependency!>!
 *REMOVED*~NuGet.Commands.CommandException.CommandException(System.Runtime.Serialization.SerializationInfo info, System.Runtime.Serialization.StreamingContext context) -> void

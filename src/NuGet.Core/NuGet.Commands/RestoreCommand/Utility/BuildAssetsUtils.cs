@@ -56,6 +56,16 @@ namespace NuGet.Commands
         };
 
         /// <summary>
+        /// The properties that <see cref="AddNuGetProperties(XDocument, IEnumerable{string}, string, ProjectStyle, string, bool, IEnvironmentVariableReader)"/> writes.
+        /// A PackageDownload path property must not use these names.
+        /// </summary>
+        private static readonly string[] NuGetPropertyNames =
+        {
+            "RestoreSuccess", "RestoreTool", "ProjectAssetsFile", "NuGetPackageRoot",
+            "NuGetPackageFolders", "NuGetProjectStyle", "NuGetToolVersion"
+        };
+
+        /// <summary>
         /// Write XML to disk.
         /// Delete files which do not have new XML.
         /// </summary>
@@ -208,7 +218,7 @@ namespace NuGet.Commands
             bool success,
             IEnvironmentVariableReader environmentVariableReader)
         {
-
+            // When you add a property here, also add its name to NuGetPropertyNames.
             doc.Root.AddFirst(
                 new XElement(Namespace + "PropertyGroup",
                             new XAttribute("Condition", $" {ExcludeAllCondition} "),
@@ -605,6 +615,15 @@ namespace NuGet.Commands
                     }
                 }
 
+                // A project that does not use target aliases has no alias in the assets file. Find its framework by the framework name.
+                TargetFrameworkInformation frameworkInfo = string.IsNullOrEmpty(ridlessTarget.TargetAlias)
+                    ? project.TargetFrameworks.FirstOrDefault(info => info.FrameworkName == ridlessTarget.TargetFramework)
+                    : project.GetTargetFramework(ridlessTarget.TargetAlias);
+                if (frameworkInfo != null && frameworkInfo.DownloadDependencies.Any(download => download.PathPropertyName != null))
+                {
+                    restoreSuccess &= AddDownloadPathProperties(frameworkInfo.DownloadDependencies, repositories, packagePathsPropertyGroup, targetGraph.TargetGraphName, log);
+                }
+
                 // Don't bother adding the PropertyGroup if there were no properties added
                 if (packagePathsPropertyGroup.Items.Count > 0)
                 {
@@ -916,6 +935,62 @@ namespace NuGet.Commands
 #else
             return GenerateProperty($"Pkg{localPackageInfo.Id.Replace(".", "_")}", localPackageInfo.ExpandedPath);
 #endif
+        }
+
+        /// <summary>
+        /// Adds one property for each PackageDownload version that has a path property name.
+        /// The property value is the directory where restore found the package.
+        /// </summary>
+        /// <returns><see langword="false"/> if restore cannot generate a property.</returns>
+        private static bool AddDownloadPathProperties(
+            IEnumerable<DownloadDependency> downloads,
+            IReadOnlyList<NuGetv3LocalRepository> repositories,
+            MSBuildRestoreItemGroup group,
+            string targetGraphName,
+            ILogger log)
+        {
+            var propertyNames = new HashSet<string>(group.Items.Select(item => item.Name.LocalName), StringComparer.OrdinalIgnoreCase);
+            propertyNames.UnionWith(NuGetPropertyNames);
+
+            bool success = true;
+            foreach (DownloadDependency download in downloads)
+            {
+                if (download.PathPropertyName is not string name)
+                {
+                    continue;
+                }
+
+                string message = null;
+                if (!PackageDownloadUtility.IsExactVersion(download.VersionRange))
+                {
+                    // Restore can only find the folder of an exact version.
+                    message = string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_OnlyExactVersionsAreAllowed, download.Name, download.VersionRange.ToNormalizedString());
+                }
+                else if (!PackageDownloadUtility.IsValidPathPropertyName(name))
+                {
+                    message = string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_InvalidPathPropertyName, download.Name, name);
+                }
+                else if (!propertyNames.Add(name))
+                {
+                    message = string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_PathPropertyCollision, download.Name, name);
+                }
+
+                if (message != null)
+                {
+                    log.Log(RestoreLogMessage.CreateError(NuGetLogCode.NU1513, message, download.Name, targetGraphName));
+                    success = false;
+                    continue;
+                }
+
+                // If restore did not get the package, restore already reported an error for it.
+                LocalPackageSourceInfo package = NuGetv3LocalRepositoryUtility.GetPackage(repositories, download.Name, download.VersionRange.MinVersion);
+                if (package?.Package != null)
+                {
+                    group.Items.Add(GenerateProperty(name, package.Package.ExpandedPath));
+                }
+            }
+
+            return success;
         }
     }
 }

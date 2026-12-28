@@ -1594,6 +1594,18 @@ namespace NuGet.ProjectModel.Test
         }
 
         [Theory]
+        [InlineData("[1.0.0];[2.0.0]", "ToolPath")]
+        [InlineData("[1.0.0]", "ToolCurrent;ToolRollback")]
+        public void GetPackageSpec_WhenFrameworksDownloadDependenciesPathPropertyNamesCountDiffers_Throws(string versions, string pathPropertyNames)
+        {
+            var json = $"{{\"frameworks\":{{\"a\":{{\"downloadDependencies\":[{{\"name\":\"b\",\"version\":\"{versions}\",\"pathPropertyNames\":\"{pathPropertyNames}\"}}]}}}}}}";
+
+            FileFormatException exception = Assert.Throws<FileFormatException>(() => GetPackageSpec(json));
+
+            Assert.Equal("Error reading '' : The downloadDependency 'b' must have one pathPropertyNames entry for each version.", exception.Message);
+        }
+
+        [Theory]
         [InlineData("null")]
         [InlineData("c")]
         public void GetPackageSpec_WhenFrameworksDownloadDependenciesDependencyVersionIsInvalid_Throws(string version)

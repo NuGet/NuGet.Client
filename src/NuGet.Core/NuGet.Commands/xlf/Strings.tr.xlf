@@ -402,6 +402,16 @@
         <target state="translated">Paket derlenemedi. '{0}' içinde kaynak ve sembol dosyalarının bulunduğundan emin olun. Sembol paketlerini derleme hakkında yardım için, bkz. {1}.</target>
         <note />
       </trans-unit>
+      <trans-unit id="Error_PackageDownload_DuplicatePathPropertyVersion">
+        <source>PackageDownload '{0}' specifies version '{1}' more than once. When GeneratePathProperty is true, specify each version only once.</source>
+        <target state="new">PackageDownload '{0}' specifies version '{1}' more than once. When GeneratePathProperty is true, specify each version only once.</target>
+        <note>0 - package ID. 1 - package version. Do not translate 'PackageDownload' or 'GeneratePathProperty'.</note>
+      </trans-unit>
+      <trans-unit id="Error_PackageDownload_InvalidPathPropertyName">
+        <source>PackageDownload '{0}' cannot use '{1}' as a path property name. The name must start with a letter or an underscore and contain only ASCII letters, digits, underscores, or hyphens. It must not start with 'MSBuild' or be an MSBuild element name. Use GeneratePathPropertyName to specify a valid name.</source>
+        <target state="new">PackageDownload '{0}' cannot use '{1}' as a path property name. The name must start with a letter or an underscore and contain only ASCII letters, digits, underscores, or hyphens. It must not start with 'MSBuild' or be an MSBuild element name. Use GeneratePathPropertyName to specify a valid name.</target>
+        <note>0 - package ID. 1 - property name. Do not translate 'PackageDownload', 'MSBuild', or 'GeneratePathPropertyName'.</note>
+      </trans-unit>
       <trans-unit id="Error_PackageDownload_NoVersion">
         <source>Package '{0}' does not have an exact version like '[1.0.0]'. Only exact versions are allowed with PackageDownload.</source>
         <target state="translated">'{0}' paketinin '[1.0.0]' gibi tam bir sürümü yok. PackageDownload'da yalnızca tam sürümlere izin verilir.</target>
@@ -411,6 +421,21 @@
         <source>Package '{0} {1}' does not have an exact version like '[1.0.0]'. Only exact versions are allowed with PackageDownload.</source>
         <target state="translated">'{0} {1}' paketinin '[1.0.0]' gibi tam bir sürümü yok. PackageDownload'da yalnızca tam sürümlere izin verilir.</target>
         <note>0 - The package that does not have an exact version. Do not translate 'PackageDownload'. 1 - the version string that's not exact.</note>
+      </trans-unit>
+      <trans-unit id="Error_PackageDownload_PathPropertyCollision">
+        <source>PackageDownload '{0}' cannot generate path property '{1}' because another generated property already has that name. Use GeneratePathPropertyName to specify a different name.</source>
+        <target state="new">PackageDownload '{0}' cannot generate path property '{1}' because another generated property already has that name. Use GeneratePathPropertyName to specify a different name.</target>
+        <note>0 - package ID. 1 - property name. Do not translate 'PackageDownload' or 'GeneratePathPropertyName'.</note>
+      </trans-unit>
+      <trans-unit id="Error_PackageDownload_PathPropertyCount">
+        <source>PackageDownload '{0}' has {1} versions and {2} GeneratePathPropertyName values. Specify one name for each version, separated by semicolons.</source>
+        <target state="new">PackageDownload '{0}' has {1} versions and {2} GeneratePathPropertyName values. Specify one name for each version, separated by semicolons.</target>
+        <note>0 - package ID. 1 - number of versions. 2 - number of names. Do not translate 'PackageDownload' or 'GeneratePathPropertyName'.</note>
+      </trans-unit>
+      <trans-unit id="Error_PackageDownload_PathPropertyRequiresOptIn">
+        <source>PackageDownload '{0}' specifies GeneratePathPropertyName, but GeneratePathProperty is not true. Set GeneratePathProperty to true to generate path properties.</source>
+        <target state="new">PackageDownload '{0}' specifies GeneratePathPropertyName, but GeneratePathProperty is not true. Set GeneratePathProperty to true to generate path properties.</target>
+        <note>0 - package ID. Do not translate 'PackageDownload', 'GeneratePathProperty', or 'GeneratePathPropertyName'.</note>
       </trans-unit>
       <trans-unit id="Error_PackageNotSigned">
         <source>The package is not signed.</source>

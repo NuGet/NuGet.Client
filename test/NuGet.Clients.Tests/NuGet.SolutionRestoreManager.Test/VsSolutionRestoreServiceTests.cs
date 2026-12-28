@@ -856,6 +856,27 @@ namespace NuGet.SolutionRestoreManager.Test
         }
 
         [Fact]
+        public async Task NominateProjectAsync_PackageDownload_PreservesPathPropertyNames()
+        {
+            var restoreInfo = new TestProjectRestoreInfoBuilder()
+                .WithTargetFrameworkInfo("netcoreapp3.0", builder =>
+                    builder.WithItem(ProjectItems.PackageDownload, "Example.Tool",
+                        [
+                            new("Version", "[2.0.0];[1.0.0]"),
+                            new("GeneratePathProperty", "true"),
+                            new("GeneratePathPropertyName", "ToolCurrent;ToolRollback")
+                        ]))
+                .Build();
+
+            var spec = await CaptureNominateResultAsync(restoreInfo);
+
+            var downloads = Assert.Single(Assert.Single(spec.Projects).TargetFrameworks).DownloadDependencies;
+            Assert.Collection(downloads,
+                download => Assert.Equal("ToolCurrent", download.PathPropertyName),
+                download => Assert.Equal("ToolRollback", download.PathPropertyName));
+        }
+
+        [Fact]
         public async Task NominateProjectAsync_PackageDownload_InexactVersionsNotAllowed()
         {
             var projectRestoreInfo = new TestProjectRestoreInfoBuilder()
@@ -1544,7 +1565,7 @@ namespace NuGet.SolutionRestoreManager.Test
                 })
                 .Build();
 
-            string expected = string.Format(CultureInfo.CurrentCulture, Resources.Error_PackageDownload_NoVersion, packageName);
+            string expected = string.Format(CultureInfo.CurrentCulture, NuGet.Commands.Strings.Error_PackageDownload_NoVersion, packageName);
 
             // Assert
             ArgumentException exception = Assert.Throws<ArgumentException>(() => VsSolutionRestoreService.ToPackageSpec(projectName, projectRestoreInfo));

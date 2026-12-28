@@ -709,6 +709,24 @@ namespace NuGet.Commands {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to PackageDownload &apos;{0}&apos; specifies version &apos;{1}&apos; more than once. When GeneratePathProperty is true, specify each version only once..
+        /// </summary>
+        internal static string Error_PackageDownload_DuplicatePathPropertyVersion {
+            get {
+                return ResourceManager.GetString("Error_PackageDownload_DuplicatePathPropertyVersion", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to PackageDownload &apos;{0}&apos; cannot use &apos;{1}&apos; as a path property name. The name must start with a letter or an underscore and contain only ASCII letters, digits, underscores, or hyphens. It must not start with &apos;MSBuild&apos; or be an MSBuild element name. Use GeneratePathPropertyName to specify a valid name..
+        /// </summary>
+        internal static string Error_PackageDownload_InvalidPathPropertyName {
+            get {
+                return ResourceManager.GetString("Error_PackageDownload_InvalidPathPropertyName", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Package &apos;{0}&apos; does not have an exact version like &apos;[1.0.0]&apos;. Only exact versions are allowed with PackageDownload..
         /// </summary>
         internal static string Error_PackageDownload_NoVersion {
@@ -723,6 +741,33 @@ namespace NuGet.Commands {
         internal static string Error_PackageDownload_OnlyExactVersionsAreAllowed {
             get {
                 return ResourceManager.GetString("Error_PackageDownload_OnlyExactVersionsAreAllowed", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to PackageDownload &apos;{0}&apos; cannot generate path property &apos;{1}&apos; because another generated property already has that name. Use GeneratePathPropertyName to specify a different name..
+        /// </summary>
+        internal static string Error_PackageDownload_PathPropertyCollision {
+            get {
+                return ResourceManager.GetString("Error_PackageDownload_PathPropertyCollision", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to PackageDownload &apos;{0}&apos; has {1} versions and {2} GeneratePathPropertyName values. Specify one name for each version, separated by semicolons..
+        /// </summary>
+        internal static string Error_PackageDownload_PathPropertyCount {
+            get {
+                return ResourceManager.GetString("Error_PackageDownload_PathPropertyCount", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to PackageDownload &apos;{0}&apos; specifies GeneratePathPropertyName, but GeneratePathProperty is not true. Set GeneratePathProperty to true to generate path properties..
+        /// </summary>
+        internal static string Error_PackageDownload_PathPropertyRequiresOptIn {
+            get {
+                return ResourceManager.GetString("Error_PackageDownload_PathPropertyRequiresOptIn", resourceCulture);
             }
         }
         

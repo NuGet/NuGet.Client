@@ -282,6 +282,8 @@ internal class LegacyProjectAdapter : IProject
 
     private static readonly string[] VersionOnlyMetadataNames = ["Version"];
 
+    private static readonly string[] PackageDownloadMetadataNames = ["Version", "GeneratePathProperty", "GeneratePathPropertyName"];
+
     private static readonly string[] ProjectReferenceMetadataNames =
         [
         "ReferenceOutputAssembly",
@@ -296,7 +298,7 @@ internal class LegacyProjectAdapter : IProject
         {
             [ProjectItems.PackageReference] = PackageReferenceMetadataNames,
             [ProjectItems.PrunePackageReference] = VersionOnlyMetadataNames,
-            [ProjectItems.PackageDownload] = VersionOnlyMetadataNames,
+            [ProjectItems.PackageDownload] = PackageDownloadMetadataNames,
             [ProjectItems.FrameworkReference] = FrameworkReferenceMetadataNames,
             [ProjectItems.PackageVersion] = VersionOnlyMetadataNames,
             [ProjectItems.NuGetAuditSuppress] = [],
