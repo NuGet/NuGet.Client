@@ -19,6 +19,7 @@ using NuGet.Frameworks;
 using NuGet.PackageManagement.Utility;
 using NuGet.Packaging;
 using NuGet.Packaging.Core;
+using NuGet.Packaging.PackageExtraction;
 using NuGet.Packaging.Signing;
 using NuGet.ProjectManagement;
 using NuGet.ProjectManagement.Projects;
@@ -2414,107 +2415,73 @@ namespace NuGet.PackageManagement
         {
             var projects = nuGetProjects.ToList();
             var actions = nuGetProjectActions.ToList();
-            await CheckUninstallPackageScriptsAsync(
-                actions.Where(action => action.Project is MSBuildNuGetProject && projects.Contains(action.Project))
-                    .Select(action => ((MSBuildNuGetProject)action.Project, action)),
-                nuGetProjectContext, token);
+            var downloadLogger = new LoggerAdapter(nuGetProjectContext);
             var downloadContext = new PackageDownloadContext(sourceCacheContext)
             {
                 ParentId = nuGetProjectContext.OperationId,
-                ClientPolicyContext = ClientPolicyContext.GetClientPolicy(Settings, new LoggerAdapter(nuGetProjectContext))
+                ClientPolicyContext = ClientPolicyContext.GetClientPolicy(Settings, downloadLogger)
             };
+            var packageScriptDownloads = await PrefetchAndCheckPackageScriptsAsync(
+                actions.Where(action => action.Project is MSBuildNuGetProject && projects.Contains(action.Project))
+                    .Select(action => ((MSBuildNuGetProject)action.Project, action)),
+                nuGetProjectContext, downloadContext, token);
 
-            // find out build integrated projects so that we can arrange them in reverse dependency order
-            var buildIntegratedProjectsToUpdate = projects.OfType<BuildIntegratedNuGetProject>().ToList();
-
-            // order won't matter for other type of projects so just add rest of the projects in result
-            var sortedProjectsToUpdate = projects.Except(buildIntegratedProjectsToUpdate).ToList();
-
-            if (buildIntegratedProjectsToUpdate.Count > 0)
+            try
             {
-                var logger = new ProjectContextLogger(nuGetProjectContext);
-                var referenceContext = new DependencyGraphCacheContext(logger, Settings);
-                _buildIntegratedProjectsUpdateSet = new HashSet<string>(PathUtility.GetStringComparerBasedOnOS());
+                // find out build integrated projects so that we can arrange them in reverse dependency order
+                var buildIntegratedProjectsToUpdate = projects.OfType<BuildIntegratedNuGetProject>().ToList();
 
-                var projectUniqueNamesForBuildIntToUpdate
-                    = buildIntegratedProjectsToUpdate.ToDictionary((project) => project.MSBuildProjectPath);
+                // order won't matter for other type of projects so just add rest of the projects in result
+                var sortedProjectsToUpdate = projects.Except(buildIntegratedProjectsToUpdate).ToList();
 
-                var dgFile = await DependencyGraphRestoreUtility.GetSolutionRestoreSpec(SolutionManager, referenceContext);
-                _buildIntegratedProjectsCache = dgFile;
-                var allSortedProjects = DependencyGraphSpec.SortPackagesByDependencyOrder(dgFile.Projects);
-
-                // cache these already evaluated(without commit) buildIntegratedProjects project ids which will be used to avoid duplicate restore as part of parent projects
-                _buildIntegratedProjectsUpdateSet.AddRange(
-                    buildIntegratedProjectsToUpdate.Select(child => child.MSBuildProjectPath));
-
-                foreach (var projectUniqueName in allSortedProjects.Select(e => e.RestoreMetadata.ProjectUniqueName))
+                if (buildIntegratedProjectsToUpdate.Count > 0)
                 {
-                    BuildIntegratedNuGetProject project;
-                    if (projectUniqueNamesForBuildIntToUpdate.TryGetValue(projectUniqueName, out project))
+                    var logger = new ProjectContextLogger(nuGetProjectContext);
+                    var referenceContext = new DependencyGraphCacheContext(logger, Settings);
+                    _buildIntegratedProjectsUpdateSet = new HashSet<string>(PathUtility.GetStringComparerBasedOnOS());
+
+                    var projectUniqueNamesForBuildIntToUpdate
+                        = buildIntegratedProjectsToUpdate.ToDictionary((project) => project.MSBuildProjectPath);
+
+                    var dgFile = await DependencyGraphRestoreUtility.GetSolutionRestoreSpec(SolutionManager, referenceContext);
+                    _buildIntegratedProjectsCache = dgFile;
+                    var allSortedProjects = DependencyGraphSpec.SortPackagesByDependencyOrder(dgFile.Projects);
+
+                    // cache these already evaluated(without commit) buildIntegratedProjects project ids which will be used to avoid duplicate restore as part of parent projects
+                    _buildIntegratedProjectsUpdateSet.AddRange(
+                        buildIntegratedProjectsToUpdate.Select(child => child.MSBuildProjectPath));
+
+                    foreach (var projectUniqueName in allSortedProjects.Select(e => e.RestoreMetadata.ProjectUniqueName))
                     {
-                        sortedProjectsToUpdate.Add(project);
+                        BuildIntegratedNuGetProject project;
+                        if (projectUniqueNamesForBuildIntToUpdate.TryGetValue(projectUniqueName, out project))
+                        {
+                            sortedProjectsToUpdate.Add(project);
+                        }
                     }
                 }
-            }
 
-            // execute all nuget project actions
-            foreach (var project in sortedProjectsToUpdate)
-            {
-                var nugetActions = actions.Where(action => action.Project.Equals(project));
-                await ExecuteNuGetProjectActionsCoreAsync(project, nugetActions, nuGetProjectContext, downloadContext, token);
-            }
-
-            // clear cache which could temper with other updates
-            _buildIntegratedProjectsUpdateSet?.Clear();
-            _buildIntegratedProjectsCache = null;
-            _restoreProviderCache = null;
-        }
-
-        private static async Task CheckUninstallPackageScriptsAsync(
-            IEnumerable<(MSBuildNuGetProject Project, NuGetProjectAction Action)> projectActions,
-            INuGetProjectContext context,
-            CancellationToken token)
-        {
-            if (!NuGet.Shared.NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled()
-                || PackageScriptExecution.GetBehavior(context) == PackageScriptBehavior.Skip)
-            {
-                return;
-            }
-
-            var scripts = new List<string>();
-            var installedFrameworks = new Dictionary<MSBuildNuGetProject, Dictionary<PackageIdentity, NuGetFramework>>();
-            foreach ((var project, var action) in projectActions)
-            {
-                token.ThrowIfCancellationRequested();
-                if (action.NuGetProjectActionType != NuGetProjectActionType.Uninstall)
+                // execute all nuget project actions
+                foreach (var project in sortedProjectsToUpdate)
                 {
-                    continue;
+                    var nugetActions = actions.Where(action => action.Project.Equals(project));
+                    await ExecuteNuGetProjectActionsCoreAsync(
+                        project, nugetActions, nuGetProjectContext, downloadContext,
+                        project is MSBuildNuGetProject ? packageScriptDownloads : null, token);
                 }
 
-                var packagePath = project.FolderNuGetProject.GetInstalledPackageFilePath(action.PackageIdentity);
-                if (!string.IsNullOrEmpty(packagePath))
+                // clear cache which could temper with other updates
+                _buildIntegratedProjectsUpdateSet?.Clear();
+                _buildIntegratedProjectsCache = null;
+                _restoreProviderCache = null;
+            }
+            finally
+            {
+                if (packageScriptDownloads != null)
                 {
-                    using var reader = new PackageArchiveReader(packagePath);
-                    if (!installedFrameworks.TryGetValue(project, out var frameworks))
-                    {
-                        var installed = await project.GetInstalledPackagesAsync(token);
-                        frameworks = installed.ToDictionary(package => package.PackageIdentity, package => package.TargetFramework);
-                        installedFrameworks.Add(project, frameworks);
-                    }
-                    frameworks.TryGetValue(action.PackageIdentity, out var installedFramework);
-                    var framework = installedFramework ?? project.ProjectSystem.TargetFramework;
-                    var script = PackageScriptExecution.GetScript(
-                        reader.GetToolItems(), framework, PowerShellScripts.Uninstall);
-                    if (script != null)
-                    {
-                        var scriptPath = Path.Combine(project.FolderNuGetProject.GetInstalledPath(action.PackageIdentity), script);
-                        PackageScriptExecution.ThrowIfUninstallFilesMissing(context, action.PackageIdentity, scriptPath);
-                        scripts.Add(scriptPath);
-                    }
+                    await DisposePackageDownloadsAsync(packageScriptDownloads);
                 }
             }
-
-            PackageScriptExecution.ThrowIfBlocked(context, scripts);
         }
 
         /// <summary>
@@ -2574,19 +2541,187 @@ namespace NuGet.PackageManagement
             }
 
             var actions = nuGetProjectActions.ToList();
+            Dictionary<PackageIdentity, PackagePreFetcherResult> packageScriptDownloads = null;
             if (nuGetProject is MSBuildNuGetProject msBuildProject)
             {
-                await CheckUninstallPackageScriptsAsync(
-                    actions.Select(action => (msBuildProject, action)), nuGetProjectContext, token);
+                packageScriptDownloads = await PrefetchAndCheckPackageScriptsAsync(actions.Select(action => (msBuildProject, action)),
+                    nuGetProjectContext, downloadContext, token);
             }
 
-            await ExecuteNuGetProjectActionsCoreAsync(nuGetProject, actions, nuGetProjectContext, downloadContext, token);
+            try
+            {
+                await ExecuteNuGetProjectActionsCoreAsync(
+                    nuGetProject, actions, nuGetProjectContext, downloadContext, packageScriptDownloads, token);
+            }
+            finally
+            {
+                if (packageScriptDownloads != null)
+                {
+                    await DisposePackageDownloadsAsync(packageScriptDownloads);
+                }
+            }
+        }
+
+        private async Task<Dictionary<PackageIdentity, PackagePreFetcherResult>> PrefetchAndCheckPackageScriptsAsync(
+            IEnumerable<(MSBuildNuGetProject Project, NuGetProjectAction Action)> projectActions,
+            INuGetProjectContext context,
+            PackageDownloadContext downloadContext,
+            CancellationToken token)
+        {
+            var scriptBehavior = PackageScriptExecution.GetBehavior(context);
+            if (!NuGet.Shared.NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled()
+                || scriptBehavior == PackageScriptBehavior.Skip)
+            {
+                return null;
+            }
+
+            var actions = projectActions.ToList();
+            if (actions.Count == 0)
+            {
+                return null;
+            }
+
+            var scripts = new List<string>();
+            var installedFrameworks = new Dictionary<MSBuildNuGetProject, Dictionary<PackageIdentity, NuGetFramework>>();
+            using var downloadTokenSource = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var downloads = scriptBehavior == PackageScriptBehavior.Fail
+                ? await PackagePreFetcher.GetPackagesAsync(
+                    actions.Select(pair => pair.Action), PackagesFolderNuGetProject, downloadContext,
+                    SettingsUtility.GetGlobalPackagesFolder(Settings), new ProjectContextLogger(context), downloadTokenSource.Token)
+                : null;
+            var scriptsChecked = false;
+            try
+            {
+                foreach ((var project, var action) in actions)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (action.NuGetProjectActionType == NuGetProjectActionType.Install && scriptBehavior == PackageScriptBehavior.Fail)
+                    {
+                        var download = await downloads[action.PackageIdentity].GetResultAsync();
+                        try
+                        {
+                            var script = PackageScriptExecution.GetScript(
+                                await download.PackageReader.GetToolItemsAsync(token),
+                                project.ProjectSystem.TargetFramework, PowerShellScripts.Install);
+                            if (script != null)
+                            {
+                                scripts.Add(await GetGlobalPackageScriptPathAsync(
+                                    action.PackageIdentity, script, download, downloadContext, context, token));
+                            }
+                        }
+                        finally
+                        {
+                            // Downloaded results belong to the prefetcher; existing-package readers
+                            // are created on demand and belong to this caller.
+                            if (downloads[action.PackageIdentity].InPackagesFolder)
+                            {
+                                download.Dispose();
+                            }
+                        }
+                    }
+                    else if (action.NuGetProjectActionType == NuGetProjectActionType.Uninstall)
+                    {
+                        var packagePath = project.FolderNuGetProject.GetInstalledPackageFilePath(action.PackageIdentity);
+                        if (!string.IsNullOrEmpty(packagePath))
+                        {
+                            using var reader = new PackageArchiveReader(packagePath);
+                            if (!installedFrameworks.TryGetValue(project, out var frameworks))
+                            {
+                                var installed = await project.GetInstalledPackagesAsync(token);
+                                frameworks = installed.ToDictionary(package => package.PackageIdentity, package => package.TargetFramework);
+                                installedFrameworks.Add(project, frameworks);
+                            }
+                            frameworks.TryGetValue(action.PackageIdentity, out var installedFramework);
+                            var framework = installedFramework ?? project.ProjectSystem.TargetFramework;
+                            var script = PackageScriptExecution.GetScript(
+                                reader.GetToolItems(), framework, PowerShellScripts.Uninstall);
+                            if (script != null)
+                            {
+                                var scriptPath = Path.Combine(project.FolderNuGetProject.GetInstalledPath(action.PackageIdentity), script);
+                                PackageScriptExecution.ThrowIfUninstallFilesMissing(context, action.PackageIdentity, scriptPath);
+                                scripts.Add(scriptPath);
+                            }
+                        }
+                    }
+                }
+
+                PackageScriptExecution.ThrowIfBlocked(context, scripts);
+                scriptsChecked = true;
+                return downloads;
+            }
+            finally
+            {
+                if (!scriptsChecked && downloads != null)
+                {
+                    downloadTokenSource.Cancel();
+                    await DisposePackageDownloadsAsync(downloads);
+                }
+            }
+        }
+
+        private async Task<string> GetGlobalPackageScriptPathAsync(
+            PackageIdentity identity,
+            string script,
+            DownloadResourceResult download,
+            PackageDownloadContext downloadContext,
+            INuGetProjectContext context,
+            CancellationToken token)
+        {
+            var pathResolver = new VersionFolderPathResolver(SettingsUtility.GetGlobalPackagesFolder(Settings));
+            var extractionContext = new PackageExtractionContext(
+                PackageSaveMode.Defaultv3, PackageExtractionBehavior.XmlDocFileSaveMode,
+                downloadContext.ClientPolicyContext, new ProjectContextLogger(context));
+
+            // HTTP downloads may already be extracted here. Local and plugin downloads
+            // must also provide an inspectable script without populating the solution folder.
+            await PackageExtractor.InstallFromSourceAsync(
+                download.PackageSource,
+                identity,
+                async destination =>
+                {
+                    if (download.PackageStream != null)
+                    {
+                        download.PackageStream.Seek(0, SeekOrigin.Begin);
+                        await download.PackageStream.CopyToAsync(destination, 8192, token);
+                    }
+                    else
+                    {
+                        var temporaryPackage = Path.GetTempFileName();
+                        try
+                        {
+                            await download.PackageReader.CopyNupkgAsync(temporaryPackage, token);
+                            using var stream = File.OpenRead(temporaryPackage);
+                            await stream.CopyToAsync(destination, 8192, token);
+                        }
+                        finally
+                        {
+                            File.Delete(temporaryPackage);
+                        }
+                    }
+                },
+                pathResolver,
+                extractionContext,
+                token,
+                context.OperationId);
+
+            return Path.GetFullPath(Path.Combine(pathResolver.GetInstallPath(identity.Id, identity.Version), script));
+        }
+
+        private static async Task DisposePackageDownloadsAsync(
+            Dictionary<PackageIdentity, PackagePreFetcherResult> downloads)
+        {
+            foreach (var download in downloads.Values)
+            {
+                await download.EnsureResultAsync();
+                download.Dispose();
+            }
         }
 
         private async Task ExecuteNuGetProjectActionsCoreAsync(NuGetProject nuGetProject,
             IEnumerable<NuGetProjectAction> nuGetProjectActions,
             INuGetProjectContext nuGetProjectContext,
             PackageDownloadContext downloadContext,
+            Dictionary<PackageIdentity, PackagePreFetcherResult> packageScriptDownloads,
             CancellationToken token)
         {
             var stopWatch = Stopwatch.StartNew();
@@ -2639,21 +2774,28 @@ namespace NuGet.PackageManagement
 
                     if (hasInstalls)
                     {
-                        // Make this independently cancelable.
-                        downloadTokenSource = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        downloadTasks = packageScriptDownloads;
+                        if (downloadTasks == null)
+                        {
+                            // Make this independently cancelable.
+                            downloadTokenSource = CancellationTokenSource.CreateLinkedTokenSource(token);
 
-                        // Download all packages up front in parallel
-                        downloadTasks = await PackagePreFetcher.GetPackagesAsync(
-                            actionsList,
-                            PackagesFolderNuGetProject,
-                            downloadContext,
-                            SettingsUtility.GetGlobalPackagesFolder(Settings),
-                            logger,
-                            downloadTokenSource.Token);
+                            // Download all packages up front in parallel
+                            downloadTasks = await PackagePreFetcher.GetPackagesAsync(
+                                actionsList,
+                                PackagesFolderNuGetProject,
+                                downloadContext,
+                                SettingsUtility.GetGlobalPackagesFolder(Settings),
+                                logger,
+                                downloadTokenSource.Token);
+                        }
 
                         // Log download information
                         PackagePreFetcher.LogFetchMessages(
-                            downloadTasks.Values,
+                            packageScriptDownloads == null
+                                ? downloadTasks.Values
+                                : actionsList.Where(action => action.NuGetProjectActionType == NuGetProjectActionType.Install)
+                                    .Select(action => downloadTasks[action.PackageIdentity]).Distinct(),
                             PackagesFolderNuGetProject.Root,
                             logger);
                     }
@@ -2721,7 +2863,8 @@ namespace NuGet.PackageManagement
                                 // Retrieve the downloaded package
                                 // This will wait on the package if it is still downloading
                                 var preFetchResult = downloadTasks[nuGetProjectAction.PackageIdentity];
-                                using (var downloadPackageResult = await preFetchResult.GetResultAsync())
+                                var downloadPackageResult = await preFetchResult.GetResultAsync();
+                                try
                                 {
                                     // use the version exactly as specified in the nuspec file
                                     var packageIdentity = await downloadPackageResult.PackageReader.GetIdentityAsync(token);
@@ -2733,6 +2876,15 @@ namespace NuGet.PackageManagement
                                         packageWithDirectoriesToBeDeleted,
                                         nuGetProjectContext,
                                         token);
+                                }
+                                finally
+                                {
+                                    // Shared downloads live until all projects finish. Package-folder results
+                                    // create a new reader per call, so those still belong to this action.
+                                    if (packageScriptDownloads == null || preFetchResult.InPackagesFolder)
+                                    {
+                                        downloadPackageResult.Dispose();
+                                    }
                                 }
 
                                 var identityString = string.Format(CultureInfo.InvariantCulture, "{0} {1}",
@@ -2804,16 +2956,12 @@ namespace NuGet.PackageManagement
                 }
                 finally
                 {
-                    if (downloadTasks != null)
+                    if (downloadTasks != null && packageScriptDownloads == null)
                     {
                         // Wait for all downloads to cancel and dispose
                         downloadTokenSource.Cancel();
 
-                        foreach (var result in downloadTasks.Values)
-                        {
-                            await result.EnsureResultAsync();
-                            result.Dispose();
-                        }
+                        await DisposePackageDownloadsAsync(downloadTasks);
                     }
 
                     downloadTokenSource?.Dispose();
