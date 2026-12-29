@@ -302,6 +302,7 @@ Skip PS tests that:
 
 ## Common gotchas
 
+- **Native VS feature flags**: See [Testing feature flags](../../../test/NuGet.Tests.Apex/README.md#testing-feature-flags).
 - **Console width**: PMC output assertions are text-sensitive. The Apex infrastructure forces
   console width to 1024 to avoid wrapping issues.
 - **Restore timing**: After install/update operations, the Apex infrastructure handles waiting for
