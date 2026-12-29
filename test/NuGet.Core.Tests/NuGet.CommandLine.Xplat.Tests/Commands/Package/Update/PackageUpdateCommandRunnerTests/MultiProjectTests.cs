@@ -531,6 +531,137 @@ public class MultiProjectTests
             Times.Once);
     }
 
+    /// <summary>
+    /// With central package management and transitive pinning, a project that pins a package only transitively, with the
+    /// same central package version as a project that references the package, gets the new central package version in the
+    /// preview restore, since both get the version from the same <c>PackageVersion</c> definition. A project that pins a
+    /// different version of the package keeps its central package version.
+    /// </summary>
+    [Fact]
+    public async Task CentralPackageManagement_TransitivePinning_ProjectsPinningSameVersion_GetNewCentralVersionInPreviewRestore()
+    {
+        // Arrange
+        string solutionDirectory = GetSolutionDirectory();
+        string libPath = Path.Combine(solutionDirectory, "Lib", "Lib.csproj");
+        string appPath = Path.Combine(solutionDirectory, "App", "App.csproj");
+        string otherPath = Path.Combine(solutionDirectory, "Other", "Other.csproj");
+
+        PackageSpec lib = CreateCentralPackageManagementProject(libPath, packageVersion: "1.0.0", referencePackage: true);
+        PackageSpec app = CreateCentralPackageManagementProject(appPath, packageVersion: "1.0.0", referencePackage: false, projectReference: @"..\Lib\Lib.csproj");
+        PackageSpec other = CreateCentralPackageManagementProject(otherPath, packageVersion: "1.5.0", referencePackage: false);
+
+        DependencyGraphSpec dgSpec = new DependencyGraphSpec();
+        dgSpec.AddProject(lib);
+        dgSpec.AddProject(app);
+        dgSpec.AddProject(other);
+        dgSpec.AddRestore(libPath);
+        dgSpec.AddRestore(appPath);
+        dgSpec.AddRestore(otherPath);
+
+        TestData testData = InitTest(libPath, [new Pkg { Id = "Contoso.Lib", VersionRange = VersionRange.Parse("2.0.0") }], dgSpec);
+        CapturePreviewDgSpec(testData);
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(0);
+        DependencyGraphSpec? previewDgSpec = testData.PreviewDgSpec;
+        previewDgSpec.Should().NotBeNull();
+
+        GetCentralPackageVersion(previewDgSpec!, libPath).Should().Be("[2.0.0, )");
+        previewDgSpec!.GetProjectSpec(libPath).TargetFrameworks.Single().Dependencies.Single(d => d.Name == "Contoso.Lib")
+            .LibraryRange.VersionRange!.ToString().Should().Be("[2.0.0, )");
+        GetCentralPackageVersion(previewDgSpec, appPath).Should().Be("[2.0.0, )");
+        previewDgSpec.GetProjectSpec(appPath).TargetFrameworks.Single().Dependencies.Should().NotContain(d => d.Name == "Contoso.Lib");
+        GetCentralPackageVersion(previewDgSpec, otherPath).Should().Be("[1.5.0, )");
+
+        // Only the project that references the package is updated; the others get the version from the shared definition.
+        testData.IoMock.Verify(x => x.UpdatePackageReference(
+            It.Is<PackageSpec>(p => p.FilePath != libPath),
+            It.IsAny<IPackageUpdateIO.RestoreResult>(),
+            It.IsAny<List<string>>(),
+            It.IsAny<PackageUpdateCommandRunner.PackageToUpdate>(),
+            It.IsAny<ILogger>()),
+            Times.Never);
+    }
+
+    /// <summary>
+    /// With central package management and transitive pinning, updating a package whose version is specified by
+    /// <c>VersionOverride</c> doesn't change the <c>PackageVersion</c> definition, so projects that pin the central package
+    /// version keep it in the preview restore.
+    /// </summary>
+    [Fact]
+    public async Task CentralPackageManagement_TransitivePinning_UpdateOfVersionOverride_KeepsCentralVersionOfOtherProjects()
+    {
+        // Arrange
+        string solutionDirectory = GetSolutionDirectory();
+        string libPath = Path.Combine(solutionDirectory, "Lib", "Lib.csproj");
+        string appPath = Path.Combine(solutionDirectory, "App", "App.csproj");
+
+        PackageSpec lib = CreateCentralPackageManagementProject(libPath, packageVersion: "1.0.0", referencePackage: true, versionOverride: "1.5.0");
+        PackageSpec app = CreateCentralPackageManagementProject(appPath, packageVersion: "1.0.0", referencePackage: false, projectReference: @"..\Lib\Lib.csproj");
+
+        DependencyGraphSpec dgSpec = new DependencyGraphSpec();
+        dgSpec.AddProject(lib);
+        dgSpec.AddProject(app);
+        dgSpec.AddRestore(libPath);
+        dgSpec.AddRestore(appPath);
+
+        TestData testData = InitTest(libPath, [new Pkg { Id = "Contoso.Lib", VersionRange = VersionRange.Parse("2.0.0") }], dgSpec);
+        CapturePreviewDgSpec(testData);
+
+        // Act
+        int exitCode = await RunCommand(testData, CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(0);
+        testData.PreviewDgSpec.Should().NotBeNull();
+        GetCentralPackageVersion(testData.PreviewDgSpec!, appPath).Should().Be("[1.0.0, )");
+    }
+
+    private static string GetSolutionDirectory()
+        => RuntimeEnvironmentHelper.IsWindows ? @"S:\path\to\repo\src" : @"/path/to/repo/src";
+
+    private static PackageSpec CreateCentralPackageManagementProject(
+        string projectPath,
+        string packageVersion,
+        bool referencePackage,
+        string? projectReference = null,
+        string? versionOverride = null)
+    {
+        return new TestPackageSpecFactory(projectPath, builder =>
+        {
+            builder.WithProperty("TargetFramework", "net9.0")
+                   .WithProperty("RestoreProjectStyle", "PackageReference")
+                   .WithProperty("_CentralPackageVersionsEnabled", "true")
+                   .WithProperty("CentralPackageTransitivePinningEnabled", "true")
+                   .WithItem("PackageVersion", "Contoso.Lib", [new("Version", packageVersion)]);
+
+            if (referencePackage)
+            {
+                builder.WithItem("PackageReference", "Contoso.Lib", versionOverride is null ? [] : [new("VersionOverride", versionOverride)]);
+            }
+
+            if (projectReference is not null)
+            {
+                builder.WithItem("ProjectReference", projectReference, []);
+            }
+        }).Build();
+    }
+
+    private static void CapturePreviewDgSpec(TestData testData)
+    {
+        testData.IoMock.Setup(x => x.PreviewUpdatePackageReferenceAsync(
+            It.IsAny<DependencyGraphSpec>(),
+            It.IsAny<ILogger>(),
+            It.IsAny<CancellationToken>()))
+            .Callback<DependencyGraphSpec, ILogger, CancellationToken>((dgSpec, _, _) => testData.PreviewDgSpec = dgSpec)
+            .ReturnsAsync(Mock.Of<IPackageUpdateIO.RestoreResult>(r => r.Success));
+    }
+
+    private static string GetCentralPackageVersion(DependencyGraphSpec dgSpec, string projectPath)
+        => dgSpec.GetProjectSpec(projectPath).TargetFrameworks.Single().CentralPackageVersions["Contoso.Lib"].VersionRange.ToString();
     private TestData InitTest(
         string updateTarget,
         IReadOnlyList<Pkg> packagesToUpdate,
@@ -626,5 +757,6 @@ public class MultiProjectTests
         public required PackageUpdateArgs CommandArgs { get; init; }
         public required Mock<IPackageUpdateIO> IoMock { get; init; }
         public required Mock<ILoggerWithColor> LoggerMock { get; init; }
+        public DependencyGraphSpec? PreviewDgSpec { get; set; }
     }
 }
