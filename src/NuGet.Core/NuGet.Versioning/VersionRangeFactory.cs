@@ -2,10 +2,12 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 
 namespace NuGet.Versioning
 {
@@ -13,11 +15,19 @@ namespace NuGet.Versioning
     {
         // Static factory methods for creating version range objects.
 
-        // If dictionary exceeds this size, ParsedVersionRangeMapping will be cleared.
+        // If dictionary reaches this size, ParsedVersionRangeMapping will be replaced by an empty one.
         private const int ParsedVersionRangeMappingMaxEntries = 500;
 
         // Cached mappings from (string value, bool allowFloating) => VersionRange. On cache hit, avoids allocations during TryParse.
-        private static Dictionary<(string, bool), VersionRange> ParsedVersionRangeMapping = new Dictionary<(string, bool), VersionRange>(ParsedVersionRangeMappingMaxEntries);
+        // Lookups don't take a lock, so that concurrent parses don't wait for each other. The dictionary is created with the
+        // capacity for all of its entries and replaced rather than cleared, so that adding entries doesn't grow it, which takes
+        // all of its locks.
+        private static ConcurrentDictionary<(string, bool), VersionRange> ParsedVersionRangeMapping = CreateParsedVersionRangeMapping();
+
+        // The number of entries added to ParsedVersionRangeMapping since it was last replaced. ConcurrentDictionary.Count takes all
+        // of the dictionary's locks, so the entries are counted separately. The count is approximate when entries are added while
+        // the dictionary is replaced.
+        private static int ParsedVersionRangeMappingCount;
 
         /// <summary>
         /// A range that accepts all versions, prerelease and stable.
@@ -105,12 +115,9 @@ namespace NuGet.Versioning
                 return false;
             }
 
-            lock (ParsedVersionRangeMapping)
+            if (ParsedVersionRangeMapping.TryGetValue((value, allowFloating), out versionRange))
             {
-                if (ParsedVersionRangeMapping.TryGetValue((value, allowFloating), out versionRange))
-                {
-                    return true;
-                }
+                return true;
             }
 
             var trimmedValue = value.Trim();
@@ -294,16 +301,25 @@ namespace NuGet.Versioning
             return true;
         }
 
+        private static ConcurrentDictionary<(string, bool), VersionRange> CreateParsedVersionRangeMapping()
+        {
+            return new ConcurrentDictionary<(string, bool), VersionRange>(Environment.ProcessorCount, ParsedVersionRangeMappingMaxEntries);
+        }
+
         private static void UpdateCachedVersionRange(string value, bool allowFloating, VersionRange versionRange)
         {
-            lock (ParsedVersionRangeMapping)
+            if (Volatile.Read(ref ParsedVersionRangeMappingCount) >= ParsedVersionRangeMappingMaxEntries)
             {
-                if (ParsedVersionRangeMapping.Count >= ParsedVersionRangeMappingMaxEntries)
+                // Only the thread that resets the count replaces the dictionary.
+                if (Interlocked.Exchange(ref ParsedVersionRangeMappingCount, 0) >= ParsedVersionRangeMappingMaxEntries)
                 {
-                    ParsedVersionRangeMapping.Clear();
+                    Volatile.Write(ref ParsedVersionRangeMapping, CreateParsedVersionRangeMapping());
                 }
+            }
 
-                ParsedVersionRangeMapping[(value, allowFloating)] = versionRange;
+            if (ParsedVersionRangeMapping.TryAdd((value, allowFloating), versionRange))
+            {
+                Interlocked.Increment(ref ParsedVersionRangeMappingCount);
             }
         }
 
