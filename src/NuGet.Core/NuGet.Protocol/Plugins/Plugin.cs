@@ -12,6 +12,9 @@ namespace NuGet.Protocol.Plugins
     /// </summary>
     public sealed class Plugin : IPlugin
     {
+        private EventHandler? _beforeClose;
+        private EventHandler? _closed;
+        private readonly object _closeLock = new object();
         private bool _isClosed;
         private readonly TimeSpan _idleTimeout;
         private readonly Timer? _idleTimer;
@@ -23,12 +26,34 @@ namespace NuGet.Protocol.Plugins
         /// <summary>
         /// Occurs before the plugin closes.
         /// </summary>
-        public event EventHandler? BeforeClose;
+        /// <remarks>Handlers added after the plugin has closed are called immediately.</remarks>
+        public event EventHandler? BeforeClose
+        {
+            add => AddCloseHandler(ref _beforeClose, value);
+            remove
+            {
+                lock (_closeLock)
+                {
+                    _beforeClose -= value;
+                }
+            }
+        }
 
         /// <summary>
         /// Occurs when the plugin has closed.
         /// </summary>
-        public event EventHandler? Closed;
+        /// <remarks>Handlers added after the plugin has closed are called immediately.</remarks>
+        public event EventHandler? Closed
+        {
+            add => AddCloseHandler(ref _closed, value);
+            remove
+            {
+                lock (_closeLock)
+                {
+                    _closed -= value;
+                }
+            }
+        }
 
         /// <summary>
         /// Occurs when a plugin process has exited.
@@ -172,19 +197,24 @@ namespace NuGet.Protocol.Plugins
         /// <remarks>This does not call <see cref="IDisposable.Dispose" />.</remarks>
         public void Close()
         {
-            if (!_isClosed)
+            lock (_closeLock)
             {
-                Connection.Faulted -= OnFaulted;
-                Connection.MessageReceived -= OnMessageReceived;
-
-                FireBeforeClose();
-
-                Connection.Close();
-
-                FireClosed();
+                if (_isClosed)
+                {
+                    return;
+                }
 
                 _isClosed = true;
             }
+
+            Connection.Faulted -= OnFaulted;
+            Connection.MessageReceived -= OnMessageReceived;
+
+            FireBeforeClose();
+
+            Connection.Close();
+
+            FireClosed();
         }
 
         internal static string CreateNewId()
@@ -192,11 +222,28 @@ namespace NuGet.Protocol.Plugins
             return Guid.NewGuid().ToString("N", provider: null);
         }
 
+        // A plugin created with PluginFactory.CreateFromCurrentProcessAsync(...) can close before the caller had a chance
+        // to add its handlers. Without the immediate call, the caller would wait for these events forever.
+        private void AddCloseHandler(ref EventHandler? handlers, EventHandler? handler)
+        {
+            lock (_closeLock)
+            {
+                if (!_isClosed)
+                {
+                    handlers += handler;
+
+                    return;
+                }
+            }
+
+            handler?.Invoke(this, EventArgs.Empty);
+        }
+
         private void FireBeforeClose()
         {
             try
             {
-                BeforeClose?.Invoke(this, EventArgs.Empty);
+                _beforeClose?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception)
             {
@@ -207,7 +254,7 @@ namespace NuGet.Protocol.Plugins
         {
             try
             {
-                Closed?.Invoke(this, EventArgs.Empty);
+                _closed?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception)
             {

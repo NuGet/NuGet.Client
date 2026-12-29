@@ -436,6 +436,20 @@ namespace NuGet.Protocol.Plugins.Tests
             }
         }
 
+        [Theory]
+        [InlineData("")]
+        [InlineData("{\"RequestId\":\"incomplete")]
+        public void Completed_IsCanceledWhenNoMoreMessagesCanBeReceived(string input)
+        {
+            using (var reader = new StringReader(input))
+            using (var receiver = new StandardInputReceiver(reader))
+            {
+                receiver.Connect();
+
+                Assert.True(receiver.Completed.WaitHandle.WaitOne(TimeSpan.FromSeconds(30)));
+            }
+        }
+
         [Fact]
         public void Close_IsIdempotent()
         {
