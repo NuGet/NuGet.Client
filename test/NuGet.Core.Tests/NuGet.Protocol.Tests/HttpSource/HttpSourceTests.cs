@@ -153,6 +153,34 @@ namespace NuGet.Protocol.Tests
         }
 
         [Fact]
+        public async Task HttpSource_ProcessResponseAsync_SharesCookiesWithRedirectDisabledPipeline()
+        {
+            using var server = new MockServer();
+            server.Get.Add("/index.json", _ => (Action<HttpListenerResponse>)(response =>
+                response.SetCookie(new Cookie("session", "sample", "/"))));
+            server.Get.Add("/staging", request => request.Cookies["session"]?.Value == "sample"
+                ? HttpStatusCode.OK
+                : HttpStatusCode.Unauthorized);
+            server.Start();
+
+            var source = new PackageSource(server.Uri + "index.json") { AllowInsecureConnections = true };
+            using var httpSource = HttpSource.Create(Repository.Factory.GetCoreV3(source));
+
+            await httpSource.ProcessResponseAsync(
+                new HttpSourceRequest(source.Source, NullLogger.Instance),
+                response => Task.FromResult(response.EnsureSuccessStatusCode()),
+                NullLogger.Instance,
+                CancellationToken.None);
+            HttpStatusCode status = await httpSource.ProcessResponseAsync(
+                new HttpSourceRequest(server.Uri + "staging", NullLogger.Instance) { AllowAutoRedirect = false },
+                response => Task.FromResult(response.StatusCode),
+                NullLogger.Instance,
+                CancellationToken.None);
+
+            Assert.Equal(HttpStatusCode.OK, status);
+        }
+
+        [Fact]
         public async Task HttpSource_ProcessResponseAsync_UsesCustomPipelineWhenRedirectsAreDisabled()
         {
             var primaryHandler = new TestMessageHandler(new Dictionary<string, string> { [FakeSource] = "" }, "")
@@ -177,6 +205,26 @@ namespace NuGet.Protocol.Tests
 
             Assert.Equal(HttpStatusCode.OK, withoutRedirects);
             Assert.Equal(HttpStatusCode.NotFound, withRedirects);
+        }
+
+        [Fact]
+        public async Task HttpSource_ProcessResponseAsync_ReportsRequiredConfigurationWhenRedirectControlIsUnavailable()
+        {
+            var handler = new TestMessageHandler(new Dictionary<string, string> { [FakeSource] = "{}" }, "")
+            {
+                AllowAutoRedirect = true,
+            };
+            using var httpSource = new HttpSource(new PackageSource(FakeSource),
+                () => Task.FromResult<HttpHandlerResource>(new HttpHandlerResourceV3(handler, handler)), NullThrottle.Instance);
+
+            FatalProtocolException exception = await Assert.ThrowsAsync<FatalProtocolException>(() =>
+                httpSource.ProcessResponseAsync(
+                    new HttpSourceRequest(FakeSource, NullLogger.Instance) { AllowAutoRedirect = false },
+                    response => Task.FromResult(response.StatusCode),
+                    NullLogger.Instance,
+                    CancellationToken.None));
+
+            Assert.Equal(Strings.Http_RedirectControlUnavailable, exception.Message);
         }
 
         [Fact]

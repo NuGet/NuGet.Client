@@ -207,6 +207,48 @@ namespace NuGet.Protocol.Tests.Resources
         }
 
         [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public async Task PushAsync_WhenHttpFails_ShouldPreserveExceptionTypeWithoutUntrustedDetails(
+            bool symbols,
+            bool transportFailure)
+        {
+            const string Endpoint = "https://unit.test/staging/";
+            const string Query = "?token=sample-query";
+            using var pathContext = new SimpleTestPathContext();
+            string packagePath = Path.Combine(pathContext.WorkingDirectory, symbols ? "test.snupkg" : "test.nupkg");
+            File.WriteAllText(packagePath, "artifact");
+            string route = symbols ? "symbols" : "package";
+            var responses = new Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>>
+            {
+                [Endpoint + route + Query] = request => transportFailure
+                    ? throw new HttpRequestException($"Transport failure for {request.RequestUri}")
+                    : Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict) { ReasonPhrase = "Service detail" }),
+            };
+            using var httpSource = new TestHttpSource(new PackageSource(Endpoint), responses)
+            {
+                RetryHandler = new HttpRetryHandler(new TestEnvironmentVariableReader(new Dictionary<string, string>
+                {
+                    [EnhancedHttpRetryHelper.DelayInMillisecondsEnvironmentVariableName] = "0",
+                })),
+            };
+            var resource = new PackageStagingResourceV3(new Uri(Endpoint + Query), httpSource);
+
+            HttpRequestException exception = await Assert.ThrowsAsync<HttpRequestException>(() => symbols
+                ? resource.PushSymbolsAsync(packagePath, "sample", null, TimeSpan.FromMinutes(1), false, NullLogger.Instance, CancellationToken.None)
+                : resource.PushPackageAsync(packagePath, "sample", null, TimeSpan.FromMinutes(1), false, NullLogger.Instance, CancellationToken.None));
+
+            Assert.Equal(transportFailure
+                ? string.Format(CultureInfo.CurrentCulture, Strings.Staging_RequestFailed, Endpoint)
+                : string.Format(CultureInfo.CurrentCulture, Strings.Staging_UnexpectedStatus, 409), exception.Message);
+            Assert.Null(exception.InnerException);
+#if !NETFRAMEWORK
+            Assert.Equal(transportFailure ? null : HttpStatusCode.Conflict, exception.StatusCode);
+#endif
+        }
+
+        [Theory]
         [InlineData(false, "ready", true, null, null, "[]", new string[0], new string[0], false)]
         [InlineData(true, "ready", true, null, null, "[]", new string[0], new string[0], false)]
         [InlineData(false, "validating", false, null, null, "[]", new string[0], new string[0], false)]
@@ -284,6 +326,34 @@ namespace NuGet.Protocol.Tests.Resources
             result.Listed.Should().Be(includeOptionalMetadata ? (bool?)false : null);
             result.ManagementUrl.Should().Be(includeOptionalMetadata ? "https://unit.test/manage" : null);
             logger.WarningMessages.Should().BeEmpty();
+        }
+
+        [Theory]
+        [InlineData("different", "1.0.0", "package")]
+        [InlineData("contoso", "2.0.0", "package")]
+        [InlineData("contoso", "not-a-version", "package")]
+        [InlineData("contoso", "1.0.0", "symbols")]
+        public async Task GetPackageStatusAsync_WhenResponseIdentifiesAnotherArtifact_ShouldThrow(
+            string id, string version, string kind)
+        {
+            string responseBody = $$"""{"id":"{{id}}","version":"{{version}}","kind":"{{kind}}","status":"ready","canPromote":true}""";
+
+            FatalProtocolException exception = await Assert.ThrowsAsync<FatalProtocolException>(() =>
+                GetArtifactStatusAsync(symbols: false, responseBody, NullLogger.Instance));
+
+            Assert.Equal(Strings.Staging_InvalidResponse, exception.Message);
+        }
+
+        [Fact]
+        public async Task GetPackageStatusAsync_WhenResponseHasEquivalentIdentity_ShouldPreserveDisplayValues()
+        {
+            const string ResponseBody = """{"id":"Contoso","version":"1.0.0+build","kind":"package","status":"ready","canPromote":true}""";
+
+            PackageStagingArtifact? result = await GetArtifactStatusAsync(symbols: false, ResponseBody, NullLogger.Instance);
+
+            Assert.NotNull(result);
+            Assert.Equal("Contoso", result.Id);
+            Assert.Equal("1.0.0+build", result.Version);
         }
 
         [Theory]

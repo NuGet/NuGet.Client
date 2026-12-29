@@ -573,7 +573,7 @@ The "s" should be localized to the abbreviation for seconds.</comment>
     <comment>0 - staging service endpoint URL</comment>
   </data>
   <data name="Http_RedirectControlUnavailable" xml:space="preserve">
-    <value>The HTTP handler configured for this source does not support disabling redirects.</value>
+    <value>This request requires redirects to be disabled. Configure the source's primary HTTP handler with redirects disabled or provide a separate redirect-disabled handler.</value>
   </data>
   <data name="Staging_RequestFailed" xml:space="preserve">
     <value>The HTTP request to the staging service '{0}' failed.</value>

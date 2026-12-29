@@ -166,11 +166,22 @@ namespace NuGet.Protocol
                 RequestTimeout = TimeSpan.FromMinutes(5),
             };
 
-            return await ProcessStagingResponseAsync(
+            PackageStagingArtifact? artifact = await ProcessStagingResponseAsync(
                 request,
                 response => ReadArtifactResponseAsync(response, cancellationToken),
                 logger,
                 cancellationToken);
+
+            if (artifact is not null
+                && (!string.Equals(artifact.Id, id, StringComparison.OrdinalIgnoreCase)
+                    || !NuGetVersion.TryParse(artifact.Version, out NuGetVersion? artifactVersion)
+                    || !VersionComparer.VersionRelease.Equals(artifactVersion, version)
+                    || !string.Equals(artifact.Kind, route, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new FatalProtocolException(Strings.Staging_InvalidResponse);
+            }
+
+            return artifact;
         }
 
         private async Task PushAsync(
@@ -195,40 +206,61 @@ namespace NuGet.Protocol
                 RequestTimeout = requestTimeout,
             };
 
-            await ProcessStagingResponseAsync(
+            HttpStatusCode? failureStatus = await ProcessStagingResponseAsync(
                 request,
-                response =>
-                {
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        throw UnexpectedStatus(response.StatusCode);
-                    }
-
-                    return TaskResult.Zero;
-                },
+                response => Task.FromResult<HttpStatusCode?>(response.IsSuccessStatusCode ? null : response.StatusCode),
                 logger,
-                cancellationToken);
+                cancellationToken,
+                preserveHttpRequestException: true);
+
+            if (failureStatus is { } statusCode)
+            {
+                throw CreateUploadException(GetUnexpectedStatusMessage(statusCode), statusCode);
+            }
         }
 
         private async Task<T> ProcessStagingResponseAsync<T>(
             HttpSourceRequest request,
             Func<HttpResponseMessage, Task<T>> processResponse,
             ILogger logger,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool preserveHttpRequestException = false)
         {
             request.AllowAutoRedirect = false;
             try
             {
                 return await _httpSource.ProcessResponseAsync(request, processResponse, logger, cancellationToken);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException exception)
             {
                 // Transport exception messages can include the original request URI.
-                throw new FatalProtocolException(string.Format(
+                string message = string.Format(
                     CultureInfo.CurrentCulture,
                     Strings.Staging_RequestFailed,
-                    HttpRequestMessageConfiguration.GetRedactedUri(_endpoint)));
+                    HttpRequestMessageConfiguration.GetRedactedUri(_endpoint));
+                if (preserveHttpRequestException)
+                {
+                    throw CreateUploadException(message, transportException: exception);
+                }
+
+                throw new FatalProtocolException(message);
             }
+        }
+
+        private static HttpRequestException CreateUploadException(
+            string message,
+            HttpStatusCode? statusCode = null,
+            HttpRequestException? transportException = null)
+        {
+#if NETFRAMEWORK
+            return new HttpRequestException(message);
+#else
+            return new HttpRequestException(
+                transportException?.HttpRequestError ?? HttpRequestError.Unknown,
+                message,
+                inner: null,
+                statusCode ?? transportException?.StatusCode);
+#endif
         }
 
         private Uri CreateRequestUri(string route, bool requireHttps, bool allowInsecureConnections = false)
@@ -334,10 +366,13 @@ namespace NuGet.Protocol
         }
 
         private static FatalProtocolException UnexpectedStatus(HttpStatusCode statusCode)
-            => new FatalProtocolException(string.Format(
+            => new FatalProtocolException(GetUnexpectedStatusMessage(statusCode));
+
+        private static string GetUnexpectedStatusMessage(HttpStatusCode statusCode)
+            => string.Format(
                 CultureInfo.CurrentCulture,
                 Strings.Staging_UnexpectedStatus,
-                (int)statusCode));
+                (int)statusCode);
 
         private static Task<Stream> ReadResponseStreamAsync(HttpResponseMessage response, CancellationToken cancellationToken)
         {

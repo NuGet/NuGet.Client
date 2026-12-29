@@ -48,13 +48,13 @@ namespace NuGet.Protocol
 
             if (source.PackageSource.IsHttp)
             {
-                curResource = CreateResource(source.PackageSource, allowAutoRedirect: true);
+                curResource = CreateResource(source.PackageSource, new CookieContainer(), allowAutoRedirect: true);
             }
 
             return Task.FromResult(new Tuple<bool, INuGetResource?>(curResource != null, curResource));
         }
 
-        private HttpHandlerResourceV3 CreateResource(PackageSource packageSource, bool allowAutoRedirect)
+        private HttpHandlerResourceV3 CreateResource(PackageSource packageSource, CookieContainer cookies, bool allowAutoRedirect)
         {
             var sourceUri = packageSource.SourceUri;
             var proxy = _proxyCache.GetProxy(sourceUri);
@@ -64,6 +64,7 @@ namespace NuGet.Protocol
             {
                 Proxy = proxy,
                 AutomaticDecompression = (DecompressionMethods.GZip | DecompressionMethods.Deflate),
+                CookieContainer = cookies,
                 AllowAutoRedirect = allowAutoRedirect,
             };
 
@@ -129,7 +130,7 @@ namespace NuGet.Protocol
                 clientHandler,
                 messageHandler,
                 allowAutoRedirect
-                    ? () => CreateResource(packageSource, allowAutoRedirect: false).MessageHandler
+                    ? () => CreateResource(packageSource, cookies, allowAutoRedirect: false).MessageHandler
                     : null);
         }
     }

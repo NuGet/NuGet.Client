@@ -120,8 +120,8 @@
         <note>{0} is the source that needs credentials to be accessed.</note>
       </trans-unit>
       <trans-unit id="Http_RedirectControlUnavailable">
-        <source>The HTTP handler configured for this source does not support disabling redirects.</source>
-        <target state="new">The HTTP handler configured for this source does not support disabling redirects.</target>
+        <source>This request requires redirects to be disabled. Configure the source's primary HTTP handler with redirects disabled or provide a separate redirect-disabled handler.</source>
+        <target state="new">This request requires redirects to be disabled. Configure the source's primary HTTP handler with redirects disabled or provide a separate redirect-disabled handler.</target>
         <note />
       </trans-unit>
       <trans-unit id="Http_RequestLog">

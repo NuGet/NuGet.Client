@@ -17,6 +17,14 @@ namespace NuGet.Protocol
         private readonly HttpClientHandler _clientHandler;
         private readonly HttpMessageHandler _messageHandler;
 
+        /// <summary>
+        /// Creates an HTTP handler resource with one pipeline.
+        /// </summary>
+        /// <remarks>
+        /// Requests that cannot follow redirects, such as package staging requests, require this pipeline to
+        /// have <see cref="HttpClientHandler.AllowAutoRedirect"/> disabled. To keep redirects enabled for other
+        /// requests, use the overload that accepts a separate redirect-disabled pipeline factory.
+        /// </remarks>
         public HttpHandlerResourceV3(HttpClientHandler clientHandler, HttpMessageHandler messageHandler)
             : this(clientHandler, messageHandler, createHandlerWithoutRedirects: null)
         {
