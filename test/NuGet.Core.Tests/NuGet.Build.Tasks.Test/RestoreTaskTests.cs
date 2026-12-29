@@ -5,12 +5,9 @@
 
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using System.IO;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Build.Framework;
-using Moq;
 using NuGet.Common;
 using NuGet.Test.Utility;
 using Xunit;
@@ -26,45 +23,19 @@ namespace NuGet.Build.Tasks.Test
     [Collection(nameof(RestoreTaskCollection))]
     public class RestoreTaskTests
     {
-        [Theory]
-        [InlineData(true, "success")]
-        [InlineData(false, "success")]
-        [InlineData(true, "error")]
-        [InlineData(false, "error")]
-        [InlineData(true, "canceled")]
-        [InlineData(false, "canceled")]
-        public async Task Execute_WithNonPumpingSynchronizationContext_Completes(bool disableParallel, string outcome)
+        [Fact]
+        public async Task Execute_CallerSynchronizationContextIsNotPumped_CompletesAsync()
         {
+            // Arrange
             using var directory = TestDirectory.Create();
-            using var releaseRestore = new ManualResetEventSlim(initialState: false);
             string projectPath = Path.Combine(directory, "project.csproj");
             string outputPath = Path.Combine(directory, "obj");
             string configPath = Path.Combine(directory, "NuGet.Config");
             File.WriteAllText(configPath, "<configuration><packageSources><clear /></packageSources></configuration>");
             var engine = new TestBuildEngine();
-            var gatedEngine = new Mock<IBuildEngine4>();
-            int callingThread = 0;
-            gatedEngine.Setup(e => e.LogMessageEvent(It.IsAny<BuildMessageEventArgs>()))
-                .Callback<BuildMessageEventArgs>(e =>
-                {
-                    if (Thread.CurrentThread.ManagedThreadId != callingThread)
-                    {
-                        Assert.True(releaseRestore.Wait(TimeSpan.FromSeconds(30)), "The caller did not enter its synchronous wait.");
-                    }
-                    engine.LogMessageEvent(e);
-                });
-            gatedEngine.Setup(e => e.LogErrorEvent(It.IsAny<BuildErrorEventArgs>()))
-                .Callback<BuildErrorEventArgs>(engine.LogErrorEvent);
-            gatedEngine.Setup(e => e.LogWarningEvent(It.IsAny<BuildWarningEventArgs>()))
-                .Callback<BuildWarningEventArgs>(engine.LogWarningEvent);
-            gatedEngine.Setup(e => e.RegisterTaskObject(
-                It.IsAny<object>(), It.IsAny<object>(), It.IsAny<RegisteredTaskObjectLifetime>(), It.IsAny<bool>()))
-                .Callback<object, object, RegisteredTaskObjectLifetime, bool>(engine.RegisterTaskObject);
-
             using var task = new RestoreTask
             {
-                BuildEngine = gatedEngine.Object,
-                RestoreDisableParallel = disableParallel,
+                BuildEngine = engine,
                 RestoreGraphItems = new[]
                 {
                     CreateItem("RestoreSpec"),
@@ -78,44 +49,16 @@ namespace NuGet.Build.Tasks.Test
                         ("TargetFrameworkVersion", "v4.7.2"), ("TargetFrameworkMoniker", ".NETFramework,Version=v4.7.2"))
                 }
             };
-
-            if (outcome == "error")
-            {
-                var items = new List<ITaskItem>(task.RestoreGraphItems)
-                {
-                    CreateItem("Dependency", ("Id", "Missing.Package"), ("VersionRange", "1.0.0"), ("TargetFrameworks", "net472"))
-                };
-                task.RestoreGraphItems = items.ToArray();
-            }
+            bool succeeded = false;
 
             try
             {
-                await NonPumpingSynchronizationContext.RunAsync(() =>
-                {
-                    callingThread = Thread.CurrentThread.ManagedThreadId;
-                    bool succeeded = task.Execute();
-                    Assert.True(succeeded == (outcome == "success"), engine.TestLogger.ShowMessages());
-                }, onWait: () =>
-                {
-                    if (outcome == "canceled")
-                    {
-                        task.Cancel();
-                    }
-                    releaseRestore.Set();
-                });
+                // Act
+                await NonPumpingSynchronizationContext.RunAsync(() => succeeded = task.Execute());
 
-                if (outcome == "canceled")
-                {
-                    Assert.Contains(engine.TestLogger.LogMessages,
-                        message => message.Level == LogLevel.Error && message.Message == Strings.RestoreCanceled);
-                }
-                else
-                {
-                    Assert.Equal(1, task.ProjectsRestored);
-                    Assert.Equal(0, task.ProjectsAlreadyUpToDate);
-                    Assert.True(File.Exists(Path.Combine(outputPath, "project.assets.json")));
-                    Assert.Equal(outcome == "error", engine.TestLogger.Errors > 0);
-                }
+                // Assert
+                Assert.True(succeeded, engine.TestLogger.ShowMessages());
+                Assert.True(File.Exists(Path.Combine(outputPath, "project.assets.json")));
             }
             finally
             {

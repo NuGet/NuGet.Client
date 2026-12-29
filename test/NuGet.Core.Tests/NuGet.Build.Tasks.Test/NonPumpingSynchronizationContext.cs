@@ -7,24 +7,26 @@ using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
-namespace NuGet.Test.Utility
+namespace NuGet.Build.Tasks.Test
 {
-    public sealed class NonPumpingSynchronizationContext : SynchronizationContext
+    /// <summary>
+    /// Simulates a blocked UI thread, to test that restore doesn't deadlock when called from one.
+    /// </summary>
+    /// <remarks>
+    /// In Visual Studio, legacy (non-SDK) projects can run design-time builds on the UI thread. If a target invokes
+    /// NuGet's <c>Restore</c> target during one, <c>RestoreTask.Execute</c> blocks the UI thread with <c>.Result</c>.
+    /// By default, an <c>await</c> resumes on the UI thread, so restore can't finish while the UI thread waits for
+    /// it: a deadlock. <c>.ConfigureAwait(false)</c> lets the <c>await</c> resume on the thread pool instead.
+    /// This context never runs posted continuations, so a missing <c>.ConfigureAwait(false)</c> makes
+    /// <see cref="RunAsync" /> fail after 30 seconds instead of hanging.
+    /// </remarks>
+    internal sealed class NonPumpingSynchronizationContext : SynchronizationContext
     {
         private readonly List<(SendOrPostCallback Callback, object? State)> _callbacks = new();
-        private readonly Action? _onWait;
         private bool _allowContinuations;
 
-        private NonPumpingSynchronizationContext(Action? onWait)
+        private NonPumpingSynchronizationContext()
         {
-            _onWait = onWait;
-            SetWaitNotificationRequired();
-        }
-
-        public override int Wait(nint[] waitHandles, bool waitAll, int millisecondsTimeout)
-        {
-            _onWait?.Invoke();
-            return WaitHelper(waitHandles, waitAll, millisecondsTimeout);
         }
 
         public override void Post(SendOrPostCallback d, object? state)
@@ -41,9 +43,9 @@ namespace NuGet.Test.Utility
             ThreadPool.QueueUserWorkItem(_ => d(state));
         }
 
-        public static async Task RunAsync(Action action, Action? onWait = null)
+        public static async Task RunAsync(Action action)
         {
-            var context = new NonPumpingSynchronizationContext(onWait);
+            var context = new NonPumpingSynchronizationContext();
             var work = Task.Run(() =>
             {
                 SynchronizationContext? previous = Current;

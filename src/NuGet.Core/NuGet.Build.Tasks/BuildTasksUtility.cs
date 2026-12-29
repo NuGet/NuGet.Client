@@ -49,7 +49,6 @@ namespace NuGet.Build.Tasks
             }
         }
 
-
         public static void CopyPropertyIfExists(ITaskItem item, IDictionary<string, string> properties, string key)
         {
             CopyPropertyIfExists(item, properties, key, key);
