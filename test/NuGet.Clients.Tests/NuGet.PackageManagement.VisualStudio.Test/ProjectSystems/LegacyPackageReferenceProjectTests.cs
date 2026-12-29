@@ -2164,9 +2164,9 @@ namespace NuGet.PackageManagement.VisualStudio.Test
         {
             // Arrange
             await NuGetUIThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            using var testDirectory = TestDirectory.Create();
-            var projectAdapter = CreateProjectAdapter(testDirectory);
-            var metadata = new Dictionary<string, string>
+            using TestDirectory testDirectory = TestDirectory.Create();
+            IVsProjectAdapter projectAdapter = CreateProjectAdapter(testDirectory);
+            Dictionary<string, string> metadata = new()
             {
                 ["Version"] = "[1.0.0]",
                 ["GeneratePathProperty"] = "true",
@@ -2176,7 +2176,7 @@ namespace NuGet.PackageManagement.VisualStudio.Test
                 .Setup(m => m.GetBuildItemInformation(ProjectItems.PackageDownload, It.IsAny<string[]>()))
                 .Returns((string _, string[] metadataNames) => new[] { ("Example.Tool", metadataNames.Select(name => metadata.TryGetValue(name, out string? value) ? value : null!).ToArray()) });
 
-            var testProject = CreateLegacyPackageReferenceProject(
+            LegacyPackageReferenceProject testProject = CreateLegacyPackageReferenceProject(
                 projectAdapter,
                 Guid.NewGuid().ToString(),
                 new TestProjectSystemServices(),

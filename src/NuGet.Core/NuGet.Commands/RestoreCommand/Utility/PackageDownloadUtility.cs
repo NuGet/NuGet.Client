@@ -55,8 +55,8 @@ namespace NuGet.Commands
                 throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_PathPropertyCount, id, versionValues.Length, names.Length));
             }
 
-            var downloads = new List<DownloadDependency>(versionValues.Length);
-            var versionsWithPathProperty = new HashSet<NuGetVersion>();
+            List<DownloadDependency> downloads = new(versionValues.Length);
+            HashSet<NuGetVersion> versionsWithPathProperty = new();
             for (int i = 0; i < versionValues.Length; i++)
             {
                 VersionRange version = VersionRange.Parse(versionValues[i]);

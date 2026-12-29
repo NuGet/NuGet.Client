@@ -512,8 +512,8 @@ namespace NuGet.ProjectModel
 
             foreach (var dependency in downloadDependencies.GroupBy(dep => dep.Name).OrderBy(dep => dep.Key))
             {
-                var downloads = dependency.OrderBy(dep => dep.VersionRange.MinVersion).ToArray();
-                var version = string.Join(";", downloads.Select(dep => dep.VersionRange.ToNormalizedString()));
+                DownloadDependency[] downloads = dependency.OrderBy(dep => dep.VersionRange.MinVersion).ToArray();
+                string version = string.Join(";", downloads.Select(dep => dep.VersionRange.ToNormalizedString()));
 
                 writer.WriteObjectStart();
                 SetValue(writer, "name", dependency.Key);

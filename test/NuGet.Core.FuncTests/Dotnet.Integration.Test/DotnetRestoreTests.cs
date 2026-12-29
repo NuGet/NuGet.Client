@@ -2004,13 +2004,13 @@ EndGlobal";
                 new SimpleTestPackageContext("Example.OtherTool", "1.0.0"),
                 new SimpleTestPackageContext("Example.OptedOut", "1.0.0"));
 
-            var project = SimpleTestProjectContext.CreateNETCore("App", pathContext.SolutionRoot, FrameworkConstants.CommonFrameworks.Net70);
-            var solution = new SimpleTestSolutionContext(pathContext.SolutionRoot);
+            SimpleTestProjectContext project = SimpleTestProjectContext.CreateNETCore("App", pathContext.SolutionRoot, FrameworkConstants.CommonFrameworks.Net70);
+            SimpleTestSolutionContext solution = new(pathContext.SolutionRoot);
             solution.Projects.Add(project);
             solution.Create();
-            var xml = XDocument.Load(project.ProjectPath);
+            XDocument xml = XDocument.Load(project.ProjectPath);
             XNamespace ns = xml.Root.Name.Namespace;
-            var namedDownload = new XElement(ns + "PackageDownload",
+            XElement namedDownload = new(ns + "PackageDownload",
                 new XAttribute("Include", "Example.Tool"),
                 new XAttribute("Version", "[2.0.0-beta];[1.0.0]"),
                 new XAttribute("GeneratePathProperty", "true"),
@@ -2028,20 +2028,20 @@ EndGlobal";
             xml.Save(project.ProjectPath);
 
             string arguments = $"restore \"{project.ProjectPath}\" /p:RestoreUseStaticGraphEvaluation={useStaticGraphRestore}";
-            var environmentVariables = new Dictionary<string, string>
+            Dictionary<string, string> environmentVariables = new()
             {
                 { PackageSpecFactory.EnvironmentVariableName, usePackageSpecFactory.ToString() }
             };
             _dotnetFixture.RunDotnetExpectSuccess(pathContext.SolutionRoot, arguments, environmentVariables, testOutputHelper: _testOutputHelper);
 
             string propsPath = Path.Combine(Path.GetDirectoryName(project.ProjectPath), "obj", "App.csproj.nuget.g.props");
-            var props = XDocument.Load(propsPath);
+            XDocument props = XDocument.Load(propsPath);
             AssertPackageProperty(props, "ToolCurrent", "example.tool", "2.0.0-beta");
             AssertPackageProperty(props, "ToolRollback", "example.tool", "1.0.0");
             AssertPackageProperty(props, "PkgDownloadExample_OtherTool", "example.othertool", "1.0.0");
             Assert.DoesNotContain(props.Descendants(), element => element.Name.LocalName == "PkgDownloadExample_OptedOut");
 
-            var noOpResult = _dotnetFixture.RunDotnetExpectSuccess(pathContext.SolutionRoot, arguments, environmentVariables, testOutputHelper: _testOutputHelper);
+            CommandRunnerResult noOpResult = _dotnetFixture.RunDotnetExpectSuccess(pathContext.SolutionRoot, arguments, environmentVariables, testOutputHelper: _testOutputHelper);
             noOpResult.AllOutput.Should().Contain("All projects are up-to-date for restore.");
 
             namedDownload.SetAttributeValue("GeneratePathPropertyName", "ToolPreview;ToolRollback");
@@ -2054,7 +2054,7 @@ EndGlobal";
 
             void AssertPackageProperty(XDocument document, string name, string id, string version)
             {
-                var property = Assert.Single(document.Descendants().Where(element => element.Name.LocalName == name));
+                XElement property = Assert.Single(document.Descendants().Where(element => element.Name.LocalName == name));
                 Assert.Equal(Path.Combine(pathContext.UserPackagesFolder, id, version), property.Value);
                 Assert.True(Directory.Exists(property.Value));
             }

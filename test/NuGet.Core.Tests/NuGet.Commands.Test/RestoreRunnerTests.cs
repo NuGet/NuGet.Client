@@ -1475,7 +1475,7 @@ namespace NuGet.Commands.Test
         public async Task RestoreRunner_PackageDownloadWithPathProperties_WritesPropertiesForEachTargetFrameworkAsync()
         {
             // Arrange
-            var packageSpec = @"
+            string packageSpec = @"
             {
               ""frameworks"": {
                 ""net45"": {
@@ -1491,8 +1491,8 @@ namespace NuGet.Commands.Test
               }
             }";
 
-            using var workingDir = TestDirectory.Create();
-            var packageSource = Path.Combine(workingDir, "packageSource");
+            using TestDirectory workingDir = TestDirectory.Create();
+            string packageSource = Path.Combine(workingDir, "packageSource");
             await SimpleTestPackageUtility.CreateFullPackageAsync(packageSource, "y", "1.0.0");
             await SimpleTestPackageUtility.CreateFullPackageAsync(packageSource, "y", "2.0.0");
 
@@ -1513,7 +1513,7 @@ namespace NuGet.Commands.Test
         public async Task RestoreRunner_PackageDownloadFromFallbackFolder_WritesFallbackFolderPathAsync()
         {
             // Arrange
-            var packageSpec = @"
+            string packageSpec = @"
             {
               ""frameworks"": {
                 ""net45"": {
@@ -1524,8 +1524,8 @@ namespace NuGet.Commands.Test
               }
             }";
 
-            using var workingDir = TestDirectory.Create();
-            var fallbackFolder = Path.Combine(workingDir, "fallbackFolder");
+            using TestDirectory workingDir = TestDirectory.Create();
+            string fallbackFolder = Path.Combine(workingDir, "fallbackFolder");
             await SimpleTestPackageUtility.CreateFolderFeedV3Async(fallbackFolder, new PackageIdentity("y", NuGetVersion.Parse("1.0.0")));
 
             // Act
@@ -1548,7 +1548,7 @@ namespace NuGet.Commands.Test
         public async Task RestoreRunner_PackageDownloadWithUnusablePathPropertyName_FailsAsync(string pathPropertyName, string resourceName)
         {
             // Arrange
-            var packageSpec = @"
+            string packageSpec = @"
             {
               ""frameworks"": {
                 ""net45"": {
@@ -1562,8 +1562,8 @@ namespace NuGet.Commands.Test
               }
             }".Replace("PATH_PROPERTY_NAME", pathPropertyName);
 
-            using var workingDir = TestDirectory.Create();
-            var packageSource = Path.Combine(workingDir, "packageSource");
+            using TestDirectory workingDir = TestDirectory.Create();
+            string packageSource = Path.Combine(workingDir, "packageSource");
             await SimpleTestPackageUtility.CreateFullPackageAsync(packageSource, "x", "1.0.0");
             await SimpleTestPackageUtility.CreateFullPackageAsync(packageSource, "y", "1.0.0");
 
@@ -1583,7 +1583,7 @@ namespace NuGet.Commands.Test
         public async Task RestoreRunner_PackageDownloadWithPathPropertyAndVersionRange_FailsAsync()
         {
             // Arrange
-            var packageSpec = @"
+            string packageSpec = @"
             {
               ""frameworks"": {
                 ""net45"": {
@@ -1594,7 +1594,7 @@ namespace NuGet.Commands.Test
               }
             }";
 
-            using var workingDir = TestDirectory.Create();
+            using TestDirectory workingDir = TestDirectory.Create();
             await SimpleTestPackageUtility.CreateFullPackageAsync(Path.Combine(workingDir, "packageSource"), "y", "1.0.0");
 
             // Act
@@ -1610,7 +1610,7 @@ namespace NuGet.Commands.Test
         public async Task RestoreRunner_PackageDownloadWithPathPropertyNotFound_LogsOnlyUnresolvedErrorAsync()
         {
             // Arrange
-            var packageSpec = @"
+            string packageSpec = @"
             {
               ""frameworks"": {
                 ""net45"": {
@@ -1621,7 +1621,7 @@ namespace NuGet.Commands.Test
               }
             }";
 
-            using var workingDir = TestDirectory.Create();
+            using TestDirectory workingDir = TestDirectory.Create();
 
             // Act
             (RestoreSummary summary, TestLogger logger, PackageSpec projectSpec) = await RestorePackageDownloadsAsync(workingDir, packageSpec);
@@ -1638,9 +1638,9 @@ namespace NuGet.Commands.Test
             string packageSpec,
             string fallbackFolder = null)
         {
-            var packageSource = Directory.CreateDirectory(Path.Combine(workingDir, "packageSource"));
-            var projectSpec = ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec("project1", Path.Combine(workingDir, "projects"), packageSpec);
-            var sources = new List<PackageSource>() { new PackageSource(packageSource.FullName) };
+            DirectoryInfo packageSource = Directory.CreateDirectory(Path.Combine(workingDir, "packageSource"));
+            PackageSpec projectSpec = ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec("project1", Path.Combine(workingDir, "projects"), packageSpec);
+            List<PackageSource> sources = [new PackageSource(packageSource.FullName)];
             projectSpec.RestoreMetadata.Sources = sources;
             projectSpec.RestoreMetadata.PackagesPath = Path.Combine(workingDir, "globalPackages");
             if (fallbackFolder != null)
@@ -1648,13 +1648,13 @@ namespace NuGet.Commands.Test
                 projectSpec.RestoreMetadata.FallbackFolders = new List<string>() { fallbackFolder };
             }
 
-            var dgFile = new DependencyGraphSpec();
+            DependencyGraphSpec dgFile = new();
             dgFile.AddProject(projectSpec);
             dgFile.AddRestore(projectSpec.RestoreMetadata.ProjectUniqueName);
 
-            var logger = new TestLogger();
-            using var cacheContext = new SourceCacheContext();
-            var restoreContext = new RestoreArgs()
+            TestLogger logger = new();
+            using SourceCacheContext cacheContext = new();
+            RestoreArgs restoreContext = new()
             {
                 CacheContext = cacheContext,
                 DisableParallel = true,

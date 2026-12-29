@@ -949,7 +949,7 @@ namespace NuGet.Commands
             string targetGraphName,
             ILogger log)
         {
-            var propertyNames = new HashSet<string>(group.Items.Select(item => item.Name.LocalName), StringComparer.OrdinalIgnoreCase);
+            HashSet<string> propertyNames = new(group.Items.Select(item => item.Name.LocalName), StringComparer.OrdinalIgnoreCase);
             propertyNames.UnionWith(NuGetPropertyNames);
 
             bool success = true;

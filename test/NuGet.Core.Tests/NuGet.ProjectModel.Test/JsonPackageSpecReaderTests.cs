@@ -1598,7 +1598,7 @@ namespace NuGet.ProjectModel.Test
         [InlineData("[1.0.0]", "ToolCurrent;ToolRollback")]
         public void GetPackageSpec_WhenFrameworksDownloadDependenciesPathPropertyNamesCountDiffers_Throws(string versions, string pathPropertyNames)
         {
-            var json = $"{{\"frameworks\":{{\"a\":{{\"downloadDependencies\":[{{\"name\":\"b\",\"version\":\"{versions}\",\"pathPropertyNames\":\"{pathPropertyNames}\"}}]}}}}}}";
+            string json = $"{{\"frameworks\":{{\"a\":{{\"downloadDependencies\":[{{\"name\":\"b\",\"version\":\"{versions}\",\"pathPropertyNames\":\"{pathPropertyNames}\"}}]}}}}}}";
 
             FileFormatException exception = Assert.Throws<FileFormatException>(() => GetPackageSpec(json));
 

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -858,7 +859,7 @@ namespace NuGet.SolutionRestoreManager.Test
         [Fact]
         public async Task NominateProjectAsync_PackageDownload_PreservesPathPropertyNames()
         {
-            var restoreInfo = new TestProjectRestoreInfoBuilder()
+            IVsProjectRestoreInfo3 restoreInfo = new TestProjectRestoreInfoBuilder()
                 .WithTargetFrameworkInfo("netcoreapp3.0", builder =>
                     builder.WithItem(ProjectItems.PackageDownload, "Example.Tool",
                         [
@@ -868,9 +869,9 @@ namespace NuGet.SolutionRestoreManager.Test
                         ]))
                 .Build();
 
-            var spec = await CaptureNominateResultAsync(restoreInfo);
+            DependencyGraphSpec spec = await CaptureNominateResultAsync(restoreInfo);
 
-            var downloads = Assert.Single(Assert.Single(spec.Projects).TargetFrameworks).DownloadDependencies;
+            ImmutableArray<DownloadDependency> downloads = Assert.Single(Assert.Single(spec.Projects).TargetFrameworks).DownloadDependencies;
             Assert.Collection(downloads,
                 download => Assert.Equal("ToolCurrent", download.PathPropertyName),
                 download => Assert.Equal("ToolRollback", download.PathPropertyName));

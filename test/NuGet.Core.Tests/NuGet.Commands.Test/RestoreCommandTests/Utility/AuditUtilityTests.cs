@@ -180,10 +180,10 @@ public class AuditUtilityTests
     public async Task Check_PackageDownloadWithDifferentPathPropertyNames_CountsPackageOnce()
     {
         // Arrange
-        var context = new AuditTestContext();
+        AuditTestContext context = new();
         context.Mode = "all";
 
-        var vulnerabilityProvider = context.WithVulnerabilityProvider();
+        VulnerabilityProviderTestContext vulnerabilityProvider = context.WithVulnerabilityProvider();
         vulnerabilityProvider.WithPackageVulnerability("pkgDownload")
             .Add(new PackageVulnerabilityInfo(CveUrl, PackageVulnerabilitySeverity.Moderate, UpToV2));
 
@@ -198,7 +198,7 @@ public class AuditUtilityTests
         }
 
         // Act
-        var auditUtility = await context.CheckPackageVulnerabilitiesAsync(CancellationToken.None);
+        AuditUtility auditUtility = await context.CheckPackageVulnerabilitiesAsync(CancellationToken.None);
 
         // Assert
         auditUtility.PackageDownloadPackagesWithAdvisory.Should().Equal("pkgDownload");

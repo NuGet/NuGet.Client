@@ -161,7 +161,7 @@ namespace NuGet.Commands.Restore.Utility
                             result ??= new();
 
                             // The key does not include the path property name, so that the audit counts each package version one time.
-                            var package = new DownloadDependency(downloadDependency.Name, downloadDependency.VersionRange);
+                            DownloadDependency package = new(downloadDependency.Name, downloadDependency.VersionRange);
                             if (!result.TryGetValue(package, out PackageDownloadAuditInfo? auditInfo))
                             {
                                 auditInfo = new(package);

@@ -75,7 +75,7 @@ namespace NuGet.ProjectModel.Test
         [Fact]
         public void RoundTripDownloadPathPropertiesPreservesVersionMapping()
         {
-            var spec = JsonPackageSpecReader.GetPackageSpec("""
+            PackageSpec spec = JsonPackageSpecReader.GetPackageSpec("""
                 {
                   "frameworks": {
                     "net46": {
@@ -90,7 +90,7 @@ namespace NuGet.ProjectModel.Test
                   }
                 }
                 """, null, null);
-            var roundTripped = JsonPackageSpecReader.GetPackageSpec(GetJsonString(spec), null, null);
+            PackageSpec roundTripped = JsonPackageSpecReader.GetPackageSpec(GetJsonString(spec), null, null);
             Assert.Collection(
                 Assert.Single(roundTripped.TargetFrameworks).DownloadDependencies,
                 download =>

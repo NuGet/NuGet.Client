@@ -32,9 +32,9 @@ namespace NuGet.LibraryModel
         [InlineData("ToolCurrent", null, false)]
         public void Equals_WithPathPropertyNames_ReturnsExpected(string? pathPropertyName, string? otherPathPropertyName, bool expected)
         {
-            var versionRange = VersionRange.Parse("[1.0.0]");
-            var dependency = new DownloadDependency("package", versionRange) { PathPropertyName = pathPropertyName };
-            var other = new DownloadDependency("package", versionRange) { PathPropertyName = otherPathPropertyName };
+            VersionRange versionRange = VersionRange.Parse("[1.0.0]");
+            DownloadDependency dependency = new("package", versionRange) { PathPropertyName = pathPropertyName };
+            DownloadDependency other = new("package", versionRange) { PathPropertyName = otherPathPropertyName };
 
             Assert.Equal(expected, dependency.Equals(other));
             Assert.Equal(expected, dependency.CompareTo(other) == 0);
