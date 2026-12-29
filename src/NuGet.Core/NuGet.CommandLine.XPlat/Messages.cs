@@ -27,12 +27,6 @@ namespace NuGet.CommandLine.XPlat
             return string.Format(CultureInfo.CurrentCulture, Strings.Error_CouldNotFindPackageVersionForCpmPackage, packageId);
         }
 
-        /// <inheritdoc cref="Strings.Unsupported_UpdatePackageWithDifferentPerTfmVersions"/>
-        internal static string Unsupported_UpdatePackageWithDifferentPerTfmVersions(string packageId, string projectPath)
-        {
-            return string.Format(CultureInfo.CurrentCulture, Strings.Unsupported_UpdatePackageWithDifferentPerTfmVersions, packageId, projectPath);
-        }
-
         /// <inheritdoc cref="Strings.Warning_AlreadyHighestVersion"/>
         internal static string Warning_AlreadyHighestVersion(string packageId, string version, string projectPath)
         {

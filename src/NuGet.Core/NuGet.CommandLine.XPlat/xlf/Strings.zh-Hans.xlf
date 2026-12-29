@@ -1484,12 +1484,6 @@ The search is a case-insensitive string comparison using the supplied value, whi
         <target state="translated">要删除的现有受信任签名人的名称。</target>
         <note />
       </trans-unit>
-      <trans-unit id="Unsupported_UpdatePackageWithDifferentPerTfmVersions">
-        <source>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</source>
-        <target state="translated">包 {0} 针对不同的目标框架引用包的不同版本。此命令不支持此操作。请直接编辑项目文件。({1})</target>
-        <note>0 - The package id
-1 - The project path</note>
-      </trans-unit>
       <trans-unit id="Unsupported_UpdatingMoreThanOneProject">
         <source>Unsupported: Updating more than one project is not yet supported</source>
         <target state="translated">不支持: 尚不支持更新多个项目</target>

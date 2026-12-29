@@ -48,9 +48,9 @@ internal interface IPackageUpdateIO
     Task CommitAsync(RestoreResult restorePreviewResult, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Updates the package reference in the project, automatically generating the LibraryDependency
-    /// and choosing between unconditional or conditional references based on whether the package
-    /// is used by all target frameworks.
+    /// Updates the package reference in the project for the given target frameworks, automatically generating the
+    /// LibraryDependency. The version that applies to each target framework is updated independently, so packages
+    /// can reference different versions in different target frameworks.
     /// </summary>
     /// <param name="updatedPackageSpec">The updated project specification containing target framework information.</param>
     /// <param name="packageTfmAliases">Target frameworks where the package is used.</param>

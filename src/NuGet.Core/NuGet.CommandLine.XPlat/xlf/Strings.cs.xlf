@@ -1484,12 +1484,6 @@ Hledání porovnává řetězce bez rozlišování malých a velkých písmen po
         <target state="translated">Jméno existující důvěryhodné podepisující osoby, která se má odebrat.</target>
         <note />
       </trans-unit>
-      <trans-unit id="Unsupported_UpdatePackageWithDifferentPerTfmVersions">
-        <source>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</source>
-        <target state="translated">Balíček {0} odkazuje na různé verze balíčku pro různé cílové architektury. Tento příkaz to nepodporuje. Upravte soubor projektu přímo. ({1})</target>
-        <note>0 - The package id
-1 - The project path</note>
-      </trans-unit>
       <trans-unit id="Unsupported_UpdatingMoreThanOneProject">
         <source>Unsupported: Updating more than one project is not yet supported</source>
         <target state="translated">Nepodporováno: Aktualizace více než jednoho projektu se zatím nepodporuje.</target>

@@ -5,7 +5,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -526,115 +525,77 @@ internal static class PackageUpdateCommandRunner
                 continue;
             }
 
-            var (existingVersion, packageTfms) = GetReferencedVersion(package.Id, project, logger);
-            if (existingVersion is null)
+            List<ReferencedVersion>? referencedVersions = GetReferencedVersions(package.Id, project, logger);
+            if (referencedVersions is null)
             {
-                if (packageTfms.Count > 0)
-                {
-                    hasErrors = true;
-                }
+                hasErrors = true;
+                continue;
+            }
+
+            if (referencedVersions.Count == 0)
+            {
                 continue;
             }
 
             scannedPackages.Add(package.Id);
 
-            VersionRange upgradeVersion;
             if (package.VersionRange is not null)
             {
-                upgradeVersion = package.VersionRange;
-                if (upgradeVersion == existingVersion)
+                bool anyUpdated = false;
+                foreach (ReferencedVersion referencedVersion in referencedVersions)
                 {
-                    logger.LogMinimal(Messages.Warning_AlreadyUsingSameVersion(package.Id, upgradeVersion.OriginalString!), ConsoleColor.Yellow);
-                    continue;
-                }
-            }
-            else
-            {
-                bool usePrerelease = existingVersion.HasLowerBound && existingVersion.MinVersion.IsPrerelease;
-                PackageVersionLookupResult versionLookup;
-                try
-                {
-                    versionLookup = await packageUpdateIO.GetLatestVersionAsync(package.Id, usePrerelease, mappedSources, NullLogger.Instance, cancellationToken);
-                }
-                catch (PackageUpdateException exception)
-                {
-                    logger.LogError(exception.Message);
-                    hasErrors = true;
-                    continue;
+                    if (package.VersionRange == referencedVersion.Version)
+                    {
+                        continue;
+                    }
+
+                    packagesToUpdate.Add(CreatePackageUpdateResult(package.Id, referencedVersion, package.VersionRange));
+                    anyUpdated = true;
                 }
 
-                if (versionLookup.Version is null)
+                if (!anyUpdated)
                 {
-                    if (versionLookup.VersionInCooldown is not null)
-                    {
-                        if (!existingVersion.HasLowerBound || versionLookup.VersionInCooldown > existingVersion.MinVersion)
-                        {
-                            packagesAwaitingCooldown.Add(package.Id);
-                        }
-                    }
-                    else
-                    {
-                        logger.LogMinimal(Messages.Error_NoVersionsAvailable(package.Id), ConsoleColor.Red);
-                        hasErrors = true;
-                    }
-                    continue;
+                    logger.LogMinimal(Messages.Warning_AlreadyUsingSameVersion(package.Id, package.VersionRange.OriginalString!), ConsoleColor.Yellow);
                 }
 
-                if (existingVersion.HasLowerBound && versionLookup.Version <= existingVersion.MinVersion)
-                {
-                    if (versionLookup.VersionInCooldown is not null && versionLookup.VersionInCooldown > existingVersion.MinVersion)
-                    {
-                        packagesAwaitingCooldown.Add(package.Id);
-                    }
-                    else
-                    {
-                        logger.LogMinimal(Messages.Warning_AlreadyHighestVersion(package.Id, versionLookup.Version.OriginalVersion!, project.FilePath), ConsoleColor.Yellow);
-                    }
-                    continue;
-                }
-
-                if (versionLookup.VersionInCooldown is not null && versionLookup.VersionInCooldown > versionLookup.Version)
-                {
-                    packagesAwaitingCooldown.Add(package.Id);
-                }
-
-                upgradeVersion = VersionRange.Parse(versionLookup.Version.OriginalVersion!);
+                continue;
             }
 
-            var packageToUpdate = new PackageToUpdate
+            (bool success, NuGetVersion? upToDateVersion) = await AddLatestVersionUpdatesAsync(
+                package.Id,
+                referencedVersions,
+                mappedSources,
+                packagesToUpdate,
+                packagesAwaitingCooldown,
+                logger,
+                packageUpdateIO,
+                cancellationToken);
+
+            if (!success)
             {
-                Id = package.Id,
-                CurrentVersion = existingVersion,
-                NewVersion = upgradeVersion
-            };
-            packagesToUpdate.Add(new PackageUpdateResult
+                hasErrors = true;
+            }
+            else if (upToDateVersion is not null)
             {
-                Package = packageToUpdate,
-                TargetFrameworkAliases = packageTfms
-            });
+                logger.LogMinimal(Messages.Warning_AlreadyHighestVersion(package.Id, upToDateVersion.OriginalVersion!, project.FilePath), ConsoleColor.Yellow);
+            }
         }
 
         return (hasErrors ? null : packagesToUpdate, scannedPackages, packagesAwaitingCooldown);
     }
 
-    /// <summary>Gets the package's referenced version range and TFMs which it's referenced in.</summary>
+    /// <summary>Gets the package's referenced version ranges, each with the target frameworks that reference it.</summary>
     /// <param name="packageId">The package identifier to find.</param>
     /// <param name="project">The project's restore inputs.</param>
     /// <param name="logger">The logger to output errors.</param>
     /// <returns>
-    /// <para>When the package is found and no problems occur, it returns the requested <see cref="VersionRange"/>
-    /// and list of target framework aliases that the package is used in.</para>
-    /// <para>If the <see cref="VersionRange"/> is null and the target framework list contains at least one value,
-    /// then there /// was an error, which the method will have logged. Note that the target framework list
-    /// may not be complete.</para>
-    /// <para>When the version range is null and the target framework list is empty, it means that the project
-    /// does not reference the package (and no error was logged).</para>
+    /// <para>The distinct version ranges that the project references, each with the list of target framework aliases
+    /// that reference it. The list is empty when the project does not reference the package.</para>
+    /// <para><see langword="null"/> when there was an error, which the method will have logged.</para>
     /// </returns>
-    private static (VersionRange? version, List<string> targetFrameworks)
-        GetReferencedVersion(string packageId, PackageSpec project, ILoggerWithColor logger)
+    private static List<ReferencedVersion>? GetReferencedVersions(string packageId, PackageSpec project, ILoggerWithColor logger)
     {
-        VersionRange? existingVersion = null;
-        List<string> frameworks = new();
+        List<ReferencedVersion> referencedVersions = new();
 
         foreach (var tfm in project.TargetFrameworks)
         {
@@ -642,14 +603,12 @@ internal static class PackageUpdateCommandRunner
             {
                 if (string.Equals(packageId, dependency.Name, StringComparison.OrdinalIgnoreCase))
                 {
-                    frameworks.Add(tfm.TargetAlias);
-
                     if (dependency.AutoReferenced)
                     {
                         logger.LogMinimal(
                             Messages.Error_CannotUpgradeAutoReferencedPackage(project.FilePath, packageId),
                             ConsoleColor.Red);
-                        return (null, []);
+                        return null;
                     }
 
                     VersionRange tfmVersionRange;
@@ -662,7 +621,7 @@ internal static class PackageUpdateCommandRunner
                             logger.LogMinimal(
                                 Messages.Error_CouldNotFindPackageVersionForCpmPackage(packageId),
                                 ConsoleColor.Red);
-                            return (null, []);
+                            return null;
                         }
                         tfmVersionRange = centralVersion.VersionRange;
                     }
@@ -671,25 +630,137 @@ internal static class PackageUpdateCommandRunner
                         tfmVersionRange = dependency.LibraryRange.VersionRange ?? VersionRange.All;
                     }
 
-                    if (existingVersion == null)
-                    {
-                        existingVersion = tfmVersionRange;
-                    }
-                    else
-                    {
-                        if (tfmVersionRange != existingVersion)
-                        {
-                            logger.LogMinimal(
-                                Messages.Unsupported_UpdatePackageWithDifferentPerTfmVersions(packageId, project.FilePath),
-                                ConsoleColor.Red);
-                            return (null, []);
-                        }
-                    }
+                    AddReferencedVersion(referencedVersions, tfmVersionRange, tfm.TargetAlias);
                 }
             }
         }
 
-        return (existingVersion, frameworks);
+        return referencedVersions;
+    }
+
+    /// <summary>Adds a target framework to the referenced version with a matching version range, or adds a new
+    /// referenced version when no existing one matches.</summary>
+    private static void AddReferencedVersion(List<ReferencedVersion> referencedVersions, VersionRange version, string targetFrameworkAlias)
+    {
+        foreach (ReferencedVersion referencedVersion in referencedVersions)
+        {
+            if (referencedVersion.Version == version)
+            {
+                referencedVersion.TargetFrameworkAliases.Add(targetFrameworkAlias);
+                return;
+            }
+        }
+
+        referencedVersions.Add(new ReferencedVersion(version, [targetFrameworkAlias]));
+    }
+
+    private static PackageUpdateResult CreatePackageUpdateResult(string packageId, ReferencedVersion referencedVersion, VersionRange newVersion)
+    {
+        return new PackageUpdateResult
+        {
+            Package = new PackageToUpdate
+            {
+                Id = packageId,
+                CurrentVersion = referencedVersion.Version,
+                NewVersion = newVersion
+            },
+            TargetFrameworkAliases = referencedVersion.TargetFrameworkAliases
+        };
+    }
+
+    /// <summary>Looks up the latest version of a package, and adds an update for each referenced version range that
+    /// is lower than the latest version.</summary>
+    /// <returns>
+    /// <para><c>success</c> is <see langword="false"/> when the lookup failed, which the method will have logged.</para>
+    /// <para><c>upToDateVersion</c> is the latest version when none of the referenced version ranges are updated and
+    /// no newer version is awaiting cooldown, otherwise <see langword="null"/>.</para>
+    /// </returns>
+    private static async Task<(bool success, NuGetVersion? upToDateVersion)> AddLatestVersionUpdatesAsync(
+        string packageId,
+        List<ReferencedVersion> referencedVersions,
+        IReadOnlyList<string>? mappedSources,
+        List<PackageUpdateResult> packagesToUpdate,
+        HashSet<string> packagesAwaitingCooldown,
+        ILoggerWithColor logger,
+        IPackageUpdateIO packageUpdateIO,
+        CancellationToken cancellationToken)
+    {
+        // Referenced versions are looked up separately depending on whether they are prerelease, but each lookup is done only once.
+        var versionLookups = new Dictionary<bool, PackageVersionLookupResult>();
+        bool anyUpdatedOrAwaitingCooldown = false;
+        NuGetVersion? upToDateVersion = null;
+
+        foreach (ReferencedVersion referencedVersion in referencedVersions)
+        {
+            VersionRange existingVersion = referencedVersion.Version;
+            bool usePrerelease = existingVersion.HasLowerBound && existingVersion.MinVersion.IsPrerelease;
+            if (!versionLookups.TryGetValue(usePrerelease, out PackageVersionLookupResult versionLookup))
+            {
+                try
+                {
+                    versionLookup = await packageUpdateIO.GetLatestVersionAsync(packageId, usePrerelease, mappedSources, NullLogger.Instance, cancellationToken);
+                }
+                catch (PackageUpdateException exception)
+                {
+                    logger.LogError(exception.Message);
+                    return (false, null);
+                }
+
+                if (versionLookup.Version is null && versionLookup.VersionInCooldown is null)
+                {
+                    logger.LogMinimal(Messages.Error_NoVersionsAvailable(packageId), ConsoleColor.Red);
+                    return (false, null);
+                }
+
+                versionLookups.Add(usePrerelease, versionLookup);
+            }
+
+            VersionRange? upgradeVersion = GetLatestVersionUpdate(existingVersion, versionLookup, out bool awaitingCooldown);
+
+            if (awaitingCooldown)
+            {
+                packagesAwaitingCooldown.Add(packageId);
+                anyUpdatedOrAwaitingCooldown = true;
+            }
+
+            if (upgradeVersion is not null)
+            {
+                packagesToUpdate.Add(CreatePackageUpdateResult(packageId, referencedVersion, upgradeVersion));
+                anyUpdatedOrAwaitingCooldown = true;
+            }
+            else if (!awaitingCooldown && versionLookup.Version is not null)
+            {
+                upToDateVersion = versionLookup.Version;
+            }
+        }
+
+        return (true, anyUpdatedOrAwaitingCooldown ? null : upToDateVersion);
+    }
+
+    /// <summary>Gets the version that a referenced version range should be updated to, given the result of a latest version lookup.</summary>
+    /// <param name="existingVersion">The referenced version range.</param>
+    /// <param name="versionLookup">The latest version lookup result.</param>
+    /// <param name="awaitingCooldown">Set to <see langword="true"/> when a version newer than the one returned (or the
+    /// referenced version, if no update is returned) is still in cooldown.</param>
+    /// <returns>The version to update to, or <see langword="null"/> when the referenced version is already the latest eligible version.</returns>
+    private static VersionRange? GetLatestVersionUpdate(VersionRange existingVersion, PackageVersionLookupResult versionLookup, out bool awaitingCooldown)
+    {
+        NuGetVersion? versionInCooldown = versionLookup.VersionInCooldown;
+
+        if (versionLookup.Version is null)
+        {
+            awaitingCooldown = versionInCooldown is not null && (!existingVersion.HasLowerBound || versionInCooldown > existingVersion.MinVersion);
+            return null;
+        }
+
+        if (existingVersion.HasLowerBound && versionLookup.Version <= existingVersion.MinVersion)
+        {
+            awaitingCooldown = versionInCooldown is not null && versionInCooldown > existingVersion.MinVersion;
+            return null;
+        }
+
+        awaitingCooldown = versionInCooldown is not null && versionInCooldown > versionLookup.Version;
+        return VersionRange.Parse(versionLookup.Version.OriginalVersion!);
     }
 
     internal static async Task<(List<PackageUpdateResult>? packagesToUpdate, HashSet<string> scannedPackages, HashSet<string> packagesAwaitingCooldown)> SelectAllPackagesWithUpdatesAsync(
@@ -698,86 +769,38 @@ internal static class PackageUpdateCommandRunner
         IPackageUpdateIO packageUpdateIO,
         CancellationToken cancellationToken)
     {
-        var allProjectPackages = GetAllPackagesReferencedByProject(project, logger);
-        if (allProjectPackages is null)
-        {
-            return (null, new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        }
+        Dictionary<string, List<ReferencedVersion>> allProjectPackages = GetAllPackagesReferencedByProject(project);
 
         var sourceMapping = packageUpdateIO.GetPackageSourceMapping();
         var packagesToUpdate = new List<PackageUpdateResult>();
-        var scannedPackages = new HashSet<string>(allProjectPackages.Select(p => p.identity.Id), StringComparer.OrdinalIgnoreCase);
+        var scannedPackages = new HashSet<string>(allProjectPackages.Keys, StringComparer.OrdinalIgnoreCase);
         var packagesAwaitingCooldown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool successful = true;
 
-        foreach (var package in allProjectPackages)
+        foreach (var (packageId, referencedVersions) in allProjectPackages)
         {
-            IReadOnlyList<string>? mappedSources = sourceMapping.IsEnabled ? sourceMapping.GetConfiguredPackageSources(package.identity.Id) : null;
+            IReadOnlyList<string>? mappedSources = sourceMapping.IsEnabled ? sourceMapping.GetConfiguredPackageSources(packageId) : null;
             if (mappedSources is not null && mappedSources.Count == 0)
             {
-                logger.LogError(Messages.Error_PackageSourceMappingNotFound(package.identity.Id));
+                logger.LogError(Messages.Error_PackageSourceMappingNotFound(packageId));
                 successful = false;
                 continue;
             }
 
-            // package.identity.VersionRange is the project's referenced version.
-            Debug.Assert(package.identity.VersionRange != null);
-            bool usePrerelease = package.identity.VersionRange.HasLowerBound && package.identity.VersionRange.MinVersion.IsPrerelease;
-            PackageVersionLookupResult versionLookup;
-            try
+            (bool success, _) = await AddLatestVersionUpdatesAsync(
+                packageId,
+                referencedVersions,
+                mappedSources,
+                packagesToUpdate,
+                packagesAwaitingCooldown,
+                logger,
+                packageUpdateIO,
+                cancellationToken);
+
+            if (!success)
             {
-                versionLookup = await packageUpdateIO.GetLatestVersionAsync(package.identity.Id, usePrerelease, mappedSources, NullLogger.Instance, cancellationToken);
-            }
-            catch (PackageUpdateException exception)
-            {
-                logger.LogError(exception.Message);
                 successful = false;
-                continue;
             }
-
-            if (versionLookup.Version is null)
-            {
-                if (versionLookup.VersionInCooldown is not null)
-                {
-                    if (!package.identity.VersionRange.HasLowerBound || versionLookup.VersionInCooldown > package.identity.VersionRange.MinVersion)
-                    {
-                        packagesAwaitingCooldown.Add(package.identity.Id);
-                    }
-                }
-                else
-                {
-                    logger.LogMinimal(Messages.Error_NoVersionsAvailable(package.identity.Id), ConsoleColor.Red);
-                    successful = false;
-                }
-                continue;
-            }
-
-            if (package.identity.VersionRange.HasLowerBound && versionLookup.Version <= package.identity.VersionRange.MinVersion)
-            {
-                if (versionLookup.VersionInCooldown is not null && versionLookup.VersionInCooldown > package.identity.VersionRange.MinVersion)
-                {
-                    packagesAwaitingCooldown.Add(package.identity.Id);
-                }
-                continue;
-            }
-
-            if (versionLookup.VersionInCooldown is not null && versionLookup.VersionInCooldown > versionLookup.Version)
-            {
-                packagesAwaitingCooldown.Add(package.identity.Id);
-            }
-
-            var upgradeVersion = VersionRange.Parse(versionLookup.Version.OriginalVersion!);
-            var result = new PackageUpdateResult
-            {
-                Package = new PackageToUpdate
-                {
-                    Id = package.identity.Id,
-                    CurrentVersion = package.identity.VersionRange,
-                    NewVersion = upgradeVersion
-                },
-                TargetFrameworkAliases = package.tfms
-            };
-            packagesToUpdate.Add(result);
         }
 
         return successful
@@ -785,10 +808,11 @@ internal static class PackageUpdateCommandRunner
             : (null, scannedPackages, packagesAwaitingCooldown);
     }
 
-    private static List<(PackageWithVersionRange identity, List<string> tfms)>? GetAllPackagesReferencedByProject(PackageSpec project, ILoggerWithColor logger)
+    /// <summary>Gets all packages that the project references, each with the distinct version ranges that the project
+    /// references, and the target frameworks that reference each version range.</summary>
+    private static Dictionary<string, List<ReferencedVersion>> GetAllPackagesReferencedByProject(PackageSpec project)
     {
-        var allPackages = new Dictionary<string, (VersionRange version, List<string> tfms, bool hasError)>(StringComparer.OrdinalIgnoreCase);
-        bool hasErrors = false;
+        var allPackages = new Dictionary<string, List<ReferencedVersion>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var tfm in project.TargetFrameworks)
         {
@@ -796,47 +820,18 @@ internal static class PackageUpdateCommandRunner
             {
                 if (!string.IsNullOrEmpty(dependency.Name) && !dependency.AutoReferenced)
                 {
-                    if (allPackages.TryGetValue(dependency.Name, out var existing))
+                    if (!allPackages.TryGetValue(dependency.Name, out List<ReferencedVersion>? referencedVersions))
                     {
-                        if (existing.hasError)
-                        {
-                            continue;
-                        }
-
-                        if (existing.Item1 != dependency.LibraryRange.VersionRange)
-                        {
-                            logger.LogMinimal(
-                                Messages.Unsupported_UpdatePackageWithDifferentPerTfmVersions(dependency.Name, project.FilePath),
-                                ConsoleColor.Red);
-                            hasErrors = true;
-                            allPackages[dependency.Name] = (existing.version, existing.tfms, hasError: true);
-                        }
-
-                        existing.tfms.Add(tfm.TargetAlias);
+                        referencedVersions = new List<ReferencedVersion>();
+                        allPackages.Add(dependency.Name, referencedVersions);
                     }
-                    else
-                    {
-                        VersionRange version = dependency.LibraryRange.VersionRange ?? VersionRange.All;
-                        List<string> tfms = [tfm.TargetAlias];
-                        allPackages[dependency.Name] = (version, tfms, hasError: false);
-                    }
+
+                    AddReferencedVersion(referencedVersions, dependency.LibraryRange.VersionRange ?? VersionRange.All, tfm.TargetAlias);
                 }
             }
         }
 
-        if (hasErrors)
-        {
-            return null;
-        }
-
-        List<(PackageWithVersionRange package, List<string> tfms)> result = new(allPackages.Count);
-        foreach (var kvp in allPackages)
-        {
-            var package = new PackageWithVersionRange { Id = kvp.Key, VersionRange = kvp.Value.version };
-            result.Add((package, kvp.Value.tfms));
-        }
-
-        return result;
+        return allPackages;
     }
 
     private static DependencyGraphSpec GetUpdatedDependencyGraphSpec(DependencyGraphSpec currentDgSpec, Dictionary<string, List<PackageUpdateResult>> projectPackageUpdates)
@@ -853,8 +848,10 @@ internal static class PackageUpdateCommandRunner
 
                 foreach (var packageResult in packagesToUpdate)
                 {
+                    // Only update the target frameworks of this result, since the package can reference different
+                    // versions in different target frameworks.
                     PackageDependency packageDependency = new PackageDependency(packageResult.Package.Id, packageResult.Package.NewVersion);
-                    PackageSpecOperations.AddOrUpdateDependency(updatedPackageSpec, packageDependency);
+                    PackageSpecOperations.AddOrUpdateDependency(updatedPackageSpec, packageDependency, packageResult.TargetFrameworkAliases);
                 }
 
                 updatedDgSpec.AddProject(updatedPackageSpec);
@@ -896,6 +893,9 @@ internal static class PackageUpdateCommandRunner
 
         public required List<string> TargetFrameworkAliases { get; init; }
     }
+
+    /// <summary>A version range that a project references for a package, and the target frameworks that reference it.</summary>
+    private sealed record ReferencedVersion(VersionRange Version, List<string> TargetFrameworkAliases);
 
     private static class Format
     {

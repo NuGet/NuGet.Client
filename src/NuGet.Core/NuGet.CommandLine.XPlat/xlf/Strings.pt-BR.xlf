@@ -1484,12 +1484,6 @@ A pesquisa é uma comparação de cadeia de caracteres que não faz distinção 
         <target state="translated">O nome do signatário confiável existente a ser removido.</target>
         <note />
       </trans-unit>
-      <trans-unit id="Unsupported_UpdatePackageWithDifferentPerTfmVersions">
-        <source>The package {0} references different versions of the package for different target frameworks. This is not supported by this command. Edit the project file directly. ({1})</source>
-        <target state="translated">O pacote {0} faz referência a diferentes versões do pacote para diferentes estruturas de destino. Este comando não dá suporte a isso. Edite o arquivo de projeto diretamente. ({1})</target>
-        <note>0 - The package id
-1 - The project path</note>
-      </trans-unit>
       <trans-unit id="Unsupported_UpdatingMoreThanOneProject">
         <source>Unsupported: Updating more than one project is not yet supported</source>
         <target state="translated">Sem suporte: ainda não há suporte para a atualização de mais de um projeto</target>
