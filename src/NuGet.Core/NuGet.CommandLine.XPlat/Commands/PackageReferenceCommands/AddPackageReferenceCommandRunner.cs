@@ -500,26 +500,56 @@ namespace NuGet.CommandLine.XPlat
 
             foreach (var restoreGraph in restoreGraphs)
             {
-                var matchingPackageEntries = restoreGraph
+                var restoreMetadataFramework = restoreResult.LockFile.PackageSpec.GetRestoreMetadataFramework(restoreGraph.TargetAlias);
+                var directProjectReference = restoreMetadataFramework?.ProjectReferences
+                    .Select(reference => new
+                    {
+                        Reference = reference,
+                        Library = restoreResult.LockFile.Libraries.FirstOrDefault(library =>
+                            (library.Type.Equals(LibraryType.Project, StringComparison.OrdinalIgnoreCase) ||
+                             library.Type.Equals(LibraryType.ExternalProject, StringComparison.OrdinalIgnoreCase)) &&
+                            PathUtility.GetStringComparerBasedOnOS().Equals(
+                                Path.GetFullPath(Path.Combine(Path.GetDirectoryName(restoreResult.LockFile.PackageSpec.FilePath), library.Path)),
+                                reference.ProjectPath))
+                    })
+                    .FirstOrDefault(entry => entry.Library?.Name.Equals(packageId, StringComparison.OrdinalIgnoreCase) == true);
+
+                if (directProjectReference != null)
+                {
+                    return (LibraryType.Parse(directProjectReference.Library.Type), null);
+                }
+
+                var matchingEntries = restoreGraph
                     .Flattened
                     .Select(p => p)
                     .Where(p => p.Key.Name.Equals(packageId, StringComparison.OrdinalIgnoreCase));
 
-                if (matchingPackageEntries.Any())
+                var packageEntry = matchingEntries
+                    .FirstOrDefault(entry => entry.Key.Type == LibraryType.Package);
+
+                if (packageEntry != null)
                 {
-                    var firstMatchingEntry = matchingPackageEntries
-                        .First();
-
-                    // If we have found that the project is selected, then we return null.
-                    if (firstMatchingEntry.Key.Type == LibraryType.Project ||
-                        firstMatchingEntry.Key.Type == LibraryType.ExternalProject)
-                    {
-                        return (firstMatchingEntry.Key.Type, null);
-                    }
-
-                    return (firstMatchingEntry.Key.Type, firstMatchingEntry
+                    return (packageEntry.Key.Type, packageEntry
                         .Key
                         .Version);
+                }
+
+                var installedPackage = restoreGraph
+                    .Install
+                    .Select(match => match.Library)
+                    .FirstOrDefault(library =>
+                        library.Type == LibraryType.Package &&
+                        library.Name.Equals(packageId, StringComparison.OrdinalIgnoreCase));
+
+                if (installedPackage != null)
+                {
+                    return (installedPackage.Type, installedPackage.Version);
+                }
+
+                var firstMatchingEntry = matchingEntries.FirstOrDefault();
+                if (firstMatchingEntry != null)
+                {
+                    return (firstMatchingEntry.Key.Type, null);
                 }
             }
 
