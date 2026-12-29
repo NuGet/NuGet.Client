@@ -5,14 +5,79 @@
 
 using System;
 using System.Collections;
+using System.IO;
+using System.Threading.Tasks;
 using Microsoft.Build.Framework;
 using NuGet.Common;
+using NuGet.Test.Utility;
 using Xunit;
+using TaskItem = Microsoft.Build.Utilities.TaskItem;
 
 namespace NuGet.Build.Tasks.Test
 {
+    [CollectionDefinition(nameof(RestoreTaskCollection), DisableParallelization = true)]
+    public sealed class RestoreTaskCollection
+    {
+    }
+
+    [Collection(nameof(RestoreTaskCollection))]
     public class RestoreTaskTests
     {
+        [Fact]
+        public async Task Execute_CallerSynchronizationContextIsNotPumped_CompletesAsync()
+        {
+            // Arrange
+            using var directory = TestDirectory.Create();
+            string projectPath = Path.Combine(directory, "project.csproj");
+            string outputPath = Path.Combine(directory, "obj");
+            string configPath = Path.Combine(directory, "NuGet.Config");
+            File.WriteAllText(configPath, "<configuration><packageSources><clear /></packageSources></configuration>");
+            var engine = new TestBuildEngine();
+            using var task = new RestoreTask
+            {
+                BuildEngine = engine,
+                RestoreGraphItems = new[]
+                {
+                    CreateItem("RestoreSpec"),
+                    CreateItem("ProjectSpec",
+                        ("ProjectName", "project"), ("ProjectPath", projectPath),
+                        ("ProjectStyle", "PackageReference"), ("OutputPath", outputPath),
+                        ("PackagesPath", Path.Combine(directory, "packages")), ("ConfigFilePaths", configPath),
+                        ("NuGetAudit", "false")),
+                    CreateItem("TargetFrameworkInformation",
+                        ("TargetFramework", "net472"), ("TargetFrameworkIdentifier", ".NETFramework"),
+                        ("TargetFrameworkVersion", "v4.7.2"), ("TargetFrameworkMoniker", ".NETFramework,Version=v4.7.2"))
+                }
+            };
+            bool succeeded = false;
+
+            try
+            {
+                // Act
+                await NonPumpingSynchronizationContext.RunAsync(() => succeeded = task.Execute());
+
+                // Assert
+                Assert.True(succeeded, engine.TestLogger.ShowMessages());
+                Assert.True(File.Exists(Path.Combine(outputPath, "project.assets.json")));
+            }
+            finally
+            {
+                engine.DisposeRegisteredTaskObjects(RegisteredTaskObjectLifetime.Build);
+            }
+
+            ITaskItem CreateItem(string type, params (string Name, string Value)[] metadata)
+            {
+                var item = new TaskItem(Guid.NewGuid().ToString());
+                item.SetMetadata("Type", type);
+                item.SetMetadata("ProjectUniqueName", projectPath);
+                foreach ((string name, string value) in metadata)
+                {
+                    item.SetMetadata(name, value);
+                }
+                return item;
+            }
+        }
+
         // StaticState exposes process-global events, and there is no way to clear their subscriptions, so each test
         // subscribes a private marker handler, asserts only on its own local counter, and unsubscribes in a finally.
 
