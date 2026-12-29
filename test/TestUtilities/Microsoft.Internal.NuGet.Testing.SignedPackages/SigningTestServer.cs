@@ -18,27 +18,24 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
 {
     public sealed class SigningTestServer : ISigningTestServer, IDisposable
     {
-        private static readonly Lazy<ListenerHost> MacOSHost = new Lazy<ListenerHost>(StartMacOSHost);
-
-        private readonly ListenerHost _host;
+        private readonly ConcurrentDictionary<string, IHttpResponder> _responders = new ConcurrentDictionary<string, IHttpResponder>();
+        private readonly HttpListener _listener;
         private bool _isDisposed;
 
-        public Uri Url => _host.Url;
+        public Uri Url { get; }
 
-        private SigningTestServer(ListenerHost host)
+        private SigningTestServer(HttpListener listener, Uri url)
         {
-            _host = host;
+            _listener = listener;
+            Url = url;
         }
 
         public void Dispose()
         {
             if (!_isDisposed)
             {
-                // The shared macOS listener lives for the whole process.
-                if (!_host.IsShared)
-                {
-                    _host.Stop();
-                }
+                _listener.Stop();
+                _listener.Abort();
 
                 GC.SuppressFinalize(this);
 
@@ -53,14 +50,14 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
                 throw new ArgumentNullException(nameof(responder));
             }
 
-            return new Responder(_host.Responders, responder.Url.AbsolutePath, responder);
+            return new Responder(_responders, responder.Url.AbsolutePath, responder);
         }
 
         public static Task<SigningTestServer> CreateAsync()
         {
             if (RuntimeEnvironmentHelper.IsMacOSX)
             {
-                return Task.FromResult(new SigningTestServer(MacOSHost.Value));
+                return Task.FromResult(CreateForMacOS());
             }
 
             var portReserver = new PortReserver();
@@ -75,7 +72,7 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
                     httpListener.Prefixes.Add(url.OriginalString);
                     httpListener.Start();
 
-                    return Task.FromResult(new SigningTestServer(ListenerHost.Start(httpListener, url, isShared: false, token)));
+                    return Task.FromResult(Start(httpListener, url, token));
                 },
                 CancellationToken.None);
         }
@@ -83,9 +80,8 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
         // Starting in macOS 15.8 and 26.7, trustd skips AIA and OCSP fetches to IP address literals and to ports
         // other than 80 and 8080 (see https://github.com/dotnet/runtime/pull/139456). trustd on macOS 15 also
         // doesn't resolve *.localhost subdomains, so the URLs must use localhost on one of those ports. Only one
-        // listener can use that prefix, so all servers in this process share it and it is never stopped. Responder
-        // paths are random and responders unregister themselves, so tests don't collide.
-        private static ListenerHost StartMacOSHost()
+        // listener per machine can use each of those ports, so only one SigningTestServer can exist at a time.
+        private static SigningTestServer CreateForMacOS()
         {
             const int AttemptsOnPort8080 = 5;
             Exception lastException = null;
@@ -115,12 +111,26 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
                     continue;
                 }
 
-                return ListenerHost.Start(httpListener, url, isShared: true, CancellationToken.None);
+                return Start(httpListener, url, CancellationToken.None);
             }
 
             throw new InvalidOperationException(
-                "SigningTestServer requires localhost port 8080 or 80 for macOS certificate retrieval.",
+                "SigningTestServer requires localhost port 8080 or 80 for macOS certificate retrieval. Ensure no other SigningTestServer or process is using them.",
                 lastException);
+        }
+
+        private static SigningTestServer Start(HttpListener httpListener, Uri url, CancellationToken token)
+        {
+            var server = new SigningTestServer(httpListener, url);
+
+            using (var taskStartedEvent = new ManualResetEventSlim())
+            {
+                Task.Factory.StartNew(() => server.HandleRequest(taskStartedEvent, token), token);
+
+                taskStartedEvent.Wait(token);
+            }
+
+            return server;
         }
 
         private static string GetBaseAbsolutePath(Uri url)
@@ -130,7 +140,7 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
             return path.Substring(0, path.IndexOf('/', 1) + 1);
         }
 
-        private static void HandleRequest(ListenerHost host, ManualResetEventSlim mutex, CancellationToken cancellationToken)
+        private void HandleRequest(ManualResetEventSlim mutex, CancellationToken cancellationToken)
         {
             mutex.Set();
 
@@ -138,12 +148,12 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
             {
                 try
                 {
-                    var context = host.Listener.GetContext();
+                    var context = _listener.GetContext();
                     var path = GetBaseAbsolutePath(context.Request.Url);
 
                     IHttpResponder responder;
 
-                    if (host.Responders.TryGetValue(path, out responder))
+                    if (_responders.TryGetValue(path, out responder))
                     {
                         try
                         {
@@ -157,6 +167,7 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
                     else
                     {
                         context.Response.StatusCode = 404;
+                        context.Response.Close();
                     }
                 }
                 catch (ObjectDisposedException)
@@ -179,41 +190,6 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
 
                     throw;
                 }
-            }
-        }
-
-        private sealed class ListenerHost
-        {
-            internal HttpListener Listener { get; }
-            internal Uri Url { get; }
-            internal bool IsShared { get; }
-            internal ConcurrentDictionary<string, IHttpResponder> Responders { get; } = new ConcurrentDictionary<string, IHttpResponder>();
-
-            private ListenerHost(HttpListener listener, Uri url, bool isShared)
-            {
-                Listener = listener;
-                Url = url;
-                IsShared = isShared;
-            }
-
-            internal static ListenerHost Start(HttpListener listener, Uri url, bool isShared, CancellationToken token)
-            {
-                var host = new ListenerHost(listener, url, isShared);
-
-                using (var taskStartedEvent = new ManualResetEventSlim())
-                {
-                    Task.Factory.StartNew(() => HandleRequest(host, taskStartedEvent, token), token);
-
-                    taskStartedEvent.Wait(token);
-                }
-
-                return host;
-            }
-
-            internal void Stop()
-            {
-                Listener.Stop();
-                Listener.Abort();
             }
         }
 
