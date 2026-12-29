@@ -376,42 +376,50 @@ namespace NuGet.ProjectManagement
             PackageEventsProvider.Instance.NotifyReferenceAdded(packageEventArgs);
 
             // Step-12: Execute powershell script - install.ps1
-            var anyFrameworkToolsGroup = toolItemGroups.FirstOrDefault(g => g.TargetFramework.Equals(NuGetFramework.AnyFramework));
-            if (anyFrameworkToolsGroup != null)
+            var installPS1RelativePath = MSBuildNuGetProjectSystemUtility.IsValid(compatibleToolItemsGroup)
+                ? compatibleToolItemsGroup.Items.FirstOrDefault(
+                    p => p.EndsWith(Path.DirectorySeparatorChar + PowerShellScripts.Install, StringComparison.OrdinalIgnoreCase))
+                : null;
+            if (!NuGet.Shared.NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled() || !string.IsNullOrEmpty(installPS1RelativePath))
             {
-                var initPS1RelativePath = anyFrameworkToolsGroup.Items
-                    .FirstOrDefault(p =>
-                        p.StartsWith(PowerShellScripts.InitPS1RelativePath, StringComparison.OrdinalIgnoreCase));
-                if (!string.IsNullOrEmpty(initPS1RelativePath))
-                {
-                    initPS1RelativePath = PathUtility.ReplaceAltDirSeparatorWithDirSeparator(
-                        initPS1RelativePath);
-                    await ProjectServices.ScriptService.ExecutePackageScriptAsync(
-                        packageIdentity,
-                        packageInstallPath,
-                        initPS1RelativePath,
-                        nuGetProjectContext,
-                        throwOnFailure: true,
-                        token: token);
-                }
+                await ExecuteInitPS1Async(packageIdentity, packageInstallPath, toolItemGroups, nuGetProjectContext, throwOnFailure: true, token);
             }
 
-            if (MSBuildNuGetProjectSystemUtility.IsValid(compatibleToolItemsGroup))
+            if (!string.IsNullOrEmpty(installPS1RelativePath))
             {
-                var installPS1RelativePath = compatibleToolItemsGroup.Items.FirstOrDefault(
-                    p => p.EndsWith(Path.DirectorySeparatorChar + PowerShellScripts.Install, StringComparison.OrdinalIgnoreCase));
-                if (!string.IsNullOrEmpty(installPS1RelativePath))
-                {
-                    await ProjectServices.ScriptService.ExecutePackageScriptAsync(
-                        packageIdentity,
-                        packageInstallPath,
-                        installPS1RelativePath,
-                        nuGetProjectContext,
-                        throwOnFailure: true,
-                        token: token);
-                }
+                await ProjectServices.ScriptService.ExecutePackageScriptAsync(
+                    packageIdentity,
+                    packageInstallPath,
+                    installPS1RelativePath,
+                    nuGetProjectContext,
+                    throwOnFailure: true,
+                    token: token);
             }
             return true;
+        }
+
+        private async Task ExecuteInitPS1Async(
+            PackageIdentity packageIdentity,
+            string packageInstallPath,
+            IEnumerable<FrameworkSpecificGroup> toolItemGroups,
+            INuGetProjectContext nuGetProjectContext,
+            bool throwOnFailure,
+            CancellationToken token)
+        {
+            var anyFrameworkToolsGroup = toolItemGroups.FirstOrDefault(g => g.TargetFramework.Equals(NuGetFramework.AnyFramework));
+            var initPS1RelativePath = anyFrameworkToolsGroup?.Items.FirstOrDefault(
+                p => p.StartsWith(PowerShellScripts.InitPS1RelativePath, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(initPS1RelativePath))
+            {
+                initPS1RelativePath = PathUtility.ReplaceAltDirSeparatorWithDirSeparator(initPS1RelativePath);
+                await ProjectServices.ScriptService.ExecutePackageScriptAsync(
+                    packageIdentity,
+                    packageInstallPath,
+                    initPS1RelativePath,
+                    nuGetProjectContext,
+                    throwOnFailure,
+                    token);
+            }
         }
 
         public override async Task<bool> UninstallPackageAsync(PackageIdentity packageIdentity, INuGetProjectContext nuGetProjectContext, CancellationToken token)
@@ -479,6 +487,14 @@ namespace NuGet.ProjectManagement
                 {
                     var packageInstallPath = FolderNuGetProject.GetInstalledPath(
                         packageIdentity);
+
+                    // Before automatic init.ps1 execution was disabled, init.ps1 ran before PMC commands, so uninstall.ps1 can depend on it.
+                    // Run init.ps1 first, as install does before install.ps1.
+                    if (NuGet.Shared.NuGetFeatureFlags.IsControlPowerShellScriptExecutionEnabled())
+                    {
+                        await ExecuteInitPS1Async(packageIdentity, packageInstallPath, toolItemGroups, nuGetProjectContext, throwOnFailure: false, token);
+                    }
+
                     await ProjectServices.ScriptService.ExecutePackageScriptAsync(
                         packageIdentity,
                         packageInstallPath,
