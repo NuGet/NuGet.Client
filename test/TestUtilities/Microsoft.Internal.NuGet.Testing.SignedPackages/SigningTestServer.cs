@@ -18,8 +18,7 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
 {
     public sealed class SigningTestServer : ISigningTestServer, IDisposable
     {
-        private static readonly object SharedHostLock = new object();
-        private static ListenerHost SharedHost;
+        private static readonly Lazy<ListenerHost> MacOSHost = new Lazy<ListenerHost>(StartMacOSHost);
 
         private readonly ListenerHost _host;
         private bool _isDisposed;
@@ -35,18 +34,8 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
         {
             if (!_isDisposed)
             {
-                if (_host.IsShared)
-                {
-                    lock (SharedHostLock)
-                    {
-                        if (--_host.ReferenceCount == 0)
-                        {
-                            _host.Stop();
-                            SharedHost = null;
-                        }
-                    }
-                }
-                else
+                // The shared macOS listener lives for the whole process.
+                if (!_host.IsShared)
                 {
                     _host.Stop();
                 }
@@ -71,17 +60,7 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
         {
             if (RuntimeEnvironmentHelper.IsMacOSX)
             {
-                lock (SharedHostLock)
-                {
-                    SharedHost ??= TryStartMacOSHost();
-
-                    if (SharedHost != null)
-                    {
-                        ++SharedHost.ReferenceCount;
-
-                        return Task.FromResult(new SigningTestServer(SharedHost));
-                    }
-                }
+                return Task.FromResult(new SigningTestServer(MacOSHost.Value));
             }
 
             var portReserver = new PortReserver();
@@ -104,9 +83,9 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
         // Starting in macOS 15.8 and 26.7, trustd skips AIA and OCSP fetches to IP address literals and to ports
         // other than 80 and 8080 (see https://github.com/dotnet/runtime/pull/139456). trustd on macOS 15 also
         // doesn't resolve *.localhost subdomains, so the URLs must use localhost on one of those ports. Only one
-        // listener can use that prefix, so all servers in this process share it. Responder paths are random, so
-        // they don't collide.
-        private static ListenerHost TryStartMacOSHost()
+        // listener can use that prefix, so all servers in this process share it and it is never stopped. Responder
+        // paths are random and responders unregister themselves, so tests don't collide.
+        private static ListenerHost StartMacOSHost()
         {
             const int AttemptsOnPort8080 = 5;
             Exception lastException = null;
@@ -208,7 +187,6 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
             internal HttpListener Listener { get; }
             internal Uri Url { get; }
             internal bool IsShared { get; }
-            internal int ReferenceCount { get; set; }
             internal ConcurrentDictionary<string, IHttpResponder> Responders { get; } = new ConcurrentDictionary<string, IHttpResponder>();
 
             private ListenerHost(HttpListener listener, Uri url, bool isShared)
