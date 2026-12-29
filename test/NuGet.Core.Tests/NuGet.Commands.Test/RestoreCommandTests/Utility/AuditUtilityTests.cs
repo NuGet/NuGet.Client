@@ -176,6 +176,35 @@ public class AuditUtilityTests
         auditUtil.GenerateOutputDurationSeconds.Should().BeNull();
     }
 
+    [Fact]
+    public async Task Check_PackageDownloadWithDifferentPathPropertyNames_CountsPackageOnce()
+    {
+        // Arrange
+        AuditTestContext context = new();
+        context.Mode = "all";
+
+        VulnerabilityProviderTestContext vulnerabilityProvider = context.WithVulnerabilityProvider();
+        vulnerabilityProvider.WithPackageVulnerability("pkgDownload")
+            .Add(new PackageVulnerabilityInfo(CveUrl, PackageVulnerabilitySeverity.Moderate, UpToV2));
+
+        context.WithRestoreTarget();
+
+        foreach (string pathPropertyName in new[] { "ToolPathA", "ToolPathB" })
+        {
+            context.TargetFrameworks.Add(new TargetFrameworkInformation()
+            {
+                DownloadDependencies = [new DownloadDependency("pkgDownload", VersionRange.Parse("[1.0.0]")) { PathPropertyName = pathPropertyName }]
+            });
+        }
+
+        // Act
+        AuditUtility auditUtility = await context.CheckPackageVulnerabilitiesAsync(CancellationToken.None);
+
+        // Assert
+        auditUtility.PackageDownloadPackagesWithAdvisory.Should().Equal("pkgDownload");
+        auditUtility.Sev1PackageDownloadMatches.Should().Be(1);
+    }
+
     [Theory]
     [InlineData(PackageVulnerabilitySeverity.Low, NuGetLogCode.NU1901)]
     [InlineData(PackageVulnerabilitySeverity.Moderate, NuGetLogCode.NU1902)]

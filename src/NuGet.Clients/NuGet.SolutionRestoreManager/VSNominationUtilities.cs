@@ -628,21 +628,11 @@ namespace NuGet.SolutionRestoreManager
         }
 
         private static IEnumerable<DownloadDependency> ToPackageDownloadDependency(IVsReferenceItem2 item)
-        {
-            var id = item.Name;
-            var versionRanges = GetVersionRangeList(item);
-            foreach (var versionRange in versionRanges)
-            {
-                if (!(versionRange.HasLowerAndUpperBounds && versionRange.MinVersion.Equals(versionRange.MaxVersion)))
-                {
-                    throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Resources.Error_PackageDownload_OnlyExactVersionsAreAllowed, id, versionRange.OriginalString));
-                }
-
-                var downloadDependency = new DownloadDependency(id, versionRange);
-
-                yield return downloadDependency;
-            }
-        }
+            => PackageDownloadUtility.Parse(
+                item.Name,
+                GetPropertyValueOrNull(item, "Version"),
+                GetPropertyValueOrNull(item, "GeneratePathProperty"),
+                GetPropertyValueOrNull(item, "GeneratePathPropertyName"));
 
         private static CentralPackageVersion ToCentralPackageVersion(IVsReferenceItem2 item)
         {
@@ -714,29 +704,6 @@ namespace NuGet.SolutionRestoreManager
             }
 
             return null;
-        }
-
-        private static IEnumerable<VersionRange> GetVersionRangeList(IVsReferenceItem2 item)
-        {
-            char[] splitChars = new[] { ';' };
-            string? versionString = GetPropertyValueOrNull(item, "Version");
-            if (string.IsNullOrEmpty(versionString))
-            {
-                throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Resources.Error_PackageDownload_NoVersion, item.Name));
-            }
-
-            if (versionString != null)
-            {
-                var versions = versionString.Split(splitChars, StringSplitOptions.RemoveEmptyEntries);
-                foreach (var version in versions)
-                {
-                    yield return VersionRange.Parse(version);
-                }
-            }
-            else
-            {
-                yield return VersionRange.All;
-            }
         }
 
         private static VersionRange GetVersionRange(IVsReferenceItem2 item)

@@ -72,6 +72,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+    <InternalsVisibleTo Include="NuGet.Build.Tasks.Console.Test" />
     <InternalsVisibleTo Include="NuGet.Commands.Test" />
     <InternalsVisibleTo Include="NuGet.PackageManagement.VisualStudio.Test" />
     <InternalsVisibleTo Include="NuGet.ProjectModel.Test" />

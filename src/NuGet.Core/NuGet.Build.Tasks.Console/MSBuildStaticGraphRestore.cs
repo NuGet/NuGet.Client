@@ -297,26 +297,13 @@ namespace NuGet.Build.Tasks.Console
             // Get the distinct PackageDownload items, ignoring duplicates
             foreach (IMSBuildItem projectItemInstance in GetDistinctItemsOrEmpty(project, "PackageDownload"))
             {
-                string id = projectItemInstance.Identity;
-
-                // PackageDownload items can contain multiple versions
-                string versionRanges = projectItemInstance.GetProperty("Version");
-                if (string.IsNullOrEmpty(versionRanges))
+                foreach (DownloadDependency download in PackageDownloadUtility.Parse(
+                    projectItemInstance.Identity,
+                    projectItemInstance.GetProperty("Version"),
+                    projectItemInstance.GetProperty("GeneratePathProperty"),
+                    projectItemInstance.GetProperty("GeneratePathPropertyName")))
                 {
-                    throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_NoVersion, id));
-                }
-
-                foreach (var version in MSBuildStringUtility.Split(versionRanges))
-                {
-                    // Validate the version range
-                    VersionRange versionRange = !string.IsNullOrWhiteSpace(version) ? VersionRange.Parse(version) : VersionRange.All;
-
-                    if (!(versionRange.HasLowerAndUpperBounds && versionRange.MinVersion.Equals(versionRange.MaxVersion)))
-                    {
-                        throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_OnlyExactVersionsAreAllowed, id, versionRange.OriginalString));
-                    }
-
-                    yield return new DownloadDependency(id, versionRange);
+                    yield return download;
                 }
             }
         }

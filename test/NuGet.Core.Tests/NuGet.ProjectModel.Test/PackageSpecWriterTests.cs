@@ -73,6 +73,44 @@ namespace NuGet.ProjectModel.Test
         }
 
         [Fact]
+        public void RoundTripDownloadPathPropertiesPreservesVersionMapping()
+        {
+            PackageSpec spec = JsonPackageSpecReader.GetPackageSpec("""
+                {
+                  "frameworks": {
+                    "net46": {
+                      "downloadDependencies": [
+                        {
+                          "name": "Example.Tool",
+                          "version": "[3.0.0];[2.0.0];[1.0.0]",
+                          "pathPropertyNames": "ToolCurrent;;ToolRollback"
+                        }
+                      ]
+                    }
+                  }
+                }
+                """, null, null);
+            PackageSpec roundTripped = JsonPackageSpecReader.GetPackageSpec(GetJsonString(spec), null, null);
+            Assert.Collection(
+                Assert.Single(roundTripped.TargetFrameworks).DownloadDependencies,
+                download =>
+                {
+                    Assert.Equal(NuGetVersion.Parse("1.0.0"), download.VersionRange.MinVersion);
+                    Assert.Equal("ToolRollback", download.PathPropertyName);
+                },
+                download =>
+                {
+                    Assert.Equal(NuGetVersion.Parse("2.0.0"), download.VersionRange.MinVersion);
+                    Assert.Null(download.PathPropertyName);
+                },
+                download =>
+                {
+                    Assert.Equal(NuGetVersion.Parse("3.0.0"), download.VersionRange.MinVersion);
+                    Assert.Equal("ToolCurrent", download.PathPropertyName);
+                });
+        }
+
+        [Fact]
         public void Write_ThrowsForNullPackageSpec()
         {
             using (var jsonWriter = new JTokenWriter())

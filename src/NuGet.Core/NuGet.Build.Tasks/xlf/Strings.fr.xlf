@@ -32,16 +32,6 @@
         <target state="translated">Impossible d'écrire la spécification du graphe des dépendances, car il manque 'RestoreGraphOutputPath'.</target>
         <note />
       </trans-unit>
-      <trans-unit id="Error_PackageDownload_NoVersion">
-        <source>Package '{0}' does not have an exact version like '[1.0.0]'. Only exact versions are allowed with PackageDownload.</source>
-        <target state="translated">Le paquet '{0}' n'a pas de version exacte comme '[1.0.0]'. Seules les versions exactes sont autorisées avec PackageDownload.</target>
-        <note>0 - The package that does not have an exact version. Do not translate 'PackageDownload'.</note>
-      </trans-unit>
-      <trans-unit id="Error_PackageDownload_OnlyExactVersionsAreAllowed">
-        <source>Package '{0} {1}' does not have an exact version like '[1.0.0]'. Only exact versions are allowed with PackageDownload.</source>
-        <target state="translated">Le paquet '{0}' {1} n’a pas de version exacte comme '[1.0.0]'. Seules les versions exactes sont autorisées avec PackageDownload.</target>
-        <note>0 - The package that does not have an exact version. Do not translate 'PackageDownload'. 1 - the version string that's not exact.</note>
-      </trans-unit>
       <trans-unit id="Error_PackagesConfigParseError">
         <source>Error parsing packages.config file at {0}: {1}</source>
         <target state="translated">Erreur durant l'analyse du fichier packages.config sur {0} : {1}</target>

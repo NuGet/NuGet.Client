@@ -346,6 +346,10 @@ namespace NuGet.Common
         /// RestoreLockedMode and RestoreForceEvaluate are both set to true; RestoreForceEvaluate takes precedence and locked mode is ignored.
         /// </summary>
         NU1512 = 1512,
+        /// <summary>
+        /// Restore cannot generate a PackageDownload path property.
+        /// </summary>
+        NU1513 = 1513,
 
         /// <summary>
         /// Dependency bumped up

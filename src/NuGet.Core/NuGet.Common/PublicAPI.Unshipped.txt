@@ -1,2 +1,3 @@
 #nullable enable
 static NuGet.Common.ConcurrencyUtilities.GetLockDirectoryPath() -> string!
+NuGet.Common.NuGetLogCode.NU1513 = 1513 -> NuGet.Common.NuGetLogCode

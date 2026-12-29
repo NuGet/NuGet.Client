@@ -31,6 +31,7 @@ namespace NuGet.ProjectModel
         private static readonly byte[] RuntimesPropertyName = Encoding.UTF8.GetBytes("runtimes");
         private static readonly byte[] SupportsPropertyName = Encoding.UTF8.GetBytes("supports");
         private static readonly byte[] VersionPropertyName = Encoding.UTF8.GetBytes("version");
+        private static readonly byte[] PathPropertyNamesPropertyName = Encoding.UTF8.GetBytes("pathPropertyNames");
         private static readonly byte[] AutoReferencedPropertyName = Encoding.UTF8.GetBytes("autoReferenced");
         private static readonly byte[] ExcludePropertyName = Encoding.UTF8.GetBytes("exclude");
         private static readonly byte[] GeneratePathPropertyPropertyName = Encoding.UTF8.GetBytes("generatePathProperty");
@@ -587,6 +588,7 @@ namespace NuGet.ProjectModel
                 {
                     string name = null;
                     string versionValue = null;
+                    string pathPropertyNamesValue = null;
                     var isNameDefined = false;
 
                     if (jsonReader.Read() && jsonReader.TokenType == JsonTokenType.StartObject)
@@ -601,6 +603,10 @@ namespace NuGet.ProjectModel
                             else if (jsonReader.ValueTextEquals(VersionPropertyName))
                             {
                                 versionValue = jsonReader.ReadNextTokenAsString();
+                            }
+                            else if (jsonReader.ValueTextEquals(PathPropertyNamesPropertyName))
+                            {
+                                pathPropertyNamesValue = jsonReader.ReadNextTokenAsString();
                             }
                             else
                             {
@@ -636,6 +642,10 @@ namespace NuGet.ProjectModel
 
                     var versions = new LazyStringSplit(versionValue, VersionSeparator);
 
+                    // pathPropertyNames has one entry for each version, in the same order. An empty entry means that the version has no path property.
+                    string[] pathPropertyNames = pathPropertyNamesValue?.Split(VersionSeparator);
+                    int versionCount = 0;
+
                     foreach (string singleVersionValue in versions)
                     {
                         if (string.IsNullOrEmpty(singleVersionValue))
@@ -643,11 +653,17 @@ namespace NuGet.ProjectModel
                             continue;
                         }
 
+                        string pathPropertyName = pathPropertyNames != null && versionCount < pathPropertyNames.Length ? pathPropertyNames[versionCount] : null;
+                        versionCount++;
+
                         try
                         {
                             VersionRange version = VersionRange.Parse(singleVersionValue);
 
-                            downloadDependencies.Add(new DownloadDependency(name, version));
+                            downloadDependencies.Add(new DownloadDependency(name, version)
+                            {
+                                PathPropertyName = string.IsNullOrEmpty(pathPropertyName) ? null : pathPropertyName
+                            });
                         }
                         catch (Exception ex)
                         {
@@ -655,6 +671,11 @@ namespace NuGet.ProjectModel
                                ex,
                                packageSpecPath);
                         }
+                    }
+
+                    if (pathPropertyNames != null && pathPropertyNames.Length != versionCount)
+                    {
+                        throw FileFormatException.Create($"The downloadDependency '{name}' must have one pathPropertyNames entry for each version.", packageSpecPath);
                     }
                 } while (jsonReader.TokenType == JsonTokenType.EndObject);
             }

@@ -48,6 +48,8 @@ namespace NuGet.Build.Tasks
                 properties.Add("Type", "DownloadDependency");
                 properties.Add("Id", packageId);
                 BuildTasksUtility.CopyPropertyIfExists(msbuildItem, properties, "Version", "VersionRange");
+                BuildTasksUtility.CopyPropertyIfExists(msbuildItem, properties, "GeneratePathProperty");
+                BuildTasksUtility.CopyPropertyIfExists(msbuildItem, properties, "GeneratePathPropertyName");
 
                 if (string.IsNullOrEmpty(packageId) || !seenIds.Add(packageId))
                 {

@@ -2159,6 +2159,39 @@ namespace NuGet.PackageManagement.VisualStudio.Test
             exception.Message.Should().Contain("PrunePackageReference");
         }
 
+        [Fact]
+        public async Task GetPackageSpec_WithPackageDownloadPathPropertyMetadata_SetsPathPropertyName()
+        {
+            // Arrange
+            await NuGetUIThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            using TestDirectory testDirectory = TestDirectory.Create();
+            IVsProjectAdapter projectAdapter = CreateProjectAdapter(testDirectory);
+            Dictionary<string, string> metadata = new()
+            {
+                ["Version"] = "[1.0.0]",
+                ["GeneratePathProperty"] = "true",
+                ["GeneratePathPropertyName"] = "ToolPath",
+            };
+            Mock.Get(projectAdapter)
+                .Setup(m => m.GetBuildItemInformation(ProjectItems.PackageDownload, It.IsAny<string[]>()))
+                .Returns((string _, string[] metadataNames) => new[] { ("Example.Tool", metadataNames.Select(name => metadata.TryGetValue(name, out string? value) ? value : null!).ToArray()) });
+
+            LegacyPackageReferenceProject testProject = CreateLegacyPackageReferenceProject(
+                projectAdapter,
+                Guid.NewGuid().ToString(),
+                new TestProjectSystemServices(),
+                _threadingService,
+                usePackageSpecFactory: true);
+
+            // Act
+            IReadOnlyList<PackageSpec> packageSpecs = await testProject.GetPackageSpecsAsync(new DependencyGraphCacheContext(NullLogger.Instance, NullSettings.Instance));
+
+            // Assert
+            DownloadDependency download = packageSpecs.Single().TargetFrameworks.Single().DownloadDependencies.Single();
+            download.Name.Should().Be("Example.Tool");
+            download.PathPropertyName.Should().Be("ToolPath");
+        }
+
         private async Task<IReadOnlyList<PackageSpec>> SetupPrunePackageReferenceDataAndAct(
             string restoreEnablePackagePruning,
             IEnumerable<(string ItemId, string[] ItemMetadata)> buildIteminfo,

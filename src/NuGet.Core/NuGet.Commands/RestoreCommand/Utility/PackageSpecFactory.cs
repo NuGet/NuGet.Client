@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -717,26 +716,13 @@ namespace NuGet.Commands.Restore.Utility
             // Get the distinct PackageDownload items, ignoring duplicates
             foreach (IItem projectItemInstance in GetDistinctItemsOrEmpty(project, "PackageDownload"))
             {
-                string id = projectItemInstance.Identity;
-
-                // PackageDownload items can contain multiple versions
-                string? versionRanges = projectItemInstance.GetMetadata("Version");
-                if (string.IsNullOrEmpty(versionRanges))
+                foreach (DownloadDependency download in PackageDownloadUtility.Parse(
+                    projectItemInstance.Identity,
+                    projectItemInstance.GetMetadata("Version"),
+                    projectItemInstance.GetMetadata("GeneratePathProperty"),
+                    projectItemInstance.GetMetadata("GeneratePathPropertyName")))
                 {
-                    throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_NoVersion, id));
-                }
-
-                foreach (var version in MSBuildStringUtility.Split(versionRanges))
-                {
-                    // Validate the version range
-                    VersionRange versionRange = !string.IsNullOrWhiteSpace(version) ? VersionRange.Parse(version) : VersionRange.All;
-
-                    if (!(versionRange.HasLowerAndUpperBounds && versionRange.MinVersion.Equals(versionRange.MaxVersion)))
-                    {
-                        throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_OnlyExactVersionsAreAllowed, id, versionRange.OriginalString));
-                    }
-
-                    yield return new DownloadDependency(id, versionRange);
+                    yield return download;
                 }
             }
         }

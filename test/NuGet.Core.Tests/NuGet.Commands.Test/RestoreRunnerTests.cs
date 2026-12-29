@@ -5,15 +5,18 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using FluentAssertions;
 using NuGet.Common;
 using NuGet.Configuration;
 using NuGet.Frameworks;
 using NuGet.LibraryModel;
 using NuGet.Packaging;
+using NuGet.Packaging.Core;
 using NuGet.ProjectModel;
 using NuGet.Protocol;
 using NuGet.Protocol.Core.Types;
@@ -1465,6 +1468,215 @@ namespace NuGet.Commands.Test
                     Assert.True(File.Exists(targetsPath));
                     Assert.True(File.Exists(propsPath));
                 }
+            }
+        }
+
+        [Fact]
+        public async Task RestoreRunner_PackageDownloadWithPathProperties_WritesPropertiesForEachTargetFrameworkAsync()
+        {
+            // Arrange
+            string packageSpec = @"
+            {
+              ""frameworks"": {
+                ""net45"": {
+                    ""downloadDependencies"": [
+                       {""name"" : ""y"", ""version"" : ""[1.0.0];[2.0.0]"", ""pathPropertyNames"" : ""YRollback;YCurrent""},
+                    ]
+                },
+                ""net46"": {
+                    ""downloadDependencies"": [
+                       {""name"" : ""y"", ""version"" : ""[1.0.0]"", ""pathPropertyNames"" : ""YNet46""},
+                    ]
+                }
+              }
+            }";
+
+            using TestDirectory workingDir = TestDirectory.Create();
+            string packageSource = Path.Combine(workingDir, "packageSource");
+            await SimpleTestPackageUtility.CreateFullPackageAsync(packageSource, "y", "1.0.0");
+            await SimpleTestPackageUtility.CreateFullPackageAsync(packageSource, "y", "2.0.0");
+
+            // Act
+            (RestoreSummary summary, TestLogger logger, PackageSpec projectSpec) = await RestorePackageDownloadsAsync(workingDir, packageSpec);
+
+            // Assert
+            summary.Success.Should().BeTrue(logger.ShowErrors());
+            XDocument props = XDocument.Load(Path.Combine(projectSpec.RestoreMetadata.OutputPath, "project1.csproj.nuget.g.props"));
+            string packagesFolder = projectSpec.RestoreMetadata.PackagesPath;
+
+            AssertPathProperty(props, "YRollback", Path.Combine(packagesFolder, "y", "1.0.0"), "net45");
+            AssertPathProperty(props, "YCurrent", Path.Combine(packagesFolder, "y", "2.0.0"), "net45");
+            AssertPathProperty(props, "YNet46", Path.Combine(packagesFolder, "y", "1.0.0"), "net46");
+        }
+
+        [Fact]
+        public async Task RestoreRunner_PackageDownloadFromFallbackFolder_WritesFallbackFolderPathAsync()
+        {
+            // Arrange
+            string packageSpec = @"
+            {
+              ""frameworks"": {
+                ""net45"": {
+                    ""downloadDependencies"": [
+                       {""name"" : ""y"", ""version"" : ""[1.0.0]"", ""pathPropertyNames"" : ""YPath""},
+                    ]
+                }
+              }
+            }";
+
+            using TestDirectory workingDir = TestDirectory.Create();
+            string fallbackFolder = Path.Combine(workingDir, "fallbackFolder");
+            await SimpleTestPackageUtility.CreateFolderFeedV3Async(fallbackFolder, new PackageIdentity("y", NuGetVersion.Parse("1.0.0")));
+
+            // Act
+            (RestoreSummary summary, TestLogger logger, PackageSpec projectSpec) = await RestorePackageDownloadsAsync(workingDir, packageSpec, fallbackFolder);
+
+            // Assert
+            summary.Success.Should().BeTrue(logger.ShowErrors());
+            XDocument props = XDocument.Load(Path.Combine(projectSpec.RestoreMetadata.OutputPath, "project1.csproj.nuget.g.props"));
+
+            AssertPathProperty(props, "YPath", Path.Combine(fallbackFolder, "y", "1.0.0"), targetFramework: null);
+        }
+
+        [Theory]
+        [InlineData("Pkgx", nameof(Strings.Error_PackageDownload_PathPropertyCollision))]
+        [InlineData("nugetpackageroot", nameof(Strings.Error_PackageDownload_PathPropertyCollision))]
+        [InlineData("Tool.Current", nameof(Strings.Error_PackageDownload_InvalidPathPropertyName))]
+        [InlineData("1Tool", nameof(Strings.Error_PackageDownload_InvalidPathPropertyName))]
+        [InlineData("MSBuildProjectDirectory", nameof(Strings.Error_PackageDownload_InvalidPathPropertyName))]
+        [InlineData("PropertyGroup", nameof(Strings.Error_PackageDownload_InvalidPathPropertyName))]
+        public async Task RestoreRunner_PackageDownloadWithUnusablePathPropertyName_FailsAsync(string pathPropertyName, string resourceName)
+        {
+            // Arrange
+            string packageSpec = @"
+            {
+              ""frameworks"": {
+                ""net45"": {
+                    ""dependencies"": {
+                        ""x"": { ""version"": ""1.0.0"", ""generatePathProperty"": true }
+                    },
+                    ""downloadDependencies"": [
+                       {""name"" : ""y"", ""version"" : ""[1.0.0]"", ""pathPropertyNames"" : ""PATH_PROPERTY_NAME""},
+                    ]
+                }
+              }
+            }".Replace("PATH_PROPERTY_NAME", pathPropertyName);
+
+            using TestDirectory workingDir = TestDirectory.Create();
+            string packageSource = Path.Combine(workingDir, "packageSource");
+            await SimpleTestPackageUtility.CreateFullPackageAsync(packageSource, "x", "1.0.0");
+            await SimpleTestPackageUtility.CreateFullPackageAsync(packageSource, "y", "1.0.0");
+
+            // Act
+            (RestoreSummary summary, TestLogger logger, PackageSpec projectSpec) = await RestorePackageDownloadsAsync(workingDir, packageSpec);
+
+            // Assert
+            summary.Success.Should().BeFalse();
+            XDocument props = XDocument.Load(Path.Combine(projectSpec.RestoreMetadata.OutputPath, "project1.csproj.nuget.g.props"));
+            props.Descendants().Single(element => element.Name.LocalName == "RestoreSuccess").Value.Should().Be("False");
+            ILogMessage error = logger.LogMessages.Single(message => message.Level == LogLevel.Error);
+            error.Code.Should().Be(NuGetLogCode.NU1513);
+            error.Message.Should().Be(string.Format(CultureInfo.CurrentCulture, Strings.ResourceManager.GetString(resourceName, CultureInfo.CurrentCulture), "y", pathPropertyName));
+        }
+
+        [Fact]
+        public async Task RestoreRunner_PackageDownloadWithPathPropertyAndVersionRange_FailsAsync()
+        {
+            // Arrange
+            string packageSpec = @"
+            {
+              ""frameworks"": {
+                ""net45"": {
+                    ""downloadDependencies"": [
+                       {""name"" : ""y"", ""version"" : ""[1.0.0, 2.0.0]"", ""pathPropertyNames"" : ""YPath""},
+                    ]
+                }
+              }
+            }";
+
+            using TestDirectory workingDir = TestDirectory.Create();
+            await SimpleTestPackageUtility.CreateFullPackageAsync(Path.Combine(workingDir, "packageSource"), "y", "1.0.0");
+
+            // Act
+            (RestoreSummary summary, TestLogger logger, _) = await RestorePackageDownloadsAsync(workingDir, packageSpec);
+
+            // Assert
+            summary.Success.Should().BeFalse();
+            ILogMessage error = logger.LogMessages.Single(message => message.Code == NuGetLogCode.NU1513);
+            error.Message.Should().Be(string.Format(CultureInfo.CurrentCulture, Strings.Error_PackageDownload_OnlyExactVersionsAreAllowed, "y", "[1.0.0, 2.0.0]"));
+        }
+
+        [Fact]
+        public async Task RestoreRunner_PackageDownloadWithPathPropertyNotFound_LogsOnlyUnresolvedErrorAsync()
+        {
+            // Arrange
+            string packageSpec = @"
+            {
+              ""frameworks"": {
+                ""net45"": {
+                    ""downloadDependencies"": [
+                       {""name"" : ""y"", ""version"" : ""[1.0.0]"", ""pathPropertyNames"" : ""YPath""},
+                    ]
+                }
+              }
+            }";
+
+            using TestDirectory workingDir = TestDirectory.Create();
+
+            // Act
+            (RestoreSummary summary, TestLogger logger, PackageSpec projectSpec) = await RestorePackageDownloadsAsync(workingDir, packageSpec);
+
+            // Assert
+            summary.Success.Should().BeFalse();
+            logger.LogMessages.Where(message => message.Level == LogLevel.Error).Select(message => message.Code).Should().Equal(NuGetLogCode.NU1101);
+            XDocument props = XDocument.Load(Path.Combine(projectSpec.RestoreMetadata.OutputPath, "project1.csproj.nuget.g.props"));
+            props.Descendants().Should().NotContain(element => element.Name.LocalName == "YPath");
+        }
+
+        private static async Task<(RestoreSummary Summary, TestLogger Logger, PackageSpec ProjectSpec)> RestorePackageDownloadsAsync(
+            TestDirectory workingDir,
+            string packageSpec,
+            string fallbackFolder = null)
+        {
+            DirectoryInfo packageSource = Directory.CreateDirectory(Path.Combine(workingDir, "packageSource"));
+            PackageSpec projectSpec = ProjectTestHelpers.GetPackageSpecWithProjectNameAndSpec("project1", Path.Combine(workingDir, "projects"), packageSpec);
+            List<PackageSource> sources = [new PackageSource(packageSource.FullName)];
+            projectSpec.RestoreMetadata.Sources = sources;
+            projectSpec.RestoreMetadata.PackagesPath = Path.Combine(workingDir, "globalPackages");
+            if (fallbackFolder != null)
+            {
+                projectSpec.RestoreMetadata.FallbackFolders = new List<string>() { fallbackFolder };
+            }
+
+            DependencyGraphSpec dgFile = new();
+            dgFile.AddProject(projectSpec);
+            dgFile.AddRestore(projectSpec.RestoreMetadata.ProjectUniqueName);
+
+            TestLogger logger = new();
+            using SourceCacheContext cacheContext = new();
+            RestoreArgs restoreContext = new()
+            {
+                CacheContext = cacheContext,
+                DisableParallel = true,
+                Log = logger,
+                CachingSourceProvider = new CachingSourceProvider(new TestPackageSourceProvider(sources)),
+                PreLoadedRequestProviders = new List<IPreLoadedRestoreRequestProvider>()
+                {
+                    new DependencyGraphSpecRequestProvider(new RestoreCommandProvidersCache(), dgFile)
+                }
+            };
+
+            IReadOnlyList<RestoreSummary> summaries = await RestoreRunner.RunAsync(restoreContext);
+            return (summaries.Single(), logger, projectSpec);
+        }
+
+        private static void AssertPathProperty(XDocument props, string propertyName, string expectedPath, string targetFramework)
+        {
+            XElement property = props.Descendants().Single(element => element.Name.LocalName == propertyName);
+            property.Value.Should().Be(expectedPath);
+            if (targetFramework != null)
+            {
+                property.Parent.Attribute("Condition").Value.Should().Contain($"'$(TargetFramework)' == '{targetFramework}'");
             }
         }
 
