@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Internal.NuGet.Testing.SignedPackages.TestServer;
@@ -54,6 +55,11 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
 
         public static Task<SigningTestServer> CreateAsync()
         {
+            if (RuntimeEnvironmentHelper.IsMacOSX && TryCreateForMacOS(out SigningTestServer macOSServer))
+            {
+                return Task.FromResult(macOSServer);
+            }
+
             var portReserver = new PortReserver();
 
             return portReserver.ExecuteAsync(
@@ -66,18 +72,67 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
                     httpListener.Prefixes.Add(url.OriginalString);
                     httpListener.Start();
 
-                    var server = new SigningTestServer(httpListener, url);
-
-                    using (var taskStartedEvent = new ManualResetEventSlim())
-                    {
-                        Task.Factory.StartNew(() => server.HandleRequest(taskStartedEvent, token), token);
-
-                        taskStartedEvent.Wait(token);
-                    }
-
-                    return Task.FromResult(server);
+                    return Task.FromResult(Start(httpListener, url, token));
                 },
                 CancellationToken.None);
+        }
+
+        // Starting in macOS 15.8 and 26.7, trustd skips AIA and OCSP fetches to IP address literals and to ports
+        // other than 80 and 8080, so the test certificates' URLs must use a host name on one of those ports.
+        // Each server gets a unique host name because trustd backs off failed fetches per host name.
+        // See https://github.com/dotnet/runtime/pull/139456.
+        private static bool TryCreateForMacOS(out SigningTestServer server)
+        {
+            const int AttemptsOnPort8080 = 5;
+            Exception lastException = null;
+
+            for (int attempt = 0; attempt <= AttemptsOnPort8080; ++attempt)
+            {
+                if (attempt > 0 && attempt < AttemptsOnPort8080)
+                {
+                    Thread.Sleep(100);
+                }
+
+                int port = attempt < AttemptsOnPort8080 ? 8080 : 80;
+                var url = new Uri($"http://{Guid.NewGuid():N}.localhost:{port}/");
+                var httpListener = new HttpListener();
+
+                httpListener.IgnoreWriteExceptions = true;
+                httpListener.Prefixes.Add(url.OriginalString);
+
+                try
+                {
+                    httpListener.Start();
+                }
+                catch (Exception ex) when (ex is HttpListenerException || ex is SocketException)
+                {
+                    httpListener.Close();
+                    lastException = ex;
+                    continue;
+                }
+
+                server = Start(httpListener, url, CancellationToken.None);
+                return true;
+            }
+
+            Console.WriteLine($"{nameof(SigningTestServer)} could not listen on port 8080 or 80, so macOS will not fetch certificates or OCSP responses from it. {lastException}");
+
+            server = null;
+            return false;
+        }
+
+        private static SigningTestServer Start(HttpListener httpListener, Uri url, CancellationToken token)
+        {
+            var server = new SigningTestServer(httpListener, url);
+
+            using (var taskStartedEvent = new ManualResetEventSlim())
+            {
+                Task.Factory.StartNew(() => server.HandleRequest(taskStartedEvent, token), token);
+
+                taskStartedEvent.Wait(token);
+            }
+
+            return server;
         }
 
         private static string GetBaseAbsolutePath(Uri url)
