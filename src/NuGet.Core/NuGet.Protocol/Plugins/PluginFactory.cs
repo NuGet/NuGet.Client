@@ -367,7 +367,10 @@ namespace NuGet.Protocol.Plugins
 
             try
             {
-                await connection.ConnectAsync(sessionCancellationToken);
+                using (var connectCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(sessionCancellationToken, receiver.Completed))
+                {
+                    await connection.ConnectAsync(connectCancellationTokenSource.Token);
+                }
             }
             catch (Exception)
             {
@@ -375,6 +378,10 @@ namespace NuGet.Protocol.Plugins
 
                 throw;
             }
+
+            // Without NuGet, the plugin has nothing left to do. MonitorNuGetProcessExit is not enough to notice that, because
+            // NuGet can exit before the plugin has handled that request.
+            receiver.Completed.Register(plugin.Close);
 
             return plugin;
         }

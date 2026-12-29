@@ -25,6 +25,12 @@ namespace NuGet.Protocol.Plugins
         private readonly IEnvironmentVariableReader? _environmentVariableReader;
 
         /// <summary>
+        /// Gets a token that is canceled when no more messages will be received, because the input has ended, a fault has
+        /// occurred or this instance was disposed.
+        /// </summary>
+        internal CancellationToken Completed => _receiveCancellationTokenSource.Token;
+
+        /// <summary>
         /// Instantiates a new <see cref="StandardInputReceiver" /> class.
         /// </summary>
         /// <param name="reader">A text reader.</param>
@@ -149,6 +155,17 @@ namespace NuGet.Protocol.Plugins
             catch (Exception ex)
             {
                 FireFaultEvent(ex, message);
+            }
+            finally
+            {
+                try
+                {
+                    _receiveCancellationTokenSource.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Dispose() has already canceled the token.
+                }
             }
         }
     }

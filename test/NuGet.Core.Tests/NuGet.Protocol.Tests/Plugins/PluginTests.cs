@@ -119,6 +119,29 @@ namespace NuGet.Protocol.Plugins.Tests
         }
 
         [Fact]
+        public void Close_CallsHandlersThatAreAddedLater()
+        {
+            using (var plugin = new Plugin(
+                filePath: Path.Combine(".", "a"),
+                connection: Mock.Of<IConnection>(),
+                process: Mock.Of<IPluginProcess>(),
+                isOwnProcess: true,
+                idleTimeout: Timeout.InfiniteTimeSpan))
+            {
+                var beforeCloseEventCount = 0;
+                var closedEventCount = 0;
+
+                plugin.Close();
+
+                plugin.BeforeClose += (sender, args) => ++beforeCloseEventCount;
+                plugin.Closed += (sender, args) => ++closedEventCount;
+
+                Assert.Equal(1, beforeCloseEventCount);
+                Assert.Equal(1, closedEventCount);
+            }
+        }
+
+        [Fact]
         public void Close_HandlesExceptionsInEventHandler()
         {
             var filePath = Path.Combine(".", "a");
