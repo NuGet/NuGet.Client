@@ -28,6 +28,10 @@ namespace NuGet.Protocol.Plugins
         {
             // The plugin processes must not outlive the build that started them; tear them down at end of restore.
             StaticState.BuildEnded += ResetSharedInstance;
+
+            // They must not outlive this process either. Code that runs outside of the restore task doesn't raise
+            // BuildEnded, for example the NuGet SDK resolver of MSBuild or the workload update check of the .NET CLI.
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => (Instance as IDisposable)?.Dispose();
         }
 
         private static Lazy<IPluginManager> _lazy = new Lazy<IPluginManager>(() => new PluginManager());
@@ -98,6 +102,10 @@ namespace NuGet.Protocol.Plugins
         {
             if (!_isDisposed)
             {
+                // Set this first, because TryCreatePluginAsync(...) uses it to tell a plugin that is ended here from one that
+                // has failed.
+                _isDisposed = true;
+
                 if (_discoverer.IsValueCreated)
                 {
                     _discoverer.Value.Dispose();
@@ -106,8 +114,6 @@ namespace NuGet.Protocol.Plugins
                 _pluginFactory.Dispose();
 
                 GC.SuppressFinalize(this);
-
-                _isDisposed = true;
             }
         }
 
@@ -280,6 +286,11 @@ namespace NuGet.Protocol.Plugins
                         pluginCreationResult = new PluginCreationResult(result.Message!);
                     }
                 }
+                catch (Exception) when (_isDisposed)
+                {
+                    // The plugin hasn't failed. It was ended because it isn't needed anymore, so there is nothing to report.
+                    throw new OperationCanceledException();
+                }
                 catch (Exception e)
                 {
                     pluginCreationResult = new PluginCreationResult(
@@ -370,7 +381,9 @@ namespace NuGet.Protocol.Plugins
                 cancellationToken);
             if (response == null)
             {
-                return Array.Empty<OperationClaim>();
+                // The connection returns no response once it is closed. That doesn't mean that the plugin has no operation
+                // claims. They would be cached, and the plugin wouldn't be used anymore.
+                throw new PluginException(Strings.Plugin_ConnectionIsClosed);
             }
 
             return response.Claims;

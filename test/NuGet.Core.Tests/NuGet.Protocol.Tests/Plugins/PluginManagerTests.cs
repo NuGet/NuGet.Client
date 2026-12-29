@@ -68,6 +68,67 @@ namespace NuGet.Protocol.Plugins.Tests
         }
 
         [Fact]
+        public async Task TryGetSourceAgnosticPluginAsync_WhenDisposedDuringPluginCreation_IsCanceled()
+        {
+            var pluginCreation = new TaskCompletionSource<IPlugin>();
+            var pluginFactory = new Mock<PluginFactory>(MockBehavior.Strict);
+
+            pluginFactory.Setup(x => x.GetOrCreateAsync(
+                    It.IsNotNull<PluginFile>(),
+                    It.IsNotNull<IEnumerable<string>>(),
+                    It.IsNotNull<IRequestHandlers>(),
+                    It.IsNotNull<ConnectionOptions>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(pluginCreation.Task);
+            // The factory ends the plugin that is still starting.
+            pluginFactory.Setup(x => x.Dispose())
+                .Callback(() => pluginCreation.TrySetException(new PluginException("b")));
+
+            using (var directory = TestDirectory.Create())
+            using (var pluginManager = new PluginManager(
+                Mock.Of<IEnvironmentVariableReader>(),
+                new Lazy<IPluginDiscoverer>(() => Mock.Of<IPluginDiscoverer>()),
+                (TimeSpan idleTimeout) => pluginFactory.Object,
+                new Lazy<string>(() => directory.Path)))
+            {
+                var discoveryResult = new PluginDiscoveryResult(
+                    new PluginFile(
+                        PluginFilePath,
+                        new Lazy<PluginFileState>(() => PluginFileState.Valid)));
+
+                Task<Tuple<bool, PluginCreationResult>> task = pluginManager.TryGetSourceAgnosticPluginAsync(
+                    discoveryResult,
+                    OperationClaim.Authentication,
+                    CancellationToken.None);
+
+                pluginManager.Dispose();
+
+                await Assert.ThrowsAsync<OperationCanceledException>(() => task);
+            }
+        }
+
+        [Fact]
+        public async Task TryGetSourceAgnosticPluginAsync_WhenConnectionIsClosed_OperationClaimsAreNotCached()
+        {
+            // A closed connection returns no response.
+            using (var test = new PluginManagerTest(PluginFilePath, PluginFileState.Valid, operationClaims: null))
+            {
+                var discoveryResult = new PluginDiscoveryResult(
+                    new PluginFile(
+                        PluginFilePath,
+                        new Lazy<PluginFileState>(() => PluginFileState.Valid)));
+
+                Tuple<bool, PluginCreationResult> result = await test.PluginManager.TryGetSourceAgnosticPluginAsync(
+                    discoveryResult,
+                    OperationClaim.Authentication,
+                    CancellationToken.None);
+
+                Assert.IsType<PluginException>(result.Item2.Exception);
+                Assert.False(File.Exists(test.PluginCacheEntry.CacheFileName));
+            }
+        }
+
+        [Fact]
         public async Task TryGetSourceAgnosticPluginAsync_WhenSuccessfullyCreated_OperationClaimsAreCached()
         {
             var operationClaims = new[] { OperationClaim.Authentication };
@@ -319,7 +380,7 @@ namespace NuGet.Protocol.Plugins.Tests
                         It.Is<MessageMethod>(m => m == MessageMethod.GetOperationClaims),
                         It.Is<GetOperationClaimsRequest>(g => g.PackageSourceRepository == null),
                         It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(new GetOperationClaimsResponse(operationClaims));
+                    .ReturnsAsync(operationClaims == null ? null : new GetOperationClaimsResponse(operationClaims));
 
                 _plugin = new Mock<IPlugin>(MockBehavior.Strict);
 

@@ -134,10 +134,18 @@ namespace NuGet.Protocol.Plugins
         /// </summary>
         public void Kill()
         {
+            // Give some time for the plugin process to shutdown cleanly, flush write buffers, etc.
+            Kill(gracePeriod: TimeSpan.FromSeconds(1));
+        }
+
+        /// <summary>
+        /// Stops the associated process if it does not exit on its own within <paramref name="gracePeriod" />.
+        /// </summary>
+        internal void Kill(TimeSpan gracePeriod)
+        {
             try
             {
-                // Give some time for the plugin process to shutdown cleanly, flush write buffers, etc.
-                if (!_process.HasExited && !_process.WaitForExit(milliseconds: 1000))
+                if (!_process.HasExited && !_process.WaitForExit((int)gracePeriod.TotalMilliseconds))
                 {
                     _process.Kill();
                 }
