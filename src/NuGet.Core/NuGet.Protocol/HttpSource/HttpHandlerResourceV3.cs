@@ -36,7 +36,7 @@ namespace NuGet.Protocol
         /// <param name="clientHandler">The primary client handler.</param>
         /// <param name="messageHandler">The primary handler pipeline.</param>
         /// <param name="createHandlerWithoutRedirects">A factory that creates a new pipeline with automatic redirects disabled.
-        /// If omitted, requests that cannot follow redirects require redirects to be disabled on the primary pipeline.</param>
+        /// Requests that cannot follow redirects use this factory when supplied; otherwise they require redirects to be disabled on the primary pipeline.</param>
         public HttpHandlerResourceV3(
             HttpClientHandler clientHandler,
             HttpMessageHandler messageHandler,

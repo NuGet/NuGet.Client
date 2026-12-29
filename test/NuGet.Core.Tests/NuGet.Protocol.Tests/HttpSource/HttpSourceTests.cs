@@ -180,15 +180,17 @@ namespace NuGet.Protocol.Tests
             Assert.Equal(HttpStatusCode.OK, status);
         }
 
-        [Fact]
-        public async Task HttpSource_ProcessResponseAsync_UsesCustomPipelineWhenRedirectsAreDisabled()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task HttpSource_ProcessResponseAsync_UsesCustomPipelineWhenRedirectsAreDisabled(bool primaryAllowsRedirects)
         {
             var primaryHandler = new TestMessageHandler(new Dictionary<string, string> { [FakeSource] = "" }, "")
             {
-                AllowAutoRedirect = true,
+                AllowAutoRedirect = primaryAllowsRedirects,
             };
             var handlerResource = new HttpHandlerResourceV3(primaryHandler, primaryHandler,
-                () => new TestMessageHandler(new Dictionary<string, string> { [FakeSource] = "{}" }, ""));
+                () => new TestMessageHandler(new Dictionary<string, string> { [FakeSource] = "{}" }, "") { AllowAutoRedirect = false });
             using var httpSource = new HttpSource(new PackageSource(FakeSource),
                 () => Task.FromResult<HttpHandlerResource>(handlerResource), NullThrottle.Instance);
 

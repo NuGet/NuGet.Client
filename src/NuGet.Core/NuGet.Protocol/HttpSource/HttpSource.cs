@@ -399,8 +399,8 @@ namespace NuGet.Protocol
 
                 return _httpClientWithoutRedirects ??= _httpHandler switch
                 {
-                    { ClientHandler.AllowAutoRedirect: false } => _httpClient,
                     HttpHandlerResourceV3 { CreateHandlerWithoutRedirects: { } createHandler } => CreateHttpClient(createHandler()),
+                    { ClientHandler.AllowAutoRedirect: false } => _httpClient,
                     _ => throw new FatalProtocolException(Strings.Http_RedirectControlUnavailable),
                 };
             }
