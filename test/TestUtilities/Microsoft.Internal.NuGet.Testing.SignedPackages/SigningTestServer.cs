@@ -139,9 +139,9 @@ namespace Microsoft.Internal.NuGet.Testing.SignedPackages
                 return ListenerHost.Start(httpListener, url, isShared: true, CancellationToken.None);
             }
 
-            Console.WriteLine($"{nameof(SigningTestServer)} could not listen on port 8080 or 80, so macOS will not fetch certificates or OCSP responses from it. {lastException}");
-
-            return null;
+            throw new InvalidOperationException(
+                "SigningTestServer requires localhost port 8080 or 80 for macOS certificate retrieval.",
+                lastException);
         }
 
         private static string GetBaseAbsolutePath(Uri url)
