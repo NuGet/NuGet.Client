@@ -28,9 +28,9 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
         {
             DefaultCredentialServiceUtility.SetupDefaultCredentialService(
                 args.Logger,
-                !args.Interactive);
+                !args.StageOptions.Interactive);
 
-            ISettings settings = XPlatUtility.ProcessConfigFile(args.ConfigFile);
+            ISettings settings = XPlatUtility.ProcessConfigFile(args.StageOptions.ConfigFile);
             var packageSourceProvider = new PackageSourceProvider(settings);
             var sourceRepositoryProvider = new CachingSourceProvider(packageSourceProvider);
 
@@ -58,17 +58,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
                 Description = Strings.StagePushCommand_PackagePathArgument_Description,
             };
 
-            var sourceOption = new Option<string>("--source", "-s")
-            {
-                Arity = ArgumentArity.ExactlyOne,
-                Description = Strings.Source_Description,
-            };
-
-            var apiKeyOption = new Option<string>("--api-key", "-k")
-            {
-                Arity = ArgumentArity.ExactlyOne,
-                Description = Strings.ApiKey_Description,
-            };
+            var commonOptions = new StageCommandOptions(Strings.Source_Description);
 
             var groupOption = new Option<string>("--group")
             {
@@ -82,18 +72,12 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
                 Description = Strings.StagePushCommand_NoSymbolsOption_Description,
             };
 
-            var configFileOption = new Option<string>("--configfile")
-            {
-                Arity = ArgumentArity.ExactlyOne,
-                Description = Strings.Option_ConfigFile,
-            };
-
             pushCommand.Arguments.Add(packagePathArgument);
-            pushCommand.Options.Add(sourceOption);
-            pushCommand.Options.Add(apiKeyOption);
+            pushCommand.Options.Add(commonOptions.SourceOption);
+            pushCommand.Options.Add(commonOptions.ApiKeyOption);
             pushCommand.Options.Add(groupOption);
             pushCommand.Options.Add(noSymbolsOption);
-            pushCommand.Options.Add(configFileOption);
+            pushCommand.Options.Add(commonOptions.ConfigFileOption);
             pushCommand.Options.Add(interactiveOption);
 
             pushCommand.SetAction(async (parseResult, cancellationToken) =>
@@ -105,12 +89,11 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
                     var args = new StagePushCommandArgs
                     {
                         PackagePath = parseResult.GetValue(packagePathArgument)!,
-                        Source = parseResult.GetValue(sourceOption),
-                        ApiKey = parseResult.GetValue(apiKeyOption),
+                        StageOptions = commonOptions.Bind(
+                            parseResult,
+                            parseResult.GetValue(interactiveOption)),
                         GroupId = parseResult.GetValue(groupOption),
                         NoSymbols = parseResult.GetValue(noSymbolsOption),
-                        ConfigFile = parseResult.GetValue(configFileOption),
-                        Interactive = parseResult.GetValue(interactiveOption),
                         Logger = logger,
                         CancellationToken = cancellationToken,
                     };

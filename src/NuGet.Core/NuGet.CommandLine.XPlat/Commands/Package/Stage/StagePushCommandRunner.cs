@@ -50,7 +50,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             string packagePath = ValidatePackagePath(args.PackagePath);
             ValidateGroupId(args.GroupId);
 
-            PackageSource packageSource = ResolvePackageSource(packageSourceProvider, args.Source);
+            PackageSource packageSource = ResolvePackageSource(packageSourceProvider, args.StageOptions.Source);
 
             if (packageSource.IsHttp && !packageSource.IsHttps)
             {
@@ -76,7 +76,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
                     packageSource.Source));
             }
 
-            string? apiKey = args.ApiKey;
+            string? apiKey = args.StageOptions.ApiKey;
             apiKey ??= environmentVariableReader.GetEnvironmentVariable(ApiKeyEnvironmentVariableName);
             apiKey ??= SettingsUtility.GetApiKey(settings, stagingResource.SourceUri.AbsoluteUri, packageSource.Source);
 

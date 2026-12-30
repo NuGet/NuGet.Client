@@ -1314,9 +1314,139 @@ La recherche est une comparaison de chaînes qui ne respecte pas la casse à l�
         <target state="translated">La commande appropriée est '{0}'.</target>
         <note />
       </trans-unit>
+      <trans-unit id="StageArtifactCommand_IdentityArgument">
+        <source>The package ID and exact version, separated by '@'.</source>
+        <target state="new">The package ID and exact version, separated by '@'.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageArtifactCommand_InvalidIdentity">
+        <source>Specify a valid package ID and exact version in the form PACKAGE_ID@VERSION.</source>
+        <target state="new">Specify a valid package ID and exact version in the form PACKAGE_ID@VERSION.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageArtifactCommand_NotFound">
+        <source>No staged package or symbols found for '{0}@{1}'.</source>
+        <target state="new">No staged package or symbols found for '{0}@{1}'.</target>
+        <note>0 - package ID; 1 - package version</note>
+      </trans-unit>
+      <trans-unit id="StageArtifactCommand_PackageNotFound">
+        <source>No staged package found for '{0}@{1}'.</source>
+        <target state="new">No staged package found for '{0}@{1}'.</target>
+        <note>0 - package ID; 1 - package version</note>
+      </trans-unit>
+      <trans-unit id="StageArtifactCommand_SymbolsNotFound">
+        <source>No staged symbols found for '{0}@{1}'.</source>
+        <target state="new">No staged symbols found for '{0}@{1}'.</target>
+        <note>0 - package ID; 1 - package version</note>
+      </trans-unit>
+      <trans-unit id="StageArtifactCommand_View">
+        <source>Shows the status of a staged package and its symbols.</source>
+        <target state="new">Shows the status of a staged package and its symbols.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="StageCommand_Description">
         <source>Manages packages in a staging environment.</source>
         <target state="translated">Permet de gérer les packages dans un environnement intermédiaire.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageCommand_HttpStatus">
+        <source>The staging service returned HTTP {0}.</source>
+        <target state="new">The staging service returned HTTP {0}.</target>
+        <note>0 - HTTP status code</note>
+      </trans-unit>
+      <trans-unit id="StageCommand_InvalidSource">
+        <source>The staging source must be an HTTPS V3 service index.</source>
+        <target state="new">The staging source must be an HTTPS V3 service index.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageCommand_RequestFailed">
+        <source>The HTTP request to the staging service failed.</source>
+        <target state="new">The HTTP request to the staging service failed.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageCommand_RequiresHttps">
+        <source>The '{0}' command requires an HTTPS package source. The specified source is '{1}'.</source>
+        <target state="new">The '{0}' command requires an HTTPS package source. The specified source is '{1}'.</target>
+        <note>0 - command name; 1 - source URL</note>
+      </trans-unit>
+      <trans-unit id="StageCommand_ServiceIndexUnavailable">
+        <source>Unable to load the V3 service index for staging source '{0}'.</source>
+        <target state="new">Unable to load the V3 service index for staging source '{0}'.</target>
+        <note>0 - source URL</note>
+      </trans-unit>
+      <trans-unit id="StageCommand_SourceOption">
+        <source>Configured package source name or HTTPS V3 service index URL. Defaults to DefaultPushSource in NuGet.Config.</source>
+        <target state="new">Configured package source name or HTTPS V3 service index URL. Defaults to DefaultPushSource in NuGet.Config.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageOutput_Artifact">
+        <source>{0}@{1} ({2})</source>
+        <target state="new">{0}@{1} ({2})</target>
+        <note>0 - package ID; 1 - package version; 2 - artifact kind</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_Blocker">
+        <source>  Blocker {0}: {1}</source>
+        <target state="new">  Blocker {0}: {1}</target>
+        <note>0 - promotion blocker code; 1 - promotion blocker message</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_CanPromote">
+        <source>  Can promote: {0}</source>
+        <target state="new">  Can promote: {0}</target>
+        <note>0 - localized Yes or No</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_Expires">
+        <source>  Expires: {0}</source>
+        <target state="new">  Expires: {0}</target>
+        <note>0 - expiration date and time</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_GroupId">
+        <source>  Group: {0}</source>
+        <target state="new">  Group: {0}</target>
+        <note>0 - group ID</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_GroupNameAndId">
+        <source>  Group: {0} ({1})</source>
+        <target state="new">  Group: {0} ({1})</target>
+        <note>0 - group name; 1 - group ID</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_Listed">
+        <source>  Listed: {0}</source>
+        <target state="new">  Listed: {0}</target>
+        <note>0 - localized Yes or No</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_ManagementUrl">
+        <source>  Management URL: {0}</source>
+        <target state="new">  Management URL: {0}</target>
+        <note>0 - management URL on the server</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_No">
+        <source>No</source>
+        <target state="new">No</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageOutput_Owner">
+        <source>  Owner: {0}</source>
+        <target state="new">  Owner: {0}</target>
+        <note>0 - staging owner</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_Status">
+        <source>  Status: {0}</source>
+        <target state="new">  Status: {0}</target>
+        <note>0 - staging status</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_Ungrouped">
+        <source>  Group: None</source>
+        <target state="new">  Group: None</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageOutput_Uploaded">
+        <source>  Uploaded: {0}</source>
+        <target state="new">  Uploaded: {0}</target>
+        <note>0 - upload date and time</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_Yes">
+        <source>Yes</source>
+        <target state="new">Yes</target>
         <note />
       </trans-unit>
       <trans-unit id="StagePushCommand_Description">

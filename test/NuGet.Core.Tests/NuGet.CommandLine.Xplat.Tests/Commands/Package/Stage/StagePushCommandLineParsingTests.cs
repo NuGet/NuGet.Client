@@ -122,12 +122,12 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             {
                 actionInvoked = true;
                 args.PackagePath.Should().Be(expected.PackagePath);
-                args.Source.Should().Be(expected.Source);
-                args.ApiKey.Should().Be(expected.ApiKey);
+                args.StageOptions.Source.Should().Be(expected.Source);
+                args.StageOptions.ApiKey.Should().Be(expected.ApiKey);
                 args.GroupId.Should().Be(expected.GroupId);
                 args.NoSymbols.Should().Be(expected.NoSymbols);
-                args.ConfigFile.Should().Be(expected.ConfigFile);
-                args.Interactive.Should().Be(expected.Interactive);
+                args.StageOptions.ConfigFile.Should().Be(expected.ConfigFile);
+                args.StageOptions.Interactive.Should().Be(expected.Interactive);
                 return Task.FromResult(0);
             });
 
