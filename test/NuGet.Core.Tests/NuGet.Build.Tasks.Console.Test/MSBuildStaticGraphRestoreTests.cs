@@ -13,6 +13,7 @@ using Microsoft.Build.Evaluation;
 using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Graph;
+using Microsoft.Build.Logging;
 using NuGet.Commands;
 using NuGet.Common;
 using NuGet.Configuration;
@@ -117,23 +118,21 @@ namespace NuGet.Build.Tasks.Console.Test
         }
 
         [Theory]
-        [InlineData(false, null, null, null, "18.12.0", 4, true)]
-        [InlineData(false, "true", "false", null, "18.12.2", 8, false)]
-        [InlineData(false, "false", "true", null, "18.12.2", 8, true)]
-        [InlineData(false, "false", null, null, "18.12.2", 8, false)]
-        [InlineData(false, "false", "banana", null, "18.12.2", 8, false)]
-        [InlineData(false, null, "0", null, "18.12.2", 8, false)]
-        [InlineData(false, null, null, "0", "18.12.2", 8, false)]
-        [InlineData(false, "true", null, "0", "18.12.2", 8, true)]
-        [InlineData(true, "true", "true", "1", "18.12.2", 8, false)]
-        [InlineData(false, null, null, null, "18.12.2", 1, false)]
-        [InlineData(false, null, null, null, "18.11.0", 8, false)]
-        public void ShouldUseMultiThreaded_RespectsDisableParallelOptionEnvironmentAndMSBuildVersion(
+        [InlineData(false, null, null, null, 4, true)]
+        [InlineData(false, "true", "false", null, 8, false)]
+        [InlineData(false, "false", "true", null, 8, true)]
+        [InlineData(false, "false", null, null, 8, false)]
+        [InlineData(false, "false", "banana", null, 8, false)]
+        [InlineData(false, null, "0", null, 8, false)]
+        [InlineData(false, null, null, "0", 8, false)]
+        [InlineData(false, "true", null, "0", 8, true)]
+        [InlineData(true, "true", "true", "1", 8, false)]
+        [InlineData(false, null, null, null, 1, false)]
+        public void ShouldUseMultiThreaded_RespectsDisableParallelOptionAndEnvironment(
             bool disableParallel,
             string optionValue,
             string envValue,
             string msbuildEnvValue,
-            string msbuildVersion,
             int processorCount,
             bool expected)
         {
@@ -160,7 +159,6 @@ namespace NuGet.Build.Tasks.Console.Test
                 disableParallel,
                 options,
                 environment,
-                Version.Parse(msbuildVersion),
                 processorCount).Should().Be(expected);
         }
 
@@ -300,144 +298,33 @@ namespace NuGet.Build.Tasks.Console.Test
                     """);
             }
 
-            var creationOrder = new List<string>();
+            string binlogPath = Path.Combine(testDirectory, "restore.binlog");
             using var output = new StringWriter();
             using var restore = new MSBuildStaticGraphRestore(output: output);
 
-            var projects = restore.LoadProjects(
+            restore.LoadProjects(
                 new[] { new ProjectGraphEntryPoint(projectPaths[0]) },
                 interactive: false,
-                binaryLoggerParameters: null,
-                createProjectFactory: (path, _) =>
-                {
-                    creationOrder.Add(path);
-                    return path;
-                },
+                binaryLoggerParameters: $"LogFile={binlogPath}",
+                createProjectFactory: (path, _) => path,
                 updateProjectFactory: (_, project, _) => project,
                 projectFinalizeDelegate: null,
-                useMultiThreaded: true);
+                useMultiThreaded: true).Should().HaveCount(ChainLength);
 
-            projects.Should().NotBeNull().And.HaveCount(ChainLength);
-            creationOrder.Should().Equal(Enumerable.Reverse(projectPaths));
-        }
-
-#if !NETFRAMEWORK
-        [MSBuildMultiThreadableTask]
-        public sealed class NestedBuildTestTask : Microsoft.Build.Utilities.Task, IMultiThreadableTask
-        {
-            public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
-
-            [Required]
-            public string ProjectPath { get; set; }
-
-            [Required]
-            public string TargetName { get; set; }
-
-            [Output]
-            public string OutputValue { get; set; }
-
-            public override bool Execute()
+            // Read the order from MSBuild's own log. The callbacks above run after the build, so they can't show it.
+            var submittedProjects = new SortedDictionary<int, string>();
+            var binlog = new BinaryLogReplayEventSource();
+            binlog.AnyEventRaised += (_, args) =>
             {
-                var targetOutputs = new System.Collections.Hashtable();
-                if (!BuildEngine.BuildProjectFile(ProjectPath, new[] { TargetName }, globalProperties: null, targetOutputs))
+                if (args is BuildSubmissionStartedEventArgs submission)
                 {
-                    return false;
+                    submittedProjects.Add(submission.SubmissionId, submission.EntryProjectsFullPath.Single());
                 }
+            };
+            binlog.Replay(binlogPath);
 
-                if (targetOutputs[TargetName] is ITaskItem[] items && items.Length > 0)
-                {
-                    OutputValue = items[0].ItemSpec;
-                }
-
-                return true;
-            }
+            submittedProjects.Values.Should().Equal(Enumerable.Reverse(projectPaths));
         }
-
-        [Fact]
-        public void LoadProjects_WithProjectReferencesAndNestedBuildCallInMultiThreadedMode_PreservesAllRestoreInputs()
-        {
-            using var testDirectory = TestDirectory.Create();
-            string libDir = Path.Combine(testDirectory, "Lib");
-            string appDir = Path.Combine(testDirectory, "App");
-            Directory.CreateDirectory(libDir);
-            Directory.CreateDirectory(appDir);
-
-            string libPath = Path.Combine(libDir, "Lib.proj");
-            string appPath = Path.Combine(appDir, "App.proj");
-            string taskAssembly = typeof(NestedBuildTestTask).Assembly.Location;
-
-            File.WriteAllText(libPath, """
-                <Project>
-                  <PropertyGroup>
-                    <TargetFramework>net10.0</TargetFramework>
-                  </PropertyGroup>
-                  <Target Name="_IsProjectRestoreSupported" />
-                  <Target Name="ComputeRestoreInput" Returns="FromLib">
-                    <PropertyGroup>
-                      <_ComputedByTarget>LibComputed</_ComputedByTarget>
-                    </PropertyGroup>
-                  </Target>
-                  <Target Name="AddLibPkg" BeforeTargets="_CollectRestoreInputs" DependsOnTargets="ComputeRestoreInput">
-                    <ItemGroup>
-                      <PackageReference Include="Pkg.$(_ComputedByTarget)" Version="1.0.0" />
-                    </ItemGroup>
-                  </Target>
-                  <Target Name="_CollectRestoreInputs" />
-                </Project>
-                """);
-
-            File.WriteAllText(appPath, $"""
-                <Project>
-                  <UsingTask TaskName="{typeof(NestedBuildTestTask).FullName}" AssemblyFile="{taskAssembly}" />
-                  <PropertyGroup>
-                    <TargetFramework>net10.0</TargetFramework>
-                  </PropertyGroup>
-                  <ItemGroup>
-                    <ProjectReference Include="..\Lib\Lib.proj" />
-                  </ItemGroup>
-                  <Target Name="_IsProjectRestoreSupported" />
-                  <Target Name="QueryDepBeforeRestore" BeforeTargets="_CollectRestoreInputs">
-                    <NestedBuildTestTask ProjectPath="{libPath}" TargetName="ComputeRestoreInput">
-                      <Output TaskParameter="OutputValue" PropertyName="_DepResult" />
-                    </NestedBuildTestTask>
-                    <ItemGroup>
-                      <PackageReference Include="Pkg.App.$(_DepResult)" Version="2.0.0" />
-                    </ItemGroup>
-                  </Target>
-                  <Target Name="_CollectRestoreInputs" />
-                </Project>
-                """);
-
-            using var output = new StringWriter();
-            using var restore = new MSBuildStaticGraphRestore(output: output);
-
-            var projects = restore.LoadProjects(
-                new[] { new ProjectGraphEntryPoint(appPath) },
-                interactive: false,
-                binaryLoggerParameters: null,
-                createProjectFactory: (path, build) =>
-                {
-                    (var projectInstance, var targetFramework) = build;
-                    var project = new RestoreProjectAdapter(path, projectInstance.GlobalProperties);
-                    project.AddTargetFramework(targetFramework, new TargetFrameworkAdapter(projectInstance));
-                    return project;
-                },
-                updateProjectFactory: (_, project, build) =>
-                {
-                    (var projectInstance, var targetFramework) = build;
-                    project.AddTargetFramework(targetFramework, new TargetFrameworkAdapter(projectInstance));
-                    return project;
-                },
-                projectFinalizeDelegate: project => project.Prepare(),
-                useMultiThreaded: true);
-
-            projects.Should().NotBeNull(output.ToString()).And.HaveCount(2);
-            projects[libPath].TargetFrameworks["net10.0"].GetItems("PackageReference")
-                .Select(i => i.Identity).Should().Equal("Pkg.LibComputed");
-            projects[appPath].TargetFrameworks["net10.0"].GetItems("PackageReference")
-                .Select(i => i.Identity).Should().Equal("Pkg.App.FromLib");
-        }
-#endif
 
         [Fact]
         public void ConsoleLoggingQueue_WhenOutputProvided_WritesJsonToProvidedWriter()

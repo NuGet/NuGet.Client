@@ -58,9 +58,13 @@ namespace NuGet.Build.Tasks.Console
 
 #if NET
         /// <summary>
-        /// Gets or sets the full path to the <c>dotnet</c> host executable so MSBuild TaskHost apphost bootstrapping succeeds
-        /// even when <c>NuGet.Build.Tasks.Console</c> is invoked outside the <c>dotnet</c> CLI.
+        /// Gets or sets the full path to the <c>dotnet</c> executable.
         /// </summary>
+        /// <remarks>
+        /// In multithreaded mode, MSBuild runs tasks that aren't marked as multithreadable in a separate TaskHost process, even
+        /// though the build itself runs in this process. MSBuild uses DOTNET_HOST_PATH to find the .NET runtime for that process
+        /// and fails the task when it isn't set. The dotnet CLI sets it, but it's missing when MSBuild.dll is run directly.
+        /// </remarks>
         public static string DotnetHostPath
         {
             get => Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");

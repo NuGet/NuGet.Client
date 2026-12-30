@@ -57,10 +57,6 @@ namespace NuGet.Build.Tasks.Console
         /// </summary>
         internal const string MSBuildEnableMultiThreadedEnvironmentVariable = "MSBUILDENABLEMULTITHREADED";
 
-        // MSBuild 18.12 is the first release with full multithreaded TaskHost callback support,
-        // sidecar lifetime management, and strict-mode stability alongside migrated SDK/NuGet tasks.
-        private static readonly Version MinimumMultiThreadedMSBuildVersion = new Version(18, 12);
-
         private static readonly Lazy<IMachineWideSettings> MachineWideSettingsLazy = new Lazy<IMachineWideSettings>(() => new XPlatMachineWideSetting());
 
         /// <summary>
@@ -1267,7 +1263,6 @@ namespace NuGet.Build.Tasks.Console
             bool disableParallel,
             IReadOnlyDictionary<string, string> options,
             IEnvironmentVariableReader environment,
-            Version msbuildVersion = null,
             int? processorCount = null)
         {
             if (disableParallel || (processorCount ?? Environment.ProcessorCount) <= 1)
@@ -1297,8 +1292,7 @@ namespace NuGet.Build.Tasks.Console
                 return false;
             }
 
-            Version version = msbuildVersion ?? ProjectCollection.Version;
-            return version != null && version >= MinimumMultiThreadedMSBuildVersion;
+            return true;
 
             static bool TryParseBooleanFlag(string value, out bool result)
             {
@@ -1346,19 +1340,13 @@ namespace NuGet.Build.Tasks.Console
 
             if (useMultiThreaded && projectCount > 1)
             {
-                ConfigureMultiThreadedBuildParameters(buildParameters, Math.Min(Environment.ProcessorCount, projectCount));
+                buildParameters.MultiThreaded = true;
+                buildParameters.MaxNodeCount = Math.Min(Environment.ProcessorCount, projectCount);
+                buildParameters.EnableNodeReuse = false;
+                buildParameters.ShutdownInProcNodeOnBuildFinish = true;
             }
 
             return buildParameters;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ConfigureMultiThreadedBuildParameters(BuildParameters buildParameters, int maxNodeCount)
-        {
-            buildParameters.MultiThreaded = true;
-            buildParameters.MaxNodeCount = maxNodeCount;
-            buildParameters.EnableNodeReuse = false;
-            buildParameters.ShutdownInProcNodeOnBuildFinish = true;
         }
 
         /// <summary>
