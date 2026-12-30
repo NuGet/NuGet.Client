@@ -80,9 +80,12 @@ namespace NuGet.XPlat.FuncTest
             var args = new StagePushCommandArgs
             {
                 PackagePath = packagePath,
-                Source = "staging",
-                ApiKey = explicitApiKey,
-                ConfigFile = pathContext.NuGetConfig,
+                StageOptions = new StageCommonArgs
+                {
+                    Source = "staging",
+                    ApiKey = explicitApiKey,
+                    ConfigFile = pathContext.NuGetConfig,
+                },
                 Logger = new TestCommandOutputLogger(_testOutputHelper),
                 CancellationToken = CancellationToken.None,
             };
@@ -523,7 +526,7 @@ namespace NuGet.XPlat.FuncTest
                 () => log,
                 stageArgs =>
                 {
-                    ISettings settings = XPlatUtility.ProcessConfigFile(stageArgs.ConfigFile);
+                    ISettings settings = XPlatUtility.ProcessConfigFile(stageArgs.StageOptions.ConfigFile);
                     var packageSourceProvider = new PackageSourceProvider(settings);
                     var sourceRepositoryProvider = new CachingSourceProvider(packageSourceProvider);
 

@@ -165,6 +165,101 @@
   <data name="StageCommand_Description" xml:space="preserve">
     <value>Manages packages in a staging environment.</value>
   </data>
+  <data name="StageCommand_SourceOption" xml:space="preserve">
+    <value>Configured package source name or HTTPS V3 service index URL. Defaults to DefaultPushSource in NuGet.Config.</value>
+  </data>
+  <data name="StageCommand_InvalidSource" xml:space="preserve">
+    <value>The staging source must be an HTTPS V3 service index.</value>
+  </data>
+  <data name="StageCommand_RequiresHttps" xml:space="preserve">
+    <value>The '{0}' command requires an HTTPS package source. The specified source is '{1}'.</value>
+    <comment>0 - command name; 1 - source URL</comment>
+  </data>
+  <data name="StageCommand_RequestFailed" xml:space="preserve">
+    <value>The HTTP request to the staging service failed.</value>
+  </data>
+  <data name="StageCommand_HttpStatus" xml:space="preserve">
+    <value>The staging service returned HTTP {0}.</value>
+    <comment>0 - HTTP status code</comment>
+  </data>
+  <data name="StageCommand_ServiceIndexUnavailable" xml:space="preserve">
+    <value>Unable to load the V3 service index for staging source '{0}'.</value>
+    <comment>0 - source URL</comment>
+  </data>
+  <data name="StageArtifactCommand_View" xml:space="preserve">
+    <value>Shows the status of a staged package and its symbols.</value>
+  </data>
+  <data name="StageArtifactCommand_IdentityArgument" xml:space="preserve">
+    <value>The package ID and exact version, separated by '@'.</value>
+  </data>
+  <data name="StageArtifactCommand_InvalidIdentity" xml:space="preserve">
+    <value>Specify a valid package ID and exact version in the form PACKAGE_ID@VERSION.</value>
+  </data>
+  <data name="StageArtifactCommand_NotFound" xml:space="preserve">
+    <value>No staged package or symbols found for '{0}@{1}'.</value>
+    <comment>0 - package ID; 1 - package version</comment>
+  </data>
+  <data name="StageArtifactCommand_PackageNotFound" xml:space="preserve">
+    <value>No staged package found for '{0}@{1}'.</value>
+    <comment>0 - package ID; 1 - package version</comment>
+  </data>
+  <data name="StageArtifactCommand_SymbolsNotFound" xml:space="preserve">
+    <value>No staged symbols found for '{0}@{1}'.</value>
+    <comment>0 - package ID; 1 - package version</comment>
+  </data>
+  <data name="StageOutput_Artifact" xml:space="preserve">
+    <value>{0}@{1} ({2})</value>
+    <comment>0 - package ID; 1 - package version; 2 - artifact kind</comment>
+  </data>
+  <data name="StageOutput_Status" xml:space="preserve">
+    <value>  Status: {0}</value>
+    <comment>0 - staging status</comment>
+  </data>
+  <data name="StageOutput_Ungrouped" xml:space="preserve">
+    <value>  Group: None</value>
+  </data>
+  <data name="StageOutput_GroupId" xml:space="preserve">
+    <value>  Group: {0}</value>
+    <comment>0 - group ID</comment>
+  </data>
+  <data name="StageOutput_GroupNameAndId" xml:space="preserve">
+    <value>  Group: {0} ({1})</value>
+    <comment>0 - group name; 1 - group ID</comment>
+  </data>
+  <data name="StageOutput_CanPromote" xml:space="preserve">
+    <value>  Can promote: {0}</value>
+    <comment>0 - localized Yes or No</comment>
+  </data>
+  <data name="StageOutput_Owner" xml:space="preserve">
+    <value>  Owner: {0}</value>
+    <comment>0 - staging owner</comment>
+  </data>
+  <data name="StageOutput_Uploaded" xml:space="preserve">
+    <value>  Uploaded: {0}</value>
+    <comment>0 - upload date and time</comment>
+  </data>
+  <data name="StageOutput_Expires" xml:space="preserve">
+    <value>  Expires: {0}</value>
+    <comment>0 - expiration date and time</comment>
+  </data>
+  <data name="StageOutput_Listed" xml:space="preserve">
+    <value>  Listed: {0}</value>
+    <comment>0 - localized Yes or No</comment>
+  </data>
+  <data name="StageOutput_Blocker" xml:space="preserve">
+    <value>  Blocker {0}: {1}</value>
+    <comment>0 - promotion blocker code; 1 - promotion blocker message</comment>
+  </data>
+  <data name="StageOutput_ManagementUrl" xml:space="preserve">
+    <value>  Management URL: {0}</value>
+    <comment>0 - management URL on the server</comment>
+  </data>
+  <data name="StageOutput_Yes" xml:space="preserve">
+    <value>Yes</value>
+  </data>
+  <data name="StageOutput_No" xml:space="preserve">
+    <value>No</value>
+  </data>
   <data name="StagePushCommand_Description" xml:space="preserve">
     <value>Stages a package on the server without publishing it.</value>
   </data>

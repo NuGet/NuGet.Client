@@ -2314,7 +2314,7 @@ namespace NuGet.CommandLine.XPlat {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to The group ID must be 1-64 characters, use only A-Z, a-z, 0-9, '.', '_', or '-', and start and end with a letter or digit..
+        ///   Looks up a localized string similar to The group ID must be 1-64 characters, use only A-Z, a-z, 0-9, &apos;.&apos;, &apos;_&apos;, or &apos;-&apos;, and start and end with a letter or digit..
         /// </summary>
         internal static string StagePushCommand_Error_InvalidGroup {
             get {
@@ -2332,7 +2332,7 @@ namespace NuGet.CommandLine.XPlat {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to The package file '{0}' does not exist..
+        ///   Looks up a localized string similar to The package file &apos;{0}&apos; does not exist..
         /// </summary>
         internal static string StagePushCommand_Error_PackageNotFound {
             get {
@@ -2350,7 +2350,7 @@ namespace NuGet.CommandLine.XPlat {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to The source '{0}' does not advertise a supported package staging resource..
+        ///   Looks up a localized string similar to The source &apos;{0}&apos; does not advertise a supported package staging resource..
         /// </summary>
         internal static string StagePushCommand_Error_ResourceNotFound {
             get {
@@ -2359,7 +2359,7 @@ namespace NuGet.CommandLine.XPlat {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to The file '{0}' is not a supported package. Specify a .nupkg, .snupkg, or .symbols.nupkg file..
+        ///   Looks up a localized string similar to The file &apos;{0}&apos; is not a supported package. Specify a .nupkg, .snupkg, or .symbols.nupkg file..
         /// </summary>
         internal static string StagePushCommand_Error_UnsupportedPackage {
             get {
@@ -2395,7 +2395,7 @@ namespace NuGet.CommandLine.XPlat {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Staged package '{0}'..
+        ///   Looks up a localized string similar to Staged package &apos;{0}&apos;..
         /// </summary>
         internal static string StagePushCommand_PackageStaged {
             get {
@@ -2404,7 +2404,7 @@ namespace NuGet.CommandLine.XPlat {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Failed to stage symbols package '{0}': {1}.
+        ///   Looks up a localized string similar to Failed to stage symbols package &apos;{0}&apos;: {1}.
         /// </summary>
         internal static string StagePushCommand_SymbolsFailed {
             get {
@@ -2413,7 +2413,7 @@ namespace NuGet.CommandLine.XPlat {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Staged symbols package '{0}'..
+        ///   Looks up a localized string similar to Staged symbols package &apos;{0}&apos;..
         /// </summary>
         internal static string StagePushCommand_SymbolsStaged {
             get {
@@ -2987,5 +2987,243 @@ namespace NuGet.CommandLine.XPlat {
                 return ResourceManager.GetString("WhyCommand_Warning_AssetsFileDoesNotContainSpecifiedTarget", resourceCulture);
             }
         }
+        /// <summary>
+        ///   Looks up a localized string similar to Configured package source name or HTTPS V3 service index URL. Defaults to DefaultPushSource in NuGet.Config..
+        /// </summary>
+        internal static string StageCommand_SourceOption {
+            get {
+                return ResourceManager.GetString("StageCommand_SourceOption", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The staging source must be an HTTPS V3 service index..
+        /// </summary>
+        internal static string StageCommand_InvalidSource {
+            get {
+                return ResourceManager.GetString("StageCommand_InvalidSource", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The &apos;{0}&apos; command requires an HTTPS package source. The specified source is &apos;{1}&apos;..
+        /// </summary>
+        internal static string StageCommand_RequiresHttps {
+            get {
+                return ResourceManager.GetString("StageCommand_RequiresHttps", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The HTTP request to the staging service failed..
+        /// </summary>
+        internal static string StageCommand_RequestFailed {
+            get {
+                return ResourceManager.GetString("StageCommand_RequestFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The staging service returned HTTP {0}..
+        /// </summary>
+        internal static string StageCommand_HttpStatus {
+            get {
+                return ResourceManager.GetString("StageCommand_HttpStatus", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Unable to load the V3 service index for staging source &apos;{0}&apos;..
+        /// </summary>
+        internal static string StageCommand_ServiceIndexUnavailable {
+            get {
+                return ResourceManager.GetString("StageCommand_ServiceIndexUnavailable", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Shows the status of a staged package and its symbols..
+        /// </summary>
+        internal static string StageArtifactCommand_View {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_View", resourceCulture);
+            }
+        }
+
+
+
+        /// <summary>
+        ///   Looks up a localized string similar to The package ID and exact version, separated by &apos;@&apos;..
+        /// </summary>
+        internal static string StageArtifactCommand_IdentityArgument {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_IdentityArgument", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Specify a valid package ID and exact version in the form PACKAGE_ID@VERSION..
+        /// </summary>
+        internal static string StageArtifactCommand_InvalidIdentity {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_InvalidIdentity", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No staged package or symbols found for &apos;{0}@{1}&apos;..
+        /// </summary>
+        internal static string StageArtifactCommand_NotFound {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_NotFound", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No staged package found for &apos;{0}@{1}&apos;..
+        /// </summary>
+        internal static string StageArtifactCommand_PackageNotFound {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_PackageNotFound", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No staged symbols found for &apos;{0}@{1}&apos;..
+        /// </summary>
+        internal static string StageArtifactCommand_SymbolsNotFound {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_SymbolsNotFound", resourceCulture);
+            }
+        }
+
+
+
+        /// <summary>
+        ///   Looks up a localized string similar to {0}@{1} ({2}).
+        /// </summary>
+        internal static string StageOutput_Artifact {
+            get {
+                return ResourceManager.GetString("StageOutput_Artifact", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Status: {0}.
+        /// </summary>
+        internal static string StageOutput_Status {
+            get {
+                return ResourceManager.GetString("StageOutput_Status", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Group: None.
+        /// </summary>
+        internal static string StageOutput_Ungrouped {
+            get {
+                return ResourceManager.GetString("StageOutput_Ungrouped", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Group: {0}.
+        /// </summary>
+        internal static string StageOutput_GroupId {
+            get {
+                return ResourceManager.GetString("StageOutput_GroupId", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Group: {0} ({1}).
+        /// </summary>
+        internal static string StageOutput_GroupNameAndId {
+            get {
+                return ResourceManager.GetString("StageOutput_GroupNameAndId", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Can promote: {0}.
+        /// </summary>
+        internal static string StageOutput_CanPromote {
+            get {
+                return ResourceManager.GetString("StageOutput_CanPromote", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Owner: {0}.
+        /// </summary>
+        internal static string StageOutput_Owner {
+            get {
+                return ResourceManager.GetString("StageOutput_Owner", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Uploaded: {0}.
+        /// </summary>
+        internal static string StageOutput_Uploaded {
+            get {
+                return ResourceManager.GetString("StageOutput_Uploaded", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Expires: {0}.
+        /// </summary>
+        internal static string StageOutput_Expires {
+            get {
+                return ResourceManager.GetString("StageOutput_Expires", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Listed: {0}.
+        /// </summary>
+        internal static string StageOutput_Listed {
+            get {
+                return ResourceManager.GetString("StageOutput_Listed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Blocker {0}: {1}.
+        /// </summary>
+        internal static string StageOutput_Blocker {
+            get {
+                return ResourceManager.GetString("StageOutput_Blocker", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Management URL: {0}.
+        /// </summary>
+        internal static string StageOutput_ManagementUrl {
+            get {
+                return ResourceManager.GetString("StageOutput_ManagementUrl", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Yes.
+        /// </summary>
+        internal static string StageOutput_Yes {
+            get {
+                return ResourceManager.GetString("StageOutput_Yes", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No.
+        /// </summary>
+        internal static string StageOutput_No {
+            get {
+                return ResourceManager.GetString("StageOutput_No", resourceCulture);
+            }
+        }
+
     }
 }

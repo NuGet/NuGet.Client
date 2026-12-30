@@ -19,6 +19,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
                 "https://aka.ms/dotnet/package/stage");
 
             StagePushCommand.Register(stageCommand, interactiveOption, getLogger);
+            StageViewCommand.Register(stageCommand, interactiveOption, getLogger);
             rootCommand.Subcommands.Add(stageCommand);
         }
     }
