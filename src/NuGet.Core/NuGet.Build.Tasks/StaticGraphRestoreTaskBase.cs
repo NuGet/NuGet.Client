@@ -14,7 +14,6 @@ using System.Text;
 using System.Reflection;
 #endif
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 using NuGet.Common;
@@ -128,145 +127,107 @@ namespace NuGet.Build.Tasks
                 Encoding utf8Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
                 using (var semaphore = new SemaphoreSlim(initialCount: 0, maxCount: 1))
+                using (var loggingQueue = new TaskLoggingQueue(Log))
+                using (var process = new Process())
                 {
-                    int exitCode = 0;
                     bool errorLogged = false;
-                    var stdoutEof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    var stderrEof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    var loggingQueue = new TaskLoggingQueue(Log);
+
+                    process.EnableRaisingEvents = true;
+                    process.StartInfo = CreateProcessStartInfo(globalProperties, utf8Encoding);
+
+                    // Place the output in the queue which handles logging messages coming through on StdOut
+                    process.OutputDataReceived += (sender, args) => loggingQueue.Enqueue(args?.Data);
+
+                    process.ErrorDataReceived += (_, args) =>
+                    {
+                        if (args.Data != null)
+                        {
+                            // Any message on the standard error stream should be logged as an error
+                            Log.LogError(args.Data);
+
+                            errorLogged = true;
+                        }
+                    };
+
+                    process.Exited += (sender, args) => semaphore.Release();
+
+                    Log.LogMessageFromResources(MessageImportance.Low, nameof(Strings.Log_RunningStaticGraphRestoreCommand), process.StartInfo.FileName, process.StartInfo.Arguments);
+
+#if NETFRAMEWORK
+                    Encoding previousConsoleInputEncoding = Console.InputEncoding;
+
+                    // Set the input encoding to UTF8 without a byte order mark, the spawned process will use this encoding on .NET Framework
+                    Console.InputEncoding = utf8Encoding;
+#endif
 
                     try
                     {
-                        using (var process = new Process())
-                        {
-                            process.EnableRaisingEvents = true;
-                            process.StartInfo = CreateProcessStartInfo(globalProperties, utf8Encoding);
-
-                            // Place the output in the queue which handles logging messages coming through on StdOut
-                            process.OutputDataReceived += (sender, args) =>
-                            {
-                                if (args.Data == null)
-                                {
-                                    stdoutEof.TrySetResult(true);
-                                }
-                                else
-                                {
-                                    loggingQueue.Enqueue(args.Data);
-                                }
-                            };
-
-                            process.ErrorDataReceived += (_, args) =>
-                            {
-                                if (args.Data == null)
-                                {
-                                    stderrEof.TrySetResult(true);
-                                }
-                                else
-                                {
-                                    // Any message on the standard error stream should be logged as an error
-                                    Log.LogError(args.Data);
-
-                                    errorLogged = true;
-                                }
-                            };
-
-                            process.Exited += (sender, args) => semaphore.Release();
-
-                            Log.LogMessageFromResources(MessageImportance.Low, nameof(Strings.Log_RunningStaticGraphRestoreCommand), process.StartInfo.FileName, process.StartInfo.Arguments);
-
-#if NETFRAMEWORK
-                            Encoding previousConsoleInputEncoding = Console.InputEncoding;
-
-                            // Set the input encoding to UTF8 without a byte order mark, the spawned process will use this encoding on .NET Framework
-                            Console.InputEncoding = utf8Encoding;
-#endif
-
-                            try
-                            {
-                                process.Start();
-                            }
-                            catch (Exception e)
-                            {
-                                Log.LogErrorFromResources(nameof(Strings.Error_StaticGraphRestoreFailedToStart), e.Message);
-
-                                return false;
-                            }
-#if NETFRAMEWORK
-                            finally
-                            {
-                                Console.InputEncoding = previousConsoleInputEncoding;
-                            }
-#endif
-
-                            process.BeginOutputReadLine();
-                            process.BeginErrorReadLine();
-
-                            if (SerializeGlobalProperties)
-                            {
-                                using var writer = new BinaryWriter(process.StandardInput.BaseStream, utf8Encoding, leaveOpen: true);
-
-                                WriteGlobalProperties(writer, globalProperties);
-                            }
-
-                            process.StandardInput.Close();
-
-                            try
-                            {
-                                semaphore.Wait(_cancellationTokenSource.Token);
-                            }
-                            catch (Exception e) when (
-                                e is OperationCanceledException
-                                || (e is AggregateException aggregateException && aggregateException.InnerException is OperationCanceledException))
-                            {
-                                // Wait() throws when the cancellation token is triggered, this is expected so ignore the exception
-                            }
-
-                            if (_cancellationTokenSource.IsCancellationRequested)
-                            {
-                                if (!process.HasExited)
-                                {
-                                    try
-                                    {
-                                        // Kill the process in the case of cancellation
-#if !NETFRAMEWORK
-                                        process.Kill(entireProcessTree: true);
-#else
-                                        process.Kill();
-#endif
-                                    }
-                                    catch (Exception e) when (e is InvalidOperationException || e is Win32Exception || e is AggregateException)
-                                    {
-                                        // The process or a child may have already exited or denied termination, ignore in this case
-                                    }
-                                }
-
-                                // Return true so the task "succeeds" in the case of cancellation so the build doesn't appear to fail
-                                return true;
-                            }
-
-                            // Wait briefly for async stdout/stderr EOF so all queued messages and errors are flushed
-                            // without hanging if an inherited pipe handle outlives the child process.
-                            try
-                            {
-                                System.Threading.Tasks.Task.WhenAll(stdoutEof.Task, stderrEof.Task).Wait(millisecondsTimeout: 5000, _cancellationTokenSource.Token);
-                            }
-                            catch (OperationCanceledException)
-                            {
-                                return true;
-                            }
-
-                            exitCode = process.ExitCode;
-                        }
+                        process.Start();
                     }
+                    catch (Exception e)
+                    {
+                        Log.LogErrorFromResources(nameof(Strings.Error_StaticGraphRestoreFailedToStart), e.Message);
+
+                        return false;
+                    }
+#if NETFRAMEWORK
                     finally
                     {
-                        loggingQueue.Dispose();
+                        Console.InputEncoding = previousConsoleInputEncoding;
+                    }
+#endif
+
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+
+                    if (SerializeGlobalProperties)
+                    {
+                        using var writer = new BinaryWriter(process.StandardInput.BaseStream, utf8Encoding, leaveOpen: true);
+
+                        WriteGlobalProperties(writer, globalProperties);
                     }
 
-                    if (exitCode != 0 && !Log.HasLoggedErrors && !errorLogged)
+                    process.StandardInput.Close();
+
+                    try
+                    {
+                        semaphore.Wait(_cancellationTokenSource.Token);
+                    }
+                    catch (Exception e) when (
+                        e is OperationCanceledException
+                        || (e is AggregateException aggregateException && aggregateException.InnerException is OperationCanceledException))
+                    {
+                        // Wait() throws when the cancellation token is triggered, this is expected so ignore the exception
+                    }
+
+                    if (!process.HasExited)
+                    {
+                        try
+                        {
+                            // Kill the process in the case of cancellation
+#if NETFRAMEWORK
+                            process.Kill();
+#else
+                            // In multithreaded mode, tasks can be running in child processes
+                            process.Kill(entireProcessTree: true);
+#endif
+                        }
+                        catch (Exception e) when (e is InvalidOperationException || e is Win32Exception || e is AggregateException)
+                        {
+                            // The process or one of its children may have exited, in this case ignore the exception
+                        }
+                    }
+
+                    if (_cancellationTokenSource.IsCancellationRequested)
+                    {
+                        // Return true so the task "succeeds" in the case of cancellation so the build doesn't appear to fail
+                        return true;
+                    }
+
+                    if (process.ExitCode != 0 && !Log.HasLoggedErrors && !errorLogged)
                     {
                         // All non-zero exit codes should have logged an error, if not its unexpected so log an error asking the user to file an issue
-                        Log.LogErrorFromResources(nameof(Strings.Error_StaticGraphNonZeroExitCode), exitCode);
+                        Log.LogErrorFromResources(nameof(Strings.Error_StaticGraphNonZeroExitCode), process.ExitCode);
                     }
 
                     EmbedInBinlog = loggingQueue.FilesToEmbedInBinlog.Select(i => new TaskItem(i)).ToArray();

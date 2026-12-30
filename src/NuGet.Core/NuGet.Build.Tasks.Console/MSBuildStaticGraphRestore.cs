@@ -1265,7 +1265,10 @@ namespace NuGet.Build.Tasks.Console
             IEnvironmentVariableReader environment,
             int? processorCount = null)
         {
-            if (disableParallel || (processorCount ?? Environment.ProcessorCount) <= 1)
+            // MSBuild's multithreaded mode only builds on in-proc nodes, so it can't start when they are disabled.
+            if (disableParallel ||
+                (processorCount ?? Environment.ProcessorCount) <= 1 ||
+                string.Equals(environment?.GetEnvironmentVariable("MSBUILDNOINPROCNODE"), "1", StringComparison.Ordinal))
             {
                 return false;
             }
@@ -1430,10 +1433,11 @@ namespace NuGet.Build.Tasks.Console
 
                 int buildCount = 0;
                 int failedBuildSubmissionCount = 0;
-                var nodesToBuild = new List<(ProjectInstance projectInstance, string targetFramework)>(projectGraph.ProjectNodes.Count);
+                var nodesToBuild = new List<(ProjectGraphNode node, string targetFramework)>(projectGraph.ProjectNodes.Count);
 
-                // Collect supported nodes in topological order (dependencies first) so pre-evaluated ProjectInstances
-                // are registered before dependents can invoke nested <MSBuild> requests against them.
+                // Submit dependencies first. A restore hook can start a nested build of a project it references. If that project is
+                // submitted while its nested build is running, MSBuild swaps in the submitted instance and the values that the nested
+                // build computed are lost.
                 foreach (ProjectGraphNode projectGraphItem in projectGraph.ProjectNodesTopologicallySorted)
                 {
                     ProjectInstance projectInstance = projectGraphItem.ProjectInstance;
@@ -1448,11 +1452,11 @@ namespace NuGet.Build.Tasks.Console
                         continue;
                     }
 
-                    nodesToBuild.Add((projectInstance, targetFramework));
+                    nodesToBuild.Add((projectGraphItem, targetFramework));
                 }
 
                 var buildSubmissions =
-                    new List<(BuildSubmission submission, ProjectInstance projectInstance, string targetFramework)>(nodesToBuild.Count);
+                    new Dictionary<ProjectGraphNode, (BuildSubmission submission, string targetFramework)>(nodesToBuild.Count);
 
                 if (nodesToBuild.Count > 0)
                 {
@@ -1467,18 +1471,18 @@ namespace NuGet.Build.Tasks.Console
                     {
                         // Queue target execution for each supported project. When multithreaded mode is enabled, MSBuild executes
                         // submissions concurrently across in-proc worker threads (routing non-multithreadable tasks to TaskHost processes).
-                        foreach ((ProjectInstance projectInstance, string targetFramework) in nodesToBuild)
+                        foreach ((ProjectGraphNode node, string targetFramework) in nodesToBuild)
                         {
                             // If the project supports restore, queue up a build of the targets needed for restore
                             BuildSubmission buildSubmission = BuildManager.DefaultBuildManager.PendBuildRequest(
                                 new BuildRequestData(
-                                    projectInstance,
+                                    node.ProjectInstance,
                                     TargetsToBuild,
                                     hostServices: null,
                                     // Suppresses an error that a target does not exist because it may or may not contain the targets that we're running
                                     BuildRequestDataFlags.SkipNonexistentTargets));
 
-                            buildSubmissions.Add((buildSubmission, projectInstance, targetFramework));
+                            buildSubmissions.Add(node, (buildSubmission, targetFramework));
 
                             // Queue the build submission without blocking so the scheduler can dispatch builds across in-proc threads.
                             buildSubmission.ExecuteAsync(callback: null, context: null);
@@ -1491,9 +1495,18 @@ namespace NuGet.Build.Tasks.Console
                     }
                 }
 
-                foreach ((BuildSubmission submission, ProjectInstance projectInstance, string targetFramework) in buildSubmissions)
+                // Read the results in the graph's order, not in the order they were submitted. The graph can contain a project more
+                // than once for the same framework, with different global properties, and this order decides which one is used.
+                foreach (ProjectGraphNode projectGraphItem in projectGraph.ProjectNodes)
                 {
-                    if (submission.BuildResult.OverallResult == BuildResultCode.Failure)
+                    if (!buildSubmissions.TryGetValue(projectGraphItem, out (BuildSubmission submission, string targetFramework) build))
+                    {
+                        continue;
+                    }
+
+                    ProjectInstance projectInstance = projectGraphItem.ProjectInstance;
+
+                    if (build.submission.BuildResult.OverallResult == BuildResultCode.Failure)
                     {
                         failedBuildSubmissionCount++;
                     }
@@ -1503,12 +1516,12 @@ namespace NuGet.Build.Tasks.Console
                     if (projects.TryGetValue(projectInstance.FullPath, out TProject project))
                     {
                         projects[projectInstance.FullPath] = updateProjectFactory(
-                            projectInstance.FullPath, project, (projectInstance, targetFramework));
+                            projectInstance.FullPath, project, (projectInstance, build.targetFramework));
                     }
                     else
                     {
                         projects.Add(projectInstance.FullPath, createProjectFactory(
-                            projectInstance.FullPath, (projectInstance, targetFramework)));
+                            projectInstance.FullPath, (projectInstance, build.targetFramework)));
                     }
                 }
 

@@ -118,21 +118,23 @@ namespace NuGet.Build.Tasks.Console.Test
         }
 
         [Theory]
-        [InlineData(false, null, null, null, 4, true)]
-        [InlineData(false, "true", "false", null, 8, false)]
-        [InlineData(false, "false", "true", null, 8, true)]
-        [InlineData(false, "false", null, null, 8, false)]
-        [InlineData(false, "false", "banana", null, 8, false)]
-        [InlineData(false, null, "0", null, 8, false)]
-        [InlineData(false, null, null, "0", 8, false)]
-        [InlineData(false, "true", null, "0", 8, true)]
-        [InlineData(true, "true", "true", "1", 8, false)]
-        [InlineData(false, null, null, null, 1, false)]
+        [InlineData(false, null, null, null, null, 4, true)]
+        [InlineData(false, "true", "false", null, null, 8, false)]
+        [InlineData(false, "false", "true", null, null, 8, true)]
+        [InlineData(false, "false", null, null, null, 8, false)]
+        [InlineData(false, "false", "banana", null, null, 8, false)]
+        [InlineData(false, null, "0", null, null, 8, false)]
+        [InlineData(false, null, null, "0", null, 8, false)]
+        [InlineData(false, "true", null, "0", null, 8, true)]
+        [InlineData(true, "true", "true", "1", null, 8, false)]
+        [InlineData(false, null, null, null, null, 1, false)]
+        [InlineData(false, "true", "true", "1", "1", 8, false)]
         public void ShouldUseMultiThreaded_RespectsDisableParallelOptionAndEnvironment(
             bool disableParallel,
             string optionValue,
             string envValue,
             string msbuildEnvValue,
+            string noInProcNodeEnvValue,
             int processorCount,
             bool expected)
         {
@@ -151,6 +153,11 @@ namespace NuGet.Build.Tasks.Console.Test
             if (msbuildEnvValue != null)
             {
                 envVars[MSBuildStaticGraphRestore.MSBuildEnableMultiThreadedEnvironmentVariable] = msbuildEnvValue;
+            }
+
+            if (noInProcNodeEnvValue != null)
+            {
+                envVars["MSBUILDNOINPROCNODE"] = noInProcNodeEnvValue;
             }
 
             IEnvironmentVariableReader environment = new TestEnvironmentVariableReader(envVars);
@@ -274,7 +281,7 @@ namespace NuGet.Build.Tasks.Console.Test
         }
 
         [Fact]
-        public void LoadProjects_WithProjectReferenceChain_SubmitsDependenciesBeforeDependents()
+        public void LoadProjects_WithProjectReferenceChain_SubmitsDependenciesFirstAndReadsResultsInGraphOrder()
         {
             using var testDirectory = TestDirectory.Create();
             const int ChainLength = 5;
@@ -299,6 +306,7 @@ namespace NuGet.Build.Tasks.Console.Test
             }
 
             string binlogPath = Path.Combine(testDirectory, "restore.binlog");
+            var resultOrder = new List<string>();
             using var output = new StringWriter();
             using var restore = new MSBuildStaticGraphRestore(output: output);
 
@@ -306,12 +314,16 @@ namespace NuGet.Build.Tasks.Console.Test
                 new[] { new ProjectGraphEntryPoint(projectPaths[0]) },
                 interactive: false,
                 binaryLoggerParameters: $"LogFile={binlogPath}",
-                createProjectFactory: (path, _) => path,
+                createProjectFactory: (path, _) =>
+                {
+                    resultOrder.Add(path);
+                    return path;
+                },
                 updateProjectFactory: (_, project, _) => project,
                 projectFinalizeDelegate: null,
                 useMultiThreaded: true).Should().HaveCount(ChainLength);
 
-            // Read the order from MSBuild's own log. The callbacks above run after the build, so they can't show it.
+            // Read the submission order from MSBuild's own log. The callbacks above run after the build, so they can't show it.
             var submittedProjects = new SortedDictionary<int, string>();
             var binlog = new BinaryLogReplayEventSource();
             binlog.AnyEventRaised += (_, args) =>
@@ -324,6 +336,11 @@ namespace NuGet.Build.Tasks.Console.Test
             binlog.Replay(binlogPath);
 
             submittedProjects.Values.Should().Equal(Enumerable.Reverse(projectPaths));
+
+            // When the graph contains a project more than once, the order of the results decides which one is used.
+            using var projectCollection = new ProjectCollection();
+            resultOrder.Should().Equal(
+                new ProjectGraph(projectPaths[0], projectCollection).ProjectNodes.Select(node => node.ProjectInstance.FullPath));
         }
 
         [Fact]
