@@ -568,8 +568,12 @@ The "s" should be localized to the abbreviation for seconds.</comment>
   <data name="Staging_InvalidResponse" xml:space="preserve">
     <value>The staging service returned an invalid artifact response.</value>
   </data>
-  <data name="Staging_StatusRequiresHttps" xml:space="preserve">
-    <value>The staging status endpoint '{0}' must use HTTPS.</value>
+  <data name="Staging_RequiresHttps" xml:space="preserve">
+    <value>The package staging endpoint '{0}' must use HTTPS.</value>
     <comment>0 - staging service endpoint URL</comment>
+  </data>
+  <data name="Staging_ExpectedStatus" xml:space="preserve">
+    <value>The staging service returned HTTP {0}; expected HTTP {1}.</value>
+    <comment>0 - actual HTTP status code; 1 - expected HTTP status code</comment>
   </data>
 </root>

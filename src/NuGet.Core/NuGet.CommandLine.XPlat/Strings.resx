@@ -189,6 +189,12 @@
   <data name="StageArtifactCommand_View" xml:space="preserve">
     <value>Shows the status of a staged package and its symbols.</value>
   </data>
+  <data name="StageArtifactCommand_Delete" xml:space="preserve">
+    <value>Deletes a staged package and its symbols.</value>
+  </data>
+  <data name="StageArtifactCommand_SymbolsOnly" xml:space="preserve">
+    <value>Deletes only the staged symbols.</value>
+  </data>
   <data name="StageArtifactCommand_IdentityArgument" xml:space="preserve">
     <value>The package ID and exact version, separated by '@'.</value>
   </data>
@@ -205,6 +211,14 @@
   </data>
   <data name="StageArtifactCommand_SymbolsNotFound" xml:space="preserve">
     <value>No staged symbols found for '{0}@{1}'.</value>
+    <comment>0 - package ID; 1 - package version</comment>
+  </data>
+  <data name="StageArtifactCommand_PackageDeleted" xml:space="preserve">
+    <value>Deleted the staged package '{0}@{1}'.</value>
+    <comment>0 - package ID; 1 - package version</comment>
+  </data>
+  <data name="StageArtifactCommand_SymbolsDeleted" xml:space="preserve">
+    <value>Deleted the staged symbols for '{0}@{1}'.</value>
     <comment>0 - package ID; 1 - package version</comment>
   </data>
   <data name="StageOutput_Artifact" xml:space="preserve">

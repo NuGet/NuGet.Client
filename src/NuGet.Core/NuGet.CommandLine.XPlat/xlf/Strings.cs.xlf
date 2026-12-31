@@ -1314,6 +1314,11 @@ Hledání porovnává řetězce bez rozlišování malých a velkých písmen po
         <target state="translated">Správný příkaz je {0}.</target>
         <note />
       </trans-unit>
+      <trans-unit id="StageArtifactCommand_Delete">
+        <source>Deletes a staged package and its symbols.</source>
+        <target state="new">Deletes a staged package and its symbols.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="StageArtifactCommand_IdentityArgument">
         <source>The package ID and exact version, separated by '@'.</source>
         <target state="new">The package ID and exact version, separated by '@'.</target>
@@ -1329,15 +1334,30 @@ Hledání porovnává řetězce bez rozlišování malých a velkých písmen po
         <target state="new">No staged package or symbols found for '{0}@{1}'.</target>
         <note>0 - package ID; 1 - package version</note>
       </trans-unit>
+      <trans-unit id="StageArtifactCommand_PackageDeleted">
+        <source>Deleted the staged package '{0}@{1}'.</source>
+        <target state="new">Deleted the staged package '{0}@{1}'.</target>
+        <note>0 - package ID; 1 - package version</note>
+      </trans-unit>
       <trans-unit id="StageArtifactCommand_PackageNotFound">
         <source>No staged package found for '{0}@{1}'.</source>
         <target state="new">No staged package found for '{0}@{1}'.</target>
+        <note>0 - package ID; 1 - package version</note>
+      </trans-unit>
+      <trans-unit id="StageArtifactCommand_SymbolsDeleted">
+        <source>Deleted the staged symbols for '{0}@{1}'.</source>
+        <target state="new">Deleted the staged symbols for '{0}@{1}'.</target>
         <note>0 - package ID; 1 - package version</note>
       </trans-unit>
       <trans-unit id="StageArtifactCommand_SymbolsNotFound">
         <source>No staged symbols found for '{0}@{1}'.</source>
         <target state="new">No staged symbols found for '{0}@{1}'.</target>
         <note>0 - package ID; 1 - package version</note>
+      </trans-unit>
+      <trans-unit id="StageArtifactCommand_SymbolsOnly">
+        <source>Deletes only the staged symbols.</source>
+        <target state="new">Deletes only the staged symbols.</target>
+        <note />
       </trans-unit>
       <trans-unit id="StageArtifactCommand_View">
         <source>Shows the status of a staged package and its symbols.</source>

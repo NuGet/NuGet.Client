@@ -342,7 +342,7 @@ namespace NuGet.Protocol.Tests.Resources
             using var httpSource = new TestHttpSource(source, new Dictionary<string, string>());
             var resource = new PackageStagingResourceV3(endpoint: new Uri("http://unit.test/staging/"), httpSource: httpSource);
             string route = symbols ? "symbols" : "package";
-            string expectedMessage = string.Format(CultureInfo.CurrentCulture, Strings.Staging_StatusRequiresHttps, $"http://unit.test/staging/{route}/contoso/1.0.0/status");
+            string expectedMessage = string.Format(CultureInfo.CurrentCulture, Strings.Staging_RequiresHttps, $"http://unit.test/staging/{route}/contoso/1.0.0/status");
 
             Exception? exception = await Record.ExceptionAsync(() => symbols
                 ? resource.GetSymbolsStatusAsync(
@@ -359,6 +359,54 @@ namespace NuGet.Protocol.Tests.Resources
                     cancellationToken: CancellationToken.None));
 
             exception.Should().BeOfType<FatalProtocolException>().Which.Message.Should().Be(expectedMessage);
+        }
+
+        [Theory]
+        [InlineData(false, HttpStatusCode.NoContent)]
+        [InlineData(false, HttpStatusCode.NotFound)]
+        [InlineData(true, HttpStatusCode.NoContent)]
+        [InlineData(true, HttpStatusCode.NotFound)]
+        public async Task DeleteAsync_WhenServerResponds_ShouldTargetArtifactAndReportIfDeleted(bool symbols, HttpStatusCode statusCode)
+        {
+            const string Endpoint = "https://unit.test/staging/";
+            string route = symbols ? "symbols" : "package";
+            var responses = new Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>>
+            {
+                [$"{Endpoint}{route}/contoso/1.0.0"] = request =>
+                {
+                    Assert.Equal(HttpMethod.Delete, request.Method);
+                    Assert.Equal("test-key", Assert.Single(request.Headers.GetValues(ProtocolConstants.ApiKeyHeader)));
+                    return Task.FromResult(new HttpResponseMessage(statusCode));
+                },
+            };
+            using var source = new TestHttpSource(new PackageSource(Endpoint), responses);
+            var resource = new PackageStagingResourceV3(new Uri(Endpoint), source);
+            NuGetVersion version = NuGetVersion.Parse("1.0");
+
+            bool deleted = symbols
+                ? await resource.DeleteSymbolsAsync("contoso", version, "test-key", NullLogger.Instance, CancellationToken.None)
+                : await resource.DeletePackageAsync("contoso", version, "test-key", NullLogger.Instance, CancellationToken.None);
+
+            Assert.Equal(statusCode == HttpStatusCode.NoContent, deleted);
+        }
+
+        [Theory]
+        [InlineData(HttpStatusCode.OK)]
+        [InlineData(HttpStatusCode.Accepted)]
+        public async Task DeletePackageAsync_WhenCompletionIsNotConfirmed_ShouldThrow(HttpStatusCode statusCode)
+        {
+            const string Endpoint = "https://unit.test/staging/";
+            var responses = new Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>>
+            {
+                [Endpoint + "package/contoso/1.0.0"] = _ => Task.FromResult(new HttpResponseMessage(statusCode)),
+            };
+            using var source = new TestHttpSource(new PackageSource(Endpoint), responses);
+            var resource = new PackageStagingResourceV3(new Uri(Endpoint), source);
+
+            var exception = await Assert.ThrowsAsync<FatalProtocolException>(() => resource.DeletePackageAsync(
+                "contoso", NuGetVersion.Parse("1.0"), null, NullLogger.Instance, CancellationToken.None));
+
+            Assert.Contains("204", exception.Message);
         }
 
         private static async Task<PackageStagingArtifact?> GetArtifactStatusAsync(

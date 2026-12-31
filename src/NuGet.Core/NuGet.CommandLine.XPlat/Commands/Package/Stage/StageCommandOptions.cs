@@ -25,6 +25,21 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             Description = Strings.Option_ConfigFile,
         };
 
+        internal void AddTo(Command command, Option<bool> interactiveOption)
+        {
+            command.Options.Add(SourceOption);
+            command.Options.Add(ApiKeyOption);
+            command.Options.Add(ConfigFileOption);
+            command.Options.Add(interactiveOption);
+        }
+
+        internal StageCommonArgs Bind(ParseResult result, Option<bool> interactiveOption)
+        {
+            bool interactive = result.GetResult(interactiveOption) is { Implicit: false }
+                && result.GetValue(interactiveOption);
+            return Bind(result, interactive);
+        }
+
         internal StageCommonArgs Bind(ParseResult result, bool interactive)
         {
             return new StageCommonArgs

@@ -3050,7 +3050,23 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Deletes a staged package and its symbols..
+        /// </summary>
+        internal static string StageArtifactCommand_Delete {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_Delete", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Deletes only the staged symbols..
+        /// </summary>
+        internal static string StageArtifactCommand_SymbolsOnly {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_SymbolsOnly", resourceCulture);
+            }
+        }
 
         /// <summary>
         ///   Looks up a localized string similar to The package ID and exact version, separated by &apos;@&apos;..
@@ -3097,7 +3113,23 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Deleted the staged package &apos;{0}@{1}&apos;..
+        /// </summary>
+        internal static string StageArtifactCommand_PackageDeleted {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_PackageDeleted", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Deleted the staged symbols for &apos;{0}@{1}&apos;..
+        /// </summary>
+        internal static string StageArtifactCommand_SymbolsDeleted {
+            get {
+                return ResourceManager.GetString("StageArtifactCommand_SymbolsDeleted", resourceCulture);
+            }
+        }
 
         /// <summary>
         ///   Looks up a localized string similar to {0}@{1} ({2}).
