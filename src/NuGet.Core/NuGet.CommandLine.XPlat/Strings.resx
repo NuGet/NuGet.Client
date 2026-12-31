@@ -227,6 +227,9 @@
   <data name="StageGroupCommand_ListDescription" xml:space="preserve">
     <value>Lists staging groups.</value>
   </data>
+  <data name="StageListCommand_Description" xml:space="preserve">
+    <value>Lists staging groups and ungrouped packages and symbols.</value>
+  </data>
   <data name="StageListCommand_Verbosity" xml:space="preserve">
     <value>The level of detail to display. The default is normal.</value>
     <comment>Do not translate the command line value 'normal'.</comment>
@@ -234,8 +237,18 @@
   <data name="StageListCommand_GroupsHeading" xml:space="preserve">
     <value>Groups</value>
   </data>
+  <data name="StageListCommand_ArtifactsHeading" xml:space="preserve">
+    <value>Ungrouped packages and symbols</value>
+  </data>
   <data name="StageListCommand_NoGroups" xml:space="preserve">
     <value>No staging groups found.</value>
+  </data>
+  <data name="StageListCommand_NoArtifacts" xml:space="preserve">
+    <value>No ungrouped packages or symbols found.</value>
+  </data>
+  <data name="StageListCommand_OmittedGroupedArtifacts" xml:space="preserve">
+    <value>Grouped artifacts not shown because their groups were not returned: {0}.</value>
+    <comment>0 - number of grouped artifacts whose groups were not returned in the list</comment>
   </data>
   <data name="StageOutput_GroupName" xml:space="preserve">
     <value>  Name: {0}</value>

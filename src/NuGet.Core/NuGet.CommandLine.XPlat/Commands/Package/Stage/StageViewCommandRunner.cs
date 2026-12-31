@@ -59,56 +59,12 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
         {
             if (artifact is null)
             {
-                Write(logger, notFound, identity.Id, identity.Version.ToNormalizedString());
-                return;
-            }
-
-            Write(logger, Strings.StageOutput_Artifact, artifact.Id, artifact.Version, artifact.Kind);
-            Write(logger, Strings.StageOutput_Status, artifact.Status);
-            if (artifact.Group is null)
-            {
-                Write(logger, Strings.StageOutput_Ungrouped);
-            }
-            else if (string.IsNullOrEmpty(artifact.Group.Name))
-            {
-                Write(logger, Strings.StageOutput_GroupId, artifact.Group.Id);
+                StageOutput.Write(logger, notFound, identity.Id, identity.Version.ToNormalizedString());
             }
             else
             {
-                Write(logger, Strings.StageOutput_GroupNameAndId, artifact.Group.Name, artifact.Group.Id);
+                StageOutput.WriteArtifact(logger, artifact, StageOutputVerbosity.Detailed, showGroup: true);
             }
-
-            Write(logger, Strings.StageOutput_CanPromote, YesOrNo(artifact.CanPromote));
-            WriteOptional(logger, Strings.StageOutput_Owner, artifact.Owner);
-            WriteOptional(logger, Strings.StageOutput_Uploaded, artifact.Uploaded);
-            WriteOptional(logger, Strings.StageOutput_Expires, artifact.Expires);
-            if (artifact.Listed is bool listed)
-            {
-                Write(logger, Strings.StageOutput_Listed, YesOrNo(listed));
-            }
-            if (artifact.Blockers is { } blockers)
-            {
-                foreach (PackageStagingPromotionBlocker blocker in blockers)
-                {
-                    Write(logger, Strings.StageOutput_Blocker, blocker.Code, blocker.Message);
-                }
-            }
-            WriteOptional(logger, Strings.StageOutput_ManagementUrl, artifact.ManagementUrl);
-        }
-
-        private static void WriteOptional(ILogger logger, string format, string? value)
-        {
-            if (!string.IsNullOrEmpty(value))
-            {
-                Write(logger, format, value);
-            }
-        }
-
-        private static string YesOrNo(bool value) => value ? Strings.StageOutput_Yes : Strings.StageOutput_No;
-
-        private static void Write(ILogger logger, string format, params object?[] values)
-        {
-            logger.LogMinimal(string.Format(CultureInfo.CurrentCulture, format, values));
         }
     }
 }

@@ -15,13 +15,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             Func<ILoggerWithColor> getLogger)
         {
             var commonOptions = new StageCommandOptions(Strings.StageCommand_SourceOption);
-            var verbosityOption = new Option<StageOutputVerbosity>("--verbosity", "-v")
-            {
-                Arity = ArgumentArity.ExactlyOne,
-                Description = Strings.StageListCommand_Verbosity,
-                DefaultValueFactory = _ => StageOutputVerbosity.Normal,
-            };
-            verbosityOption.AcceptOnlyFromAmong("minimal", "normal", "detailed");
+            Option<StageOutputVerbosity> verbosityOption = StageCommandOptions.CreateVerbosityOption();
 
             var listCommand = new DocumentedCommand(
                 "list",

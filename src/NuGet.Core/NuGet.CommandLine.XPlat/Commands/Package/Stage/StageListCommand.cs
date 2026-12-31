@@ -1,0 +1,44 @@
+// Copyright (c) .NET Foundation. All rights reserved.
+// Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
+
+using System;
+using System.CommandLine;
+using NuGet.Common;
+
+namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
+{
+    internal static class StageListCommand
+    {
+        internal static void Register(
+            Command stageCommand,
+            Option<bool> interactiveOption,
+            Func<ILoggerWithColor> getLogger)
+        {
+            var commonOptions = new StageCommandOptions(Strings.StageCommand_SourceOption);
+            Option<StageOutputVerbosity> verbosityOption = StageCommandOptions.CreateVerbosityOption();
+
+            var listCommand = new DocumentedCommand(
+                "list",
+                Strings.StageListCommand_Description,
+                StageCommand.HelpUrl);
+            listCommand.Options.Add(verbosityOption);
+            commonOptions.AddTo(listCommand, interactiveOption);
+            listCommand.SetAction((result, cancellationToken) =>
+            {
+                ILogger logger = getLogger();
+                return StageCommand.InvokeAsync(logger, () =>
+                {
+                    StageCommonArgs args = commonOptions.Bind(result, interactiveOption);
+                    var runner = new StageListCommandRunner(StageSource.Create(args, logger, "stage list"));
+                    return runner.RunAsync(
+                        result.GetValue(verbosityOption),
+                        args,
+                        logger,
+                        cancellationToken);
+                });
+            });
+
+            stageCommand.Subcommands.Add(listCommand);
+        }
+    }
+}
