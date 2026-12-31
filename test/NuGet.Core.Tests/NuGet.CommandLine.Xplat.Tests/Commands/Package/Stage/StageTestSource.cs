@@ -79,14 +79,19 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
 
         internal void Respond(string route, HttpStatusCode status, string? body = null)
         {
+            Respond(route, _ => Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = body is null ? null : new StringContent(body),
+            }));
+        }
+
+        internal void Respond(string route, Func<HttpRequestMessage, Task<HttpResponseMessage>> respond)
+        {
             _responses[StagingUrl + route] = request =>
             {
                 Requests.Add((request.Method, route, request.Headers.TryGetValues(ProtocolConstants.ApiKeyHeader, out var values)
                     ? values.Single() : null));
-                return Task.FromResult(new HttpResponseMessage(status)
-                {
-                    Content = body is null ? null : new StringContent(body),
-                });
+                return respond(request);
             };
         }
 

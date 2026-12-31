@@ -3356,7 +3356,23 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to The staging group ID..
+        /// </summary>
+        internal static string StageGroupCommand_GroupIdArgument {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_GroupIdArgument", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Creates a staging group..
+        /// </summary>
+        internal static string StageGroupCommand_CreateDescription {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_CreateDescription", resourceCulture);
+            }
+        }
 
         /// <summary>
         ///   Looks up a localized string similar to Lists staging groups..
@@ -3368,8 +3384,32 @@ namespace NuGet.CommandLine.XPlat {
         }
 
 
+        /// <summary>
+        ///   Looks up a localized string similar to The display name for the group. Defaults to the group ID..
+        /// </summary>
+        internal static string StageGroupCommand_NameOption {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_NameOption", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to The group name must contain 1 to {0} characters after trimming whitespace..
+        /// </summary>
+        internal static string StageGroupCommand_InvalidName {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_InvalidName", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Created staging group &apos;{0}&apos; ({1})..
+        /// </summary>
+        internal static string StageGroupCommand_Created {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_Created", resourceCulture);
+            }
+        }
 
 
 

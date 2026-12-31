@@ -224,8 +224,25 @@
   <data name="StageGroupCommand_Description" xml:space="preserve">
     <value>Manages staging groups.</value>
   </data>
+  <data name="StageGroupCommand_GroupIdArgument" xml:space="preserve">
+    <value>The staging group ID.</value>
+  </data>
+  <data name="StageGroupCommand_CreateDescription" xml:space="preserve">
+    <value>Creates a staging group.</value>
+  </data>
   <data name="StageGroupCommand_ListDescription" xml:space="preserve">
     <value>Lists staging groups.</value>
+  </data>
+  <data name="StageGroupCommand_NameOption" xml:space="preserve">
+    <value>The display name for the group. Defaults to the group ID.</value>
+  </data>
+  <data name="StageGroupCommand_InvalidName" xml:space="preserve">
+    <value>The group name must contain 1 to {0} characters after trimming whitespace.</value>
+    <comment>0 - maximum length of the display name</comment>
+  </data>
+  <data name="StageGroupCommand_Created" xml:space="preserve">
+    <value>Created staging group '{0}' ({1}).</value>
+    <comment>0 - group ID; 1 - group display name</comment>
   </data>
   <data name="StageListCommand_Description" xml:space="preserve">
     <value>Lists staging groups and ungrouped packages and symbols.</value>

@@ -1399,14 +1399,39 @@ La ricerca viene eseguita in un confronto di stringhe senza distinzione tra maiu
         <target state="new">Configured package source name or HTTPS V3 service index URL. Defaults to DefaultPushSource in NuGet.Config.</target>
         <note />
       </trans-unit>
+      <trans-unit id="StageGroupCommand_CreateDescription">
+        <source>Creates a staging group.</source>
+        <target state="new">Creates a staging group.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageGroupCommand_Created">
+        <source>Created staging group '{0}' ({1}).</source>
+        <target state="new">Created staging group '{0}' ({1}).</target>
+        <note>0 - group ID; 1 - group display name</note>
+      </trans-unit>
       <trans-unit id="StageGroupCommand_Description">
         <source>Manages staging groups.</source>
         <target state="new">Manages staging groups.</target>
         <note />
       </trans-unit>
+      <trans-unit id="StageGroupCommand_GroupIdArgument">
+        <source>The staging group ID.</source>
+        <target state="new">The staging group ID.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageGroupCommand_InvalidName">
+        <source>The group name must contain 1 to {0} characters after trimming whitespace.</source>
+        <target state="new">The group name must contain 1 to {0} characters after trimming whitespace.</target>
+        <note>0 - maximum length of the display name</note>
+      </trans-unit>
       <trans-unit id="StageGroupCommand_ListDescription">
         <source>Lists staging groups.</source>
         <target state="new">Lists staging groups.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageGroupCommand_NameOption">
+        <source>The display name for the group. Defaults to the group ID.</source>
+        <target state="new">The display name for the group. Defaults to the group ID.</target>
         <note />
       </trans-unit>
       <trans-unit id="StageListCommand_ArtifactsHeading">
