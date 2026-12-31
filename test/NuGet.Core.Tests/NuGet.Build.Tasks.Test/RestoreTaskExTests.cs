@@ -27,6 +27,30 @@ namespace NuGet.Build.Tasks.Test
             }
         }
 
+        /// <summary>
+        /// Windows reports crashes as negative exit codes. Verifies that restore fails if its process crashes without logging an error.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void Execute_WhenProcessExitsWithNegativeExitCode_LogsError()
+        {
+            using var testDirectory = TestDirectory.Create();
+            string script = Path.Combine(testDirectory, "restore.cmd");
+            File.WriteAllText(script, "@exit -1");
+            var buildEngine = new TestBuildEngine();
+
+            using var task = new RestoreTaskEx
+            {
+                BuildEngine = buildEngine,
+                MSBuildBinPath = testDirectory,
+                ProcessFileName = script,
+                ProjectFullPath = Path.Combine(testDirectory, "project.csproj"),
+            };
+
+            task.Execute().Should().BeFalse();
+
+            buildEngine.TestLogger.ErrorMessages.Should().ContainSingle().Which.Should().Contain("exit code '-1'");
+        }
+
         [Theory]
         [InlineData(true, "", null)]
         [InlineData(true, null, null)]
