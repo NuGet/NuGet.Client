@@ -184,6 +184,11 @@
         <target state="translated">Mindestens ein Paket konnte nicht vollständig deinstalliert werden: "{0}". Starten Sie Visual Studio neu, um die Deinstallation abzuschließen.</target>
         <note />
       </trans-unit>
+      <trans-unit id="Cmdlet_SkippingScript">
+        <source>Skipping script '{0}' because it was already run.</source>
+        <target state="translated">Das Skript „{0}“ wird übersprungen, da es bereits ausgeführt wurde.</target>
+        <note>{0} is the script path.</note>
+      </trans-unit>
       <trans-unit id="Cmdlet_TotalTime">
         <source>Time Elapsed: {0}</source>
         <target state="translated">Verstrichene Zeit: {0}</target>
@@ -229,6 +234,21 @@
         <source>Error: The Package Manager Console requires PowerShell 2.0 runtime, which is not detected on this machine. Install PowerShell 2.0 from http://support.microsoft.com/kb/968929 and restart Visual Studio.</source>
         <target state="translated">Fehler: Die Paket-Manager-Konsole erfordert die PowerShell 2.0-Runtime, die auf diesem Computer nicht gefunden wurde. Installieren Sie PowerShell 2.0 von http://support.microsoft.com/kb/968929, und starten Sie Visual Studio dann neu.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="InitScript_FeatureDisabled">
+        <source>This feature is not yet enabled.</source>
+        <target state="translated">Diese Funktion ist noch nicht aktiviert.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="InitScript_InvalidPath">
+        <source>'{0}' is not an installed tools/init.ps1 script in this solution. Use Get-PackageInitScript to list available scripts.</source>
+        <target state="translated">„{0}“ ist kein installiertes tools/init.ps1-Skript in dieser Projektmappe. Verwenden Sie Get-PackageInitScript, um die verfügbaren Skripts aufzulisten.</target>
+        <note>{0} is the input path. {Locked="tools/init.ps1"}{Locked="Get-PackageInitScript"}</note>
+      </trans-unit>
+      <trans-unit id="InitScript_PackageNotFound">
+        <source>No installed tools/init.ps1 script matches package '{0}'. Use Get-PackageInitScript to list available scripts.</source>
+        <target state="translated">Kein installiertes tools/init.ps1-Skript entspricht dem Paket „{0}“. Verwenden Sie Get-PackageInitScript, um die verfügbaren Skripts aufzulisten.</target>
+        <note>{0} is the package selector supplied by the user. {Locked="tools/init.ps1"}{Locked="Get-PackageInitScript"}</note>
       </trans-unit>
       <trans-unit id="PowerShellHostTitle">
         <source>Package Manager Console Host Version {0}</source>

@@ -184,6 +184,11 @@
         <target state="translated">하나 이상의 패키지를 완전히 제거할 수 없습니다. '{0}'. 제거를 마치려면 Visual Studio를 다시 시작하십시오.</target>
         <note />
       </trans-unit>
+      <trans-unit id="Cmdlet_SkippingScript">
+        <source>Skipping script '{0}' because it was already run.</source>
+        <target state="translated">이미 실행되었으므로 스크립트 '{0}'를 건너뜁니다.</target>
+        <note>{0} is the script path.</note>
+      </trans-unit>
       <trans-unit id="Cmdlet_TotalTime">
         <source>Time Elapsed: {0}</source>
         <target state="translated">경과 시간: {0}</target>
@@ -229,6 +234,21 @@
         <source>Error: The Package Manager Console requires PowerShell 2.0 runtime, which is not detected on this machine. Install PowerShell 2.0 from http://support.microsoft.com/kb/968929 and restart Visual Studio.</source>
         <target state="translated">오류: 이 컴퓨터에는 Package Manager Console에 필요한 PowerShell 2.0 런타임이 설치되어 있지 않습니다. http://support.microsoft.com/kb/968929에서 PowerShell 2.0을 설치한 다음 Visual Studio를 다시 시작하세요.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="InitScript_FeatureDisabled">
+        <source>This feature is not yet enabled.</source>
+        <target state="translated">이 기능은 아직 사용할 수 없습니다.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="InitScript_InvalidPath">
+        <source>'{0}' is not an installed tools/init.ps1 script in this solution. Use Get-PackageInitScript to list available scripts.</source>
+        <target state="translated">'{0}'는 이 솔루션에 설치된 tools/init.ps1 스크립트가 아닙니다. 사용 가능한 스크립트를 나열하려면 Get-PackageInitScript를 사용합니다.</target>
+        <note>{0} is the input path. {Locked="tools/init.ps1"}{Locked="Get-PackageInitScript"}</note>
+      </trans-unit>
+      <trans-unit id="InitScript_PackageNotFound">
+        <source>No installed tools/init.ps1 script matches package '{0}'. Use Get-PackageInitScript to list available scripts.</source>
+        <target state="translated">패키지 '{0}'과(와) 일치하는 설치된 tools/init.ps1 스크립트가 없습니다. 사용 가능한 스크립트를 나열하려면 Get-PackageInitScript를 사용하세요.</target>
+        <note>{0} is the package selector supplied by the user. {Locked="tools/init.ps1"}{Locked="Get-PackageInitScript"}</note>
       </trans-unit>
       <trans-unit id="PowerShellHostTitle">
         <source>Package Manager Console Host Version {0}</source>

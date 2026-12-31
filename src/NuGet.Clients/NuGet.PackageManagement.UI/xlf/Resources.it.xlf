@@ -575,12 +575,32 @@
       <trans-unit id="Label_Installed_DeprecatedWarning">
         <source>You have {0} deprecated package versions installed.</source>
         <target state="translated">Sono state installate {0} versioni deprecate dei pacchetti.</target>
-        <note>{0} is the number of installed package versions</note>
+        <note>{0} is the number of installed package versions (always more than 1)</note>
+      </trans-unit>
+      <trans-unit id="Label_Installed_DeprecatedWarning_Single">
+        <source>You have 1 deprecated package version installed.</source>
+        <target state="translated">È presente 1 versione deprecata del pacchetto.</target>
+        <note />
       </trans-unit>
       <trans-unit id="Label_Installed_VulnerableAndDeprecatedWarning">
         <source>You have {0} vulnerable package versions and {1} deprecated package versions installed.</source>
         <target state="translated">Sono state installate {0} versioni vulnerabili dei pacchetti e {1} versioni deprecate dei pacchetti.</target>
-        <note>{0} and {1} are numbers of installed package versions</note>
+        <note>{0} and {1} are numbers of installed package versions (both always more than 1)</note>
+      </trans-unit>
+      <trans-unit id="Label_Installed_VulnerableAndDeprecatedWarning_SingleBoth">
+        <source>You have 1 vulnerable package version and 1 deprecated package version installed.</source>
+        <target state="translated">Sono installate 1 versione del pacchetto vulnerabile e 1 versione del pacchetto deprecata.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="Label_Installed_VulnerableAndDeprecatedWarning_SingleDeprecated">
+        <source>You have {0} vulnerable package versions and 1 deprecated package version installed.</source>
+        <target state="translated">Sono presenti {0} versioni vulnerabili del pacchetto e 1 versione del pacchetto deprecata installata.</target>
+        <note>{0} is the number of installed vulnerable package versions (always more than 1)</note>
+      </trans-unit>
+      <trans-unit id="Label_Installed_VulnerableAndDeprecatedWarning_SingleVulnerable">
+        <source>You have 1 vulnerable package version and {0} deprecated package versions installed.</source>
+        <target state="translated">Hai 1 versione del pacchetto vulnerabile e {0} versioni del pacchetto deprecate installate.</target>
+        <note>{0} is the number of installed deprecated package versions (always more than 1)</note>
       </trans-unit>
       <trans-unit id="Label_Installed_VulnerableWarning">
         <source>You have {0} vulnerable package versions installed.</source>

@@ -14,6 +14,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.Internal.NuGet.Testing.SignedPackages;
 using Moq;
@@ -457,6 +458,80 @@ namespace NuGet.XPlat.FuncTest
             Assert.Contains("Project 'ProjectA'", output.ToString());
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task CanListPackagesForSolutionWithSharedProject(bool useSlnx)
+        {
+            // Arrange
+            using SimpleTestPathContext pathContext = new();
+
+            SimpleTestProjectContext packageReferenceProject = SetupTestProject(pathContext);
+            SetupAssetsAndProps(packageReferenceProject);
+
+            string sharedProjectDir = Path.Combine(pathContext.SolutionRoot, "Shared");
+            Directory.CreateDirectory(sharedProjectDir);
+            string sharedProjectPath = Path.Combine(sharedProjectDir, "Shared.shproj");
+            File.WriteAllText(
+                sharedProjectPath,
+                """
+                <Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+                  <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\CodeSharing\Microsoft.CodeSharing.Common.Default.props" />
+                </Project>
+                """);
+
+            string solutionPath = Path.Combine(pathContext.SolutionRoot, useSlnx ? "solution.slnx" : "solution.sln");
+            string projectRelativePath = PathUtility.GetRelativePath(solutionPath, packageReferenceProject.ProjectPath);
+            string sharedRelativePath = PathUtility.GetRelativePath(solutionPath, sharedProjectPath);
+            string solutionContents = useSlnx
+                ? $$"""
+                  <Solution>
+                    <Project Path="{{projectRelativePath}}" />
+                    <Project Path="{{sharedRelativePath}}" Type="d954291e-2a0b-460d-934e-dc6b0785db48" />
+                  </Solution>
+                  """
+                : $$"""
+                  Microsoft Visual Studio Solution File, Format Version 12.00
+                  # Visual Studio Version 17
+                  Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "{{packageReferenceProject.ProjectName}}", "{{projectRelativePath}}", "{{{packageReferenceProject.ProjectGuid.ToString().ToUpperInvariant()}}}"
+                  EndProject
+                  Project("{D954291E-2A0B-460D-934E-DC6B0785DB48}") = "Shared", "{{sharedRelativePath}}", "{22222222-2222-2222-2222-222222222222}"
+                  EndProject
+                  Global
+                  EndGlobal
+                  """;
+            File.WriteAllText(solutionPath, solutionContents);
+
+            StringBuilder output = new();
+            StringBuilder error = new();
+            using TextWriter consoleOut = new StringWriter(output);
+            using TextWriter consoleError = new StringWriter(error);
+            TestLogger logger = new(_testOutputHelper);
+            ListPackageCommandRunner listPackageCommandRunner = new(
+                new MSBuildAPIUtility(logger, virtualProjectBuilder: null));
+            ListPackageArgs listPackageArgs = new(
+                path: solutionPath,
+                packageSources: [new PackageSource(pathContext.PackageSource)],
+                frameworks: [],
+                reportType: ReportType.Default,
+                renderer: new ListPackageConsoleRenderer(consoleOut, consoleError),
+                includeTransitive: false,
+                prerelease: false,
+                highestPatch: false,
+                highestMinor: false,
+                auditSources: null,
+                logger: logger,
+                cancellationToken: CancellationToken.None);
+
+            // Act
+            int result = await listPackageCommandRunner.ExecuteCommandAsync(listPackageArgs);
+
+            // Assert
+            Assert.Equal(0, result);
+            Assert.Empty(error.ToString());
+            Assert.Contains("Project 'ProjectA'", output.ToString());
+        }
+
         [Fact]
         public async Task GetReportDataAsync_WhenReportTypeIsVulnerable_ShouldUseAuditSources()
         {
@@ -504,6 +579,106 @@ namespace NuGet.XPlat.FuncTest
         }
 
         [Fact]
+        public async Task GetReportDataAsync_WhenReportTypeIsVulnerableWithAuditSources_AndAdvisorySuppressed_ExcludesSuppressedAdvisories()
+        {
+            // Arrange
+            const string baseVulnerabilityJson = """
+                {
+                    "task": [
+                        {
+                            "url": "https://test/advisory-1",
+                            "severity": 2,
+                            "versions": "(, 10.0.3)"
+                        },
+                        {
+                            "url": "https://test/advisory-2",
+                            "severity": 3,
+                            "versions": "(, 10.0.3)"
+                        }
+                    ]
+                }
+                """;
+            using var mockServer = SetupMockServer(baseVulnerabilityJson);
+            var auditSource = new PackageSource(mockServer.Uri + "v3/index.json") { AllowInsecureConnections = true };
+
+            var mockRenderer = new Mock<IReportRenderer>();
+            var mockLogger = new Mock<ILogger>();
+
+            using var pathContext = new SimpleTestPathContext();
+            var project = SetupTestProject(pathContext);
+            SetupAssetsAndProps(project, suppressedAdvisories: new[] { "https://test/advisory-1" });
+
+            var listPackageArgs = new ListPackageArgs(
+                path: project.ProjectPath,
+                packageSources: new List<PackageSource> { new PackageSource(pathContext.PackageSource) },
+                frameworks: new List<string>(),
+                ReportType.Vulnerable,
+                mockRenderer.Object,
+                includeTransitive: true,
+                prerelease: false,
+                highestPatch: false,
+                highestMinor: false,
+                new List<PackageSource> { auditSource },
+                mockLogger.Object,
+                CancellationToken.None
+            );
+
+            var listPackageCommandRunner = new ListPackageCommandRunner(new MSBuildAPIUtility(mockLogger.Object, virtualProjectBuilder: null));
+
+            // Act
+            (_, ListPackageReportModel reportModel) = await listPackageCommandRunner.GetReportDataAsync(listPackageArgs);
+
+            // Assert
+            ListPackageProjectModel projectModel = Assert.Single(reportModel.Projects);
+            ListPackageReportFrameworkPackage framework = Assert.Single(projectModel.TargetFrameworkPackages);
+            ListReportPackage package = Assert.Single(framework.TopLevelPackages);
+            PackageVulnerabilityMetadata remainingAdvisory = Assert.Single(package.Vulnerabilities);
+            Assert.Equal("https://test/advisory-2", remainingAdvisory.AdvisoryUrl.OriginalString);
+            Assert.Equal(3, remainingAdvisory.Severity);
+        }
+
+        [Fact]
+        public async Task GetReportDataAsync_WhenReportTypeIsVulnerableWithAuditSources_AndAllAdvisoriesSuppressed_ExcludesPackage()
+        {
+            // Arrange
+            using var mockServer = SetupMockServer();
+            var auditSource = new PackageSource(mockServer.Uri + "v3/index.json") { AllowInsecureConnections = true };
+
+            var mockRenderer = new Mock<IReportRenderer>();
+            var mockLogger = new Mock<ILogger>();
+
+            using var pathContext = new SimpleTestPathContext();
+            var project = SetupTestProject(pathContext);
+            SetupAssetsAndProps(project, suppressedAdvisories: new[] { "https://test/" });
+
+            var listPackageArgs = new ListPackageArgs(
+                path: project.ProjectPath,
+                packageSources: new List<PackageSource> { new PackageSource(pathContext.PackageSource) },
+                frameworks: new List<string>(),
+                ReportType.Vulnerable,
+                mockRenderer.Object,
+                includeTransitive: true,
+                prerelease: false,
+                highestPatch: false,
+                highestMinor: false,
+                new List<PackageSource> { auditSource },
+                mockLogger.Object,
+                CancellationToken.None
+            );
+
+            var listPackageCommandRunner = new ListPackageCommandRunner(new MSBuildAPIUtility(mockLogger.Object, virtualProjectBuilder: null));
+
+            // Act
+            (_, ListPackageReportModel reportModel) = await listPackageCommandRunner.GetReportDataAsync(listPackageArgs);
+
+            // Assert
+            ListPackageProjectModel projectModel = Assert.Single(reportModel.Projects);
+            ListPackageReportFrameworkPackage framework = Assert.Single(projectModel.TargetFrameworkPackages);
+            Assert.Empty(framework.TopLevelPackages);
+            Assert.Empty(framework.TransitivePackages);
+        }
+
+        [Fact]
         public async Task GetReportDataAsync_WithSolutionFilePassed_ShouldList()
         {
             // Arrange
@@ -546,6 +721,89 @@ namespace NuGet.XPlat.FuncTest
             Assert.Equal("1.0.0", result.Item2.Projects.First().TargetFrameworkPackages.First().TopLevelPackages.First().ResolvedVersion);
             Assert.Equal(2, result.Item2.Projects[0].TargetFrameworkPackages[0].TopLevelPackages.First().Vulnerabilities.First().Severity);
             Assert.Equal("https://test/", result.Item2.Projects[0].TargetFrameworkPackages[0].TopLevelPackages.First().Vulnerabilities.First().AdvisoryUrl.ToString());
+        }
+
+        [Fact]
+        public async Task GetReportDataAsync_WithSolutionFilePassed_UnloadsProjects()
+        {
+            // Arrange
+            var mockRenderer = new Mock<IReportRenderer>();
+            var mockLogger = new Mock<ILogger>();
+
+            using var pathContext = new SimpleTestPathContext();
+            var solution = SetupTestSolution(pathContext);
+            SetupAssetsAndProps(solution.Projects[0]);
+            string projectPath = solution.Projects[0].ProjectPath;
+
+            var listPackageArgs = new ListPackageArgs(
+                path: solution.SolutionPath,
+                packageSources: new List<PackageSource> { new PackageSource(pathContext.PackageSource) },
+                frameworks: new List<string>(),
+                ReportType.Default,
+                mockRenderer.Object,
+                includeTransitive: true,
+                prerelease: false,
+                highestPatch: false,
+                highestMinor: false,
+                auditSources: null,
+                mockLogger.Object,
+                CancellationToken.None
+            );
+
+            var listPackageCommandRunner = new ListPackageCommandRunner(new MSBuildAPIUtility(mockLogger.Object, virtualProjectBuilder: null));
+
+            // Act
+            var result = await listPackageCommandRunner.GetReportDataAsync(listPackageArgs);
+
+            // Assert
+            Assert.Equal(1, result.Item2.Projects.Single().TargetFrameworkPackages.Single().TopLevelPackages.Count);
+            // Evaluations must not accumulate in the global project collection across the projects in a solution.
+            Assert.Empty(Microsoft.Build.Evaluation.ProjectCollection.GlobalProjectCollection.GetLoadedProjects(projectPath));
+        }
+
+        [Fact]
+        public async Task GetReportDataAsync_WithItemsWithFalseCondition_DoesNotEvaluateThem()
+        {
+            // Arrange
+            var mockRenderer = new Mock<IReportRenderer>();
+            var mockLogger = new Mock<ILogger>();
+
+            using var pathContext = new SimpleTestPathContext();
+            var project = SetupTestProject(pathContext);
+            SetupAssetsAndProps(project);
+
+            // Like the SDK's default **/* item globs when EnableDefaultItems is false, which can walk an entire directory
+            // tree. This include fails if evaluated, so list must not evaluate items whose condition is false.
+            var projectXml = XDocument.Load(project.ProjectPath);
+            projectXml.Root.Add(
+                new XElement(projectXml.Root.Name.Namespace + "ItemGroup",
+                    new XAttribute("Condition", "false"),
+                    new XElement(projectXml.Root.Name.Namespace + "None",
+                        new XAttribute("Include", "$([System.IO.File]::ReadAllText('does-not-exist.txt'))"))));
+            projectXml.Save(project.ProjectPath);
+
+            var listPackageArgs = new ListPackageArgs(
+                path: project.ProjectPath,
+                packageSources: new List<PackageSource> { new PackageSource(pathContext.PackageSource) },
+                frameworks: new List<string>(),
+                ReportType.Default,
+                mockRenderer.Object,
+                includeTransitive: true,
+                prerelease: false,
+                highestPatch: false,
+                highestMinor: false,
+                auditSources: null,
+                mockLogger.Object,
+                CancellationToken.None
+            );
+
+            var listPackageCommandRunner = new ListPackageCommandRunner(new MSBuildAPIUtility(mockLogger.Object, virtualProjectBuilder: null));
+
+            // Act
+            var result = await listPackageCommandRunner.GetReportDataAsync(listPackageArgs);
+
+            // Assert
+            Assert.Equal(1, result.Item2.Projects.Single().TargetFrameworkPackages.Single().TopLevelPackages.Count);
         }
 
         [Fact]
@@ -680,7 +938,7 @@ namespace NuGet.XPlat.FuncTest
             return project;
         }
 
-        private void SetupAssetsAndProps(SimpleTestProjectContext project)
+        private void SetupAssetsAndProps(SimpleTestProjectContext project, IEnumerable<string> suppressedAdvisories = null)
         {
             Directory.CreateDirectory(project.ProjectExtensionsPath);
 
@@ -691,6 +949,13 @@ namespace NuGet.XPlat.FuncTest
                 "NuGet.XPlat.FuncTest.compiler.resources.Test.OnePackage.project.assets.json",
                 GetType()
             );
+            if (suppressedAdvisories != null)
+            {
+                string suppressedEntries = string.Join(", ", suppressedAdvisories.Select(a => $"\"{a}\": \"\""));
+                assetsContent = assetsContent.Replace(
+                    "\"auditMode\": \"direct\"",
+                    $"\"auditMode\": \"direct\", \"suppressedAdvisories\": {{ {suppressedEntries} }}");
+            }
             string propsContent = ResourceTestUtility.GetResource(
                 "NuGet.XPlat.FuncTest.compiler.resources.Test.ProjectA.csproj.nuget.g.props",
                 GetType()
@@ -700,7 +965,7 @@ namespace NuGet.XPlat.FuncTest
             File.WriteAllText(propsPath, propsContent);
         }
 
-        private static MockServer SetupMockServer()
+        private static MockServer SetupMockServer(string baseVulnerabilityJson = null)
         {
             var mockServer = new MockServer();
 
@@ -726,7 +991,7 @@ namespace NuGet.XPlat.FuncTest
         }}
     ]";
 
-            string baseVulnerabilityJson = $@"
+            baseVulnerabilityJson ??= $@"
     {{
         ""task"": [
             {{

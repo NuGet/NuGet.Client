@@ -184,6 +184,11 @@
         <target state="translated">Не удалось полностью удалить один или несколько пакетов: «{0}». Чтобы завершить удаление, перезапустите Visual Studio.</target>
         <note />
       </trans-unit>
+      <trans-unit id="Cmdlet_SkippingScript">
+        <source>Skipping script '{0}' because it was already run.</source>
+        <target state="translated">Пропускается сценарий "{0}", поскольку он уже выполнен.</target>
+        <note>{0} is the script path.</note>
+      </trans-unit>
       <trans-unit id="Cmdlet_TotalTime">
         <source>Time Elapsed: {0}</source>
         <target state="translated">Прошло времени: {0}</target>
@@ -229,6 +234,21 @@
         <source>Error: The Package Manager Console requires PowerShell 2.0 runtime, which is not detected on this machine. Install PowerShell 2.0 from http://support.microsoft.com/kb/968929 and restart Visual Studio.</source>
         <target state="translated">Ошибка. Для работы Package Manager Console требуется среда выполнения PowerShell 2.0, которая не обнаружена на этом компьютере. Установите PowerShell 2.0, воспользовавшись страницей по адресу http://support.microsoft.com/kb/968929, и перезапустите Visual Studio.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="InitScript_FeatureDisabled">
+        <source>This feature is not yet enabled.</source>
+        <target state="translated">Эта функция пока недоступна.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="InitScript_InvalidPath">
+        <source>'{0}' is not an installed tools/init.ps1 script in this solution. Use Get-PackageInitScript to list available scripts.</source>
+        <target state="translated">'{0}' не является установленным сценарием tools/init.ps1 в этом решении. Используйте Get-PackageInitScript для перечисления доступных сценариев.</target>
+        <note>{0} is the input path. {Locked="tools/init.ps1"}{Locked="Get-PackageInitScript"}</note>
+      </trans-unit>
+      <trans-unit id="InitScript_PackageNotFound">
+        <source>No installed tools/init.ps1 script matches package '{0}'. Use Get-PackageInitScript to list available scripts.</source>
+        <target state="translated">Нет какого-либо установленного сценария tools/init.ps1, соответствующего пакету "{0}". Используйте Get-PackageInitScript, чтобы перечислить доступные сценарии.</target>
+        <note>{0} is the package selector supplied by the user. {Locked="tools/init.ps1"}{Locked="Get-PackageInitScript"}</note>
       </trans-unit>
       <trans-unit id="PowerShellHostTitle">
         <source>Package Manager Console Host Version {0}</source>

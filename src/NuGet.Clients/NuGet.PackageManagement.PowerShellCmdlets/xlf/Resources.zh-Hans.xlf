@@ -184,6 +184,11 @@
         <target state="translated">无法完全卸载一个或多个包:“{0}”。重启 Visual Studio 以完成卸载。</target>
         <note />
       </trans-unit>
+      <trans-unit id="Cmdlet_SkippingScript">
+        <source>Skipping script '{0}' because it was already run.</source>
+        <target state="translated">正在跳过脚本“{0}”，因为该脚本已运行。</target>
+        <note>{0} is the script path.</note>
+      </trans-unit>
       <trans-unit id="Cmdlet_TotalTime">
         <source>Time Elapsed: {0}</source>
         <target state="translated">已用时间: {0}</target>
@@ -229,6 +234,21 @@
         <source>Error: The Package Manager Console requires PowerShell 2.0 runtime, which is not detected on this machine. Install PowerShell 2.0 from http://support.microsoft.com/kb/968929 and restart Visual Studio.</source>
         <target state="translated">错误: 在此计算机上没有检测到 Package Manager Console 需要的 PowerShell 2.0 运行时。请从 http://support.microsoft.com/kb/968929 安装 PowerShell 2.0 并重新启动 Visual Studio。</target>
         <note />
+      </trans-unit>
+      <trans-unit id="InitScript_FeatureDisabled">
+        <source>This feature is not yet enabled.</source>
+        <target state="translated">此功能尚未启用。</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="InitScript_InvalidPath">
+        <source>'{0}' is not an installed tools/init.ps1 script in this solution. Use Get-PackageInitScript to list available scripts.</source>
+        <target state="translated">'{0}' 不是此解决方案中安装的 tools/init.ps1 脚本。使用 Get-PackageInitScript 列出可用脚本。</target>
+        <note>{0} is the input path. {Locked="tools/init.ps1"}{Locked="Get-PackageInitScript"}</note>
+      </trans-unit>
+      <trans-unit id="InitScript_PackageNotFound">
+        <source>No installed tools/init.ps1 script matches package '{0}'. Use Get-PackageInitScript to list available scripts.</source>
+        <target state="translated">没有已安装的 tools/init.ps1 脚本与包“{0}”匹配。使用 Get-PackageInitScript 列出可用脚本。</target>
+        <note>{0} is the package selector supplied by the user. {Locked="tools/init.ps1"}{Locked="Get-PackageInitScript"}</note>
       </trans-unit>
       <trans-unit id="PowerShellHostTitle">
         <source>Package Manager Console Host Version {0}</source>
