@@ -18,7 +18,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             Option<bool> interactiveOption,
             Func<ILoggerWithColor> getLogger)
         {
-            Argument<string> groupIdArgument = CreateGroupIdArgument();
+            Argument<string> groupIdArgument = StageGroupCommand.CreateGroupIdArgument();
             var commonOptions = new StageCommandOptions(Strings.StageCommand_SourceOption);
             var nameOption = new Option<string?>("--name")
             {
@@ -51,23 +51,6 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             });
 
             groupCommand.Subcommands.Add(createCommand);
-        }
-
-        private static Argument<string> CreateGroupIdArgument()
-        {
-            var argument = new Argument<string>("GROUP_ID")
-            {
-                Arity = ArgumentArity.ExactlyOne,
-                Description = Strings.StageGroupCommand_GroupIdArgument,
-            };
-            argument.Validators.Add(result =>
-            {
-                if (result.Tokens.Count == 1 && !StagePushCommandRunner.IsValidGroupId(result.Tokens[0].Value))
-                {
-                    result.AddError(Strings.StagePushCommand_Error_InvalidGroup);
-                }
-            });
-            return argument;
         }
 
         private static string? ParseName(ArgumentResult result)

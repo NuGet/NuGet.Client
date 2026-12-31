@@ -8,7 +8,7 @@ using System.Text.Json.Serialization;
 
 namespace NuGet.Protocol
 {
-    internal sealed class PackageStagingPage<T> where T : class
+    internal class PackageStagingPage<T> where T : class
     {
         [JsonConstructor]
         internal PackageStagingPage(IReadOnlyList<T> items, int page, int pageSize, int totalCount)
