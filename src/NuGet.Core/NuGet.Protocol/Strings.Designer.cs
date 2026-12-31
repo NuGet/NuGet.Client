@@ -1041,14 +1041,6 @@ namespace NuGet.Protocol {
             }
         }
 
-        /// <summary>
-        ///   Looks up a localized string similar to The staging status endpoint &apos;{0}&apos; must use HTTPS..
-        /// </summary>
-        internal static string Staging_StatusRequiresHttps {
-            get {
-                return ResourceManager.GetString("Staging_StatusRequiresHttps", resourceCulture);
-            }
-        }
 
         /// <summary>
         ///   Looks up a localized string similar to The staging service returned HTTP {0}; expected HTTP 200..
@@ -1166,5 +1158,23 @@ namespace NuGet.Protocol {
                 return ResourceManager.GetString("Warning_SymbolServerNotConfigured", resourceCulture);
             }
         }
+        /// <summary>
+        ///   Looks up a localized string similar to The package staging endpoint &apos;{0}&apos; must use HTTPS..
+        /// </summary>
+        internal static string Staging_RequiresHttps {
+            get {
+                return ResourceManager.GetString("Staging_RequiresHttps", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The staging service returned HTTP {0}; expected HTTP {1}..
+        /// </summary>
+        internal static string Staging_ExpectedStatus {
+            get {
+                return ResourceManager.GetString("Staging_ExpectedStatus", resourceCulture);
+            }
+        }
+
     }
 }

@@ -18,7 +18,7 @@ using NuGet.Versioning;
 namespace NuGet.Protocol
 {
     /// <summary>
-    /// Provides operations for uploading and inspecting packages in a V3 package staging service.
+    /// Provides operations for uploading and managing artifacts in a V3 package staging service.
     /// </summary>
     public sealed class PackageStagingResourceV3 : INuGetResource
     {
@@ -26,6 +26,7 @@ namespace NuGet.Protocol
         private const string SymbolsRoute = "symbols";
         private const string ArtifactStatusPathFormat = "{0}/{1}/{2}/status";
 
+        private static readonly TimeSpan ManagementRequestTimeout = TimeSpan.FromMinutes(5);
         private static readonly JsonContext StagingJsonContext = new JsonContext(
             new JsonSerializerOptions(JsonContext.Default.Options)
             {
@@ -133,6 +134,74 @@ namespace NuGet.Protocol
                 cancellationToken: cancellationToken);
         }
 
+        /// <summary>
+        /// Deletes a staged package.
+        /// </summary>
+        /// <returns><see langword="true"/> if deleted; <see langword="false"/> if not found.</returns>
+        public Task<bool> DeletePackageAsync(
+            string id,
+            NuGetVersion version,
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            return DeleteAsync(id, version, PackageRoute, apiKey, logger, cancellationToken);
+        }
+
+        /// <summary>
+        /// Deletes a staged symbols artifact.
+        /// </summary>
+        /// <returns><see langword="true"/> if deleted; <see langword="false"/> if not found.</returns>
+        public Task<bool> DeleteSymbolsAsync(
+            string id,
+            NuGetVersion version,
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            return DeleteAsync(id, version, SymbolsRoute, apiKey, logger, cancellationToken);
+        }
+
+        private async Task<bool> DeleteAsync(
+            string id,
+            NuGetVersion version,
+            string route,
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            PackageIdValidator.Validate(id);
+            if (version is null)
+            {
+                throw new ArgumentNullException(nameof(version));
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            string path = $"{route}/{Uri.EscapeDataString(id)}/{Uri.EscapeDataString(version.ToNormalizedString())}";
+            Uri requestUri = CreateRequestUri(path, requireHttps: true);
+            var request = new HttpSourceRequest(() => CreateRequest(HttpMethod.Delete, requestUri, apiKey, logger))
+            {
+                RequestTimeout = ManagementRequestTimeout,
+                // A retry could delete content staged after an unconfirmed deletion.
+                MaxTries = 1,
+            };
+
+            return await _httpSource.ProcessResponseAsync(
+                request,
+                response =>
+                {
+                    if (response.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        return TaskResult.False;
+                    }
+
+                    EnsureManagementStatus(response, HttpStatusCode.NoContent);
+                    return TaskResult.True;
+                },
+                logger,
+                cancellationToken);
+        }
+
         private async Task<PackageStagingArtifact?> GetStatusAsync(
             string id,
             NuGetVersion version,
@@ -217,7 +286,7 @@ namespace NuGet.Protocol
             {
                 throw new FatalProtocolException(string.Format(
                     CultureInfo.CurrentCulture,
-                    Strings.Staging_StatusRequiresHttps,
+                    Strings.Staging_RequiresHttps,
                     requestUri));
             }
             if (!allowInsecureConnections && requestUri.Scheme == Uri.UriSchemeHttp)
@@ -307,6 +376,18 @@ namespace NuGet.Protocol
             catch (JsonException)
             {
                 throw new FatalProtocolException(Strings.Staging_InvalidResponse);
+            }
+        }
+
+        private static void EnsureManagementStatus(HttpResponseMessage response, HttpStatusCode expectedStatusCode)
+        {
+            if (response.StatusCode != expectedStatusCode)
+            {
+                throw new FatalProtocolException(string.Format(
+                    CultureInfo.CurrentCulture,
+                    Strings.Staging_ExpectedStatus,
+                    (int)response.StatusCode,
+                    (int)expectedStatusCode));
             }
         }
 

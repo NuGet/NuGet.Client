@@ -5,17 +5,14 @@ using System;
 using System.Collections.Generic;
 using System.CommandLine;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
-using Moq;
 using NuGet.CommandLine.XPlat;
 using NuGet.CommandLine.XPlat.Commands.Package.Stage;
 using NuGet.Common;
 using NuGet.Configuration;
 using NuGet.Packaging.Core;
-using NuGet.Protocol;
 using NuGet.Protocol.Core.Types;
 using NuGet.Test.Utility;
 using Test.Utility;
@@ -55,7 +52,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             const string SourceUrl = "https://unit.test/feed/v3?format=json";
             using var source = new StageTestSource(SourceUrl, configureSource: false);
 
-            await Assert.ThrowsAsync<FatalProtocolException>(() => source.CreateRunner().ConnectAsync(SourceUrl, null, default));
+            await Assert.ThrowsAsync<FatalProtocolException>(() => source.CreateSource().ConnectAsync(SourceUrl, null, default));
 
             Assert.Empty(source.ServiceIndexRequests);
         }
@@ -67,7 +64,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             using var source = new StageTestSource(SourceUrl, configureSource: false);
             source.Settings.AddOrUpdate(ConfigurationConstants.PackageSources, new SourceItem("staging", SourceUrl, protocolVersion: "3"));
 
-            var (resource, _) = await source.CreateRunner().ConnectAsync("staging", null, default);
+            var (resource, _) = await source.CreateSource().ConnectAsync("staging", null, default);
 
             Assert.Equal(new Uri("https://unit.test/staging/"), resource.SourceUri);
         }
@@ -79,7 +76,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             const string ConfiguredUrl = "https://unit.test/v3/index.json";
             using var source = new StageTestSource(SourceUrl, configuredSourceUrl: ConfiguredUrl);
 
-            await source.CreateRunner().ConnectAsync(SourceUrl, null, default);
+            await source.CreateSource().ConnectAsync(SourceUrl, null, default);
 
             Assert.Equal(SourceUrl, Assert.Single(source.ServiceIndexRequests));
         }
@@ -93,7 +90,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             const string RequestUrl = "https://unit.test/v3/index.json";
             using var source = new StageTestSource(RequestUrl, configuredSourceUrl: ConfiguredUrl);
 
-            await source.CreateRunner().ConnectAsync(argument, null, default);
+            await source.CreateSource().ConnectAsync(argument, null, default);
 
             Assert.Equal(ConfiguredUrl, Assert.Single(source.ServiceIndexRequests));
         }
@@ -107,7 +104,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             using var source = new StageTestSource(SourceUrl, configuredSourceUrl: "https://UNIT.TEST:443/v3/index.json");
             source.Settings.AddOrUpdate(ConfigurationConstants.PackageSources, new SourceItem("exact", SourceUrl));
 
-            await source.CreateRunner().ConnectAsync(argument, null, default);
+            await source.CreateSource().ConnectAsync(argument, null, default);
 
             Assert.Equal(SourceUrl, Assert.Single(source.ServiceIndexRequests));
         }
@@ -118,15 +115,15 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
         public async Task ConnectAsync_WithNuGetOrgKeyAlias_UsesSameUrlSpelling(string keyUrl)
         {
             using var source = new StageTestSource("https://api.nuget.org/v3/index.json");
-            StageViewCommandRunner runner = source.CreateRunner();
+            StageSource stageSource = source.CreateSource();
             SettingsUtility.SetEncryptedValueForAddItem(
                 source.Settings, ConfigurationConstants.ApiKeys, NuGetConstants.DefaultGalleryServerUrl + "/", "alias-key");
 
-            var (_, unmatchedKey) = await runner.ConnectAsync("staging", null, default);
+            var (_, unmatchedKey) = await stageSource.ConnectAsync("staging", null, default);
 
             SettingsUtility.SetEncryptedValueForAddItem(
                 source.Settings, ConfigurationConstants.ApiKeys, keyUrl, "replacement-key");
-            var (_, matchedKey) = await runner.ConnectAsync("staging", null, default);
+            var (_, matchedKey) = await stageSource.ConnectAsync("staging", null, default);
 
             Assert.Null(unmatchedKey);
             Assert.Equal("replacement-key", matchedKey);
@@ -147,7 +144,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             ISettings mergedSettings = Settings.LoadSettingsGivenConfigPaths(
                 [Assert.Single(source.Settings.GetConfigFilePaths()), userConfig.NuGetConfig]);
 
-            var (_, apiKey) = await source.CreateRunner(settings: mergedSettings).ConnectAsync("staging", null, default);
+            var (_, apiKey) = await source.CreateSource(settings: mergedSettings).ConnectAsync("staging", null, default);
 
             Assert.Equal("repository-key", apiKey);
         }
@@ -169,7 +166,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
                 SettingsUtility.SetEncryptedValueForAddItem(source.Settings, ConfigurationConstants.ApiKeys, "https://unit.test/staging/", "endpoint-key");
             }
 
-            var (_, apiKey) = await source.CreateRunner().ConnectAsync(RequestedUrl, null, default);
+            var (_, apiKey) = await source.CreateSource().ConnectAsync(RequestedUrl, null, default);
 
             Assert.Equal(ConfiguredUrl, Assert.Single(source.ServiceIndexRequests));
             Assert.Equal(expectedKey, apiKey);
@@ -212,7 +209,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             RootCommand root = CreateViewRoot(source, (args, _) =>
             {
                 actual = args;
-                return source.CreateRunner();
+                return new StageViewCommandRunner(source.CreateSource());
             }, interactiveOption);
 
             string commandLine = "view Example@1.0 -s staging -k key --configfile NuGet.Config";
@@ -234,7 +231,7 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             using var source = new StageTestSource();
 
             var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
-                source.CreateRunner().ConnectAsync(sourceUrl, null, default));
+                source.CreateSource().ConnectAsync(sourceUrl, null, default));
 
             Assert.Equal(Strings.StageCommand_InvalidSource, exception.Message);
             Assert.Empty(source.ServiceIndexRequests);
@@ -284,7 +281,8 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             source.Respond((symbolsOnly ? PackageRoute : SymbolsRoute) + "/status", HttpStatusCode.NotFound);
             var environment = new TestEnvironmentVariableReader(new Dictionary<string, string> { ["NUGET_API_KEY"] = "environment" });
 
-            int exitCode = await source.CreateRunner(environment).RunAsync(
+            var runner = new StageViewCommandRunner(source.CreateSource(environment));
+            int exitCode = await runner.RunAsync(
                 PackageIdentity.Parse("Example@1.0"),
                 new StageCommonArgs { Source = "staging", ApiKey = "explicit" }, source.Logger, default);
 
@@ -309,7 +307,8 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             source.Respond(PackageRoute + "/status", HttpStatusCode.NotFound);
             source.Respond(SymbolsRoute + "/status", HttpStatusCode.NotFound);
 
-            var exception = await Assert.ThrowsAsync<FatalProtocolException>(() => source.CreateRunner().RunAsync(
+            var runner = new StageViewCommandRunner(source.CreateSource());
+            var exception = await Assert.ThrowsAsync<FatalProtocolException>(() => runner.RunAsync(
                 PackageIdentity.Parse("Example@1.0"), new StageCommonArgs { Source = "staging" }, source.Logger, default));
 
             Assert.Contains("No staged package or symbols found", exception.Message);
@@ -330,71 +329,6 @@ namespace NuGet.CommandLine.Xplat.Tests.Commands.Package.Stage
             var root = new RootCommand();
             StageViewCommand.Register(root, interactiveOption ?? new Option<bool>("--interactive"), () => source.Logger, createRunner);
             return root;
-        }
-
-        private sealed class StageTestSource : IDisposable
-        {
-            private const string SourceUrl = "https://unit.test/v3/index.json";
-            private const string StagingUrl = "https://unit.test/staging/";
-            private readonly SimpleTestPathContext _pathContext = new();
-            private readonly Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>> _responses = new();
-            private readonly TestHttpSource _httpSource;
-            private readonly Mock<ILoggerWithColor> _logger = new();
-
-            internal StageTestSource(string sourceUrl = SourceUrl, bool configureSource = true, string? configuredSourceUrl = null)
-            {
-                if (configureSource)
-                {
-                    _pathContext.Settings.AddSource("staging", configuredSourceUrl ?? sourceUrl);
-                }
-                Settings = XPlatUtility.ProcessConfigFile(_pathContext.NuGetConfig);
-                _responses[sourceUrl] = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent(
-                        $$"""{"version":"3.0.0","resources":[{"@id":"{{StagingUrl}}","@type":"PackageStaging/1.0.0"}]}"""),
-                });
-                _httpSource = new TestHttpSource(new PackageSource(sourceUrl), _responses)
-                {
-                    HttpSourceCachedRequestInspector = request => ServiceIndexRequests.Add(request.Uri),
-                };
-                _logger.Setup(logger => logger.LogMinimal(It.IsAny<string>())).Callback<string>(Messages.Add);
-                _logger.Setup(logger => logger.LogError(It.IsAny<string>())).Callback<string>(Errors.Add);
-            }
-
-            internal ISettings Settings { get; }
-            internal ILoggerWithColor Logger => _logger.Object;
-            internal List<string> Messages { get; } = new();
-            internal List<string> Errors { get; } = new();
-            internal List<string> ServiceIndexRequests { get; } = new();
-            internal List<(HttpMethod Method, string Route, string? ApiKey)> Requests { get; } = new();
-
-            internal StageViewCommandRunner CreateRunner(IEnvironmentVariableReader? environment = null, ISettings? settings = null)
-            {
-                settings ??= Settings;
-                var provider = new Lazy<INuGetResourceProvider>(() => new TestHttpSourceProvider(new Dictionary<string, string>(), _httpSource));
-                var repositories = new SourceRepositoryProvider(new PackageSourceProvider(settings),
-                    new[] { provider }.Concat(Repository.Provider.GetCoreV3()));
-                return new(settings, repositories, environment ?? TestEnvironmentVariableReader.EmptyInstance);
-            }
-
-            internal void Respond(string route, HttpStatusCode status, string? body = null)
-            {
-                _responses[StagingUrl + route] = request =>
-                {
-                    Requests.Add((request.Method, route, request.Headers.TryGetValues(ProtocolConstants.ApiKeyHeader, out var values)
-                        ? values.Single() : null));
-                    return Task.FromResult(new HttpResponseMessage(status)
-                    {
-                        Content = body is null ? null : new StringContent(body),
-                    });
-                };
-            }
-
-            public void Dispose()
-            {
-                _httpSource.Dispose();
-                _pathContext.Dispose();
-            }
         }
     }
 }
