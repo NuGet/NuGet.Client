@@ -28,6 +28,7 @@ NuGet.Protocol.PackageStagingGroupReference.Name.get -> string?
 NuGet.Protocol.PackageStagingPromotionBlocker
 NuGet.Protocol.PackageStagingPromotionBlocker.Code.get -> string!
 NuGet.Protocol.PackageStagingPromotionBlocker.Message.get -> string!
+NuGet.Protocol.PackageStagingResourceV3.CreateGroupAsync(string! id, string! name, string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<NuGet.Protocol.PackageStagingGroup!>!
 NuGet.Protocol.PackageStagingResourceV3.DeletePackageAsync(string! id, NuGet.Versioning.NuGetVersion! version, string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 NuGet.Protocol.PackageStagingResourceV3.DeleteSymbolsAsync(string! id, NuGet.Versioning.NuGetVersion! version, string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 NuGet.Protocol.PackageStagingResourceV3.GetGroupsAsync(string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NuGet.Protocol.PackageStagingGroup!>!>!

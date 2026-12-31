@@ -9,6 +9,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading;
@@ -200,6 +201,60 @@ namespace NuGet.Protocol
         {
             return GetInventoryAsync(
                 GroupsRoute, StagingJsonContext.StagingGroupPage, static group => group.Id, apiKey, logger, cancellationToken);
+        }
+
+        /// <summary>
+        /// Creates a staging group with an ID and display name.
+        /// </summary>
+        public async Task<PackageStagingGroup> CreateGroupAsync(
+            string id,
+            string name,
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            ValidateGroupId(id);
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                throw new ArgumentException(Strings.Argument_Cannot_Be_Null_Or_Empty, nameof(name));
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            Uri requestUri = CreateRequestUri(GroupsRoute, requireHttps: true);
+            string body = JsonSerializer.Serialize(
+                new PackageStagingGroupCreateRequest(id, name), StagingJsonContext.PackageStagingGroupCreateRequest);
+            var request = new HttpSourceRequest(() =>
+            {
+                HttpRequestMessage message = CreateRequest(HttpMethod.Post, requestUri, apiKey, logger);
+                message.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                return message;
+            })
+            {
+                RequestTimeout = ManagementRequestTimeout,
+                // An unconfirmed response does not mean the group was not created.
+                MaxTries = 1,
+            };
+
+            PackageStagingGroup group = await _httpSource.ProcessResponseAsync(
+                request,
+                response => ReadManagementResponseAsync(
+                    response, HttpStatusCode.Created, StagingJsonContext.PackageStagingGroup, cancellationToken),
+                logger,
+                cancellationToken);
+            if (!string.Equals(group.Id, id, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FatalProtocolException(Strings.Staging_InvalidResponse);
+            }
+
+            return group;
+        }
+
+        private static void ValidateGroupId(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id) || id is "." or "..")
+            {
+                throw new ArgumentException(Strings.Staging_InvalidGroupId, nameof(id));
+            }
         }
 
         private async Task<IReadOnlyList<T>> GetInventoryAsync<T>(

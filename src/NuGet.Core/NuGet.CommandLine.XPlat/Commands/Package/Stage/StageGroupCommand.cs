@@ -23,6 +23,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             };
 
             StageGroupListCommand.Register(groupCommand, interactiveOption, getLogger);
+            StageGroupCreateCommand.Register(groupCommand, interactiveOption, getLogger);
             stageCommand.Subcommands.Add(groupCommand);
         }
     }

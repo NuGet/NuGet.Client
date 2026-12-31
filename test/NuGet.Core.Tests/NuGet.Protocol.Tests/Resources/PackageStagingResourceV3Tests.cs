@@ -445,6 +445,49 @@ namespace NuGet.Protocol.Tests.Resources
             Assert.Equal(Strings.Staging_InconsistentPages, exception.Message);
         }
 
+        [Theory]
+        [InlineData(HttpStatusCode.OK)]
+        [InlineData(HttpStatusCode.ServiceUnavailable)]
+        public async Task CreateGroupAsync_WhenCreationIsNotConfirmed_ThrowsWithoutRetrying(HttpStatusCode statusCode)
+        {
+            const string Endpoint = "https://unit.test/staging/";
+            int attempts = 0;
+            using var source = new TestHttpSource(new PackageSource(Endpoint), new Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>>
+            {
+                [Endpoint + "groups"] = _ =>
+                {
+                    attempts++;
+                    return Task.FromResult(new HttpResponseMessage(statusCode));
+                },
+            });
+            var resource = new PackageStagingResourceV3(new Uri(Endpoint), source);
+
+            var exception = await Assert.ThrowsAsync<FatalProtocolException>(() => resource.CreateGroupAsync(
+                "release", "Release", null, NullLogger.Instance, CancellationToken.None));
+
+            Assert.Equal(string.Format(CultureInfo.CurrentCulture, Strings.Staging_ExpectedStatus, (int)statusCode, 201), exception.Message);
+            Assert.Equal(1, attempts);
+        }
+
+        [Fact]
+        public async Task CreateGroupAsync_WhenResponseIdentifiesAnotherGroup_Throws()
+        {
+            const string Endpoint = "https://unit.test/staging/";
+            using var source = new TestHttpSource(new PackageSource(Endpoint), new Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>>
+            {
+                [Endpoint + "groups"] = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent("""{"id":"another","name":"Release","itemCount":0,"canPromote":false}"""),
+                }),
+            });
+            var resource = new PackageStagingResourceV3(new Uri(Endpoint), source);
+
+            var exception = await Assert.ThrowsAsync<FatalProtocolException>(() => resource.CreateGroupAsync(
+                "release", "Release", null, NullLogger.Instance, CancellationToken.None));
+
+            Assert.Equal(Strings.Staging_InvalidResponse, exception.Message);
+        }
+
         private static string Page(int page, string id, int totalCount)
             => $$"""
                 {"page":{{page}},"pageSize":1,"totalCount":{{totalCount}},"items":[

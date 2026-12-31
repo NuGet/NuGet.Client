@@ -1185,5 +1185,14 @@ namespace NuGet.Protocol {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to A valid staging group ID is required..
+        /// </summary>
+        internal static string Staging_InvalidGroupId {
+            get {
+                return ResourceManager.GetString("Staging_InvalidGroupId", resourceCulture);
+            }
+        }
+
     }
 }
