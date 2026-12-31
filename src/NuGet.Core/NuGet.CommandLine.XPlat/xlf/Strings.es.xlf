@@ -1399,6 +1399,31 @@ La búsqueda es una comparación de cadenas que no diferencia mayúsculas de min
         <target state="new">Configured package source name or HTTPS V3 service index URL. Defaults to DefaultPushSource in NuGet.Config.</target>
         <note />
       </trans-unit>
+      <trans-unit id="StageGroupCommand_Description">
+        <source>Manages staging groups.</source>
+        <target state="new">Manages staging groups.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageGroupCommand_ListDescription">
+        <source>Lists staging groups.</source>
+        <target state="new">Lists staging groups.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageListCommand_GroupsHeading">
+        <source>Groups</source>
+        <target state="new">Groups</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageListCommand_NoGroups">
+        <source>No staging groups found.</source>
+        <target state="new">No staging groups found.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageListCommand_Verbosity">
+        <source>The level of detail to display. The default is normal.</source>
+        <target state="new">The level of detail to display. The default is normal.</target>
+        <note>Do not translate the command line value 'normal'.</note>
+      </trans-unit>
       <trans-unit id="StageOutput_Artifact">
         <source>{0}@{1} ({2})</source>
         <target state="new">{0}@{1} ({2})</target>
@@ -1414,6 +1439,11 @@ La búsqueda es una comparación de cadenas que no diferencia mayúsculas de min
         <target state="new">  Can promote: {0}</target>
         <note>0 - localized Yes or No</note>
       </trans-unit>
+      <trans-unit id="StageOutput_Created">
+        <source>  Created: {0}</source>
+        <target state="new">  Created: {0}</target>
+        <note>0 - group creation date and time</note>
+      </trans-unit>
       <trans-unit id="StageOutput_Expires">
         <source>  Expires: {0}</source>
         <target state="new">  Expires: {0}</target>
@@ -1424,10 +1454,20 @@ La búsqueda es una comparación de cadenas que no diferencia mayúsculas de min
         <target state="new">  Group: {0}</target>
         <note>0 - group ID</note>
       </trans-unit>
+      <trans-unit id="StageOutput_GroupName">
+        <source>  Name: {0}</source>
+        <target state="new">  Name: {0}</target>
+        <note>0 - group name</note>
+      </trans-unit>
       <trans-unit id="StageOutput_GroupNameAndId">
         <source>  Group: {0} ({1})</source>
         <target state="new">  Group: {0} ({1})</target>
         <note>0 - group name; 1 - group ID</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_ItemCount">
+        <source>  Artifacts: {0}</source>
+        <target state="new">  Artifacts: {0}</target>
+        <note>0 - number of artifacts in the group</note>
       </trans-unit>
       <trans-unit id="StageOutput_Listed">
         <source>  Listed: {0}</source>

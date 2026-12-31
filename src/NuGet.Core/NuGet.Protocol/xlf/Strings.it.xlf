@@ -570,9 +570,14 @@ The "ms" should be localized to the abbreviation for milliseconds.</note>
         <target state="new">The staging service returned HTTP {0}; expected HTTP {1}.</target>
         <note>0 - actual HTTP status code; 1 - expected HTTP status code</note>
       </trans-unit>
+      <trans-unit id="Staging_InconsistentPages">
+        <source>The staging service returned inconsistent pages. The staging inventory may have changed; run the command again.</source>
+        <target state="new">The staging service returned inconsistent pages. The staging inventory may have changed; run the command again.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="Staging_InvalidResponse">
-        <source>The staging service returned an invalid artifact response.</source>
-        <target state="new">The staging service returned an invalid artifact response.</target>
+        <source>The staging service returned an invalid response.</source>
+        <target state="new">The staging service returned an invalid response.</target>
         <note />
       </trans-unit>
       <trans-unit id="Staging_RequiresHttps">
