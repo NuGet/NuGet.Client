@@ -3257,6 +3257,14 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Lists staging groups and ungrouped packages and symbols..
+        /// </summary>
+        internal static string StageListCommand_Description {
+            get {
+                return ResourceManager.GetString("StageListCommand_Description", resourceCulture);
+            }
+        }
 
         /// <summary>
         ///   Looks up a localized string similar to The level of detail to display. The default is normal..
@@ -3276,6 +3284,14 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Ungrouped packages and symbols.
+        /// </summary>
+        internal static string StageListCommand_ArtifactsHeading {
+            get {
+                return ResourceManager.GetString("StageListCommand_ArtifactsHeading", resourceCulture);
+            }
+        }
 
         /// <summary>
         ///   Looks up a localized string similar to No staging groups found..
@@ -3286,7 +3302,23 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to No ungrouped packages or symbols found..
+        /// </summary>
+        internal static string StageListCommand_NoArtifacts {
+            get {
+                return ResourceManager.GetString("StageListCommand_NoArtifacts", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Grouped artifacts not shown because their groups were not returned: {0}..
+        /// </summary>
+        internal static string StageListCommand_OmittedGroupedArtifacts {
+            get {
+                return ResourceManager.GetString("StageListCommand_OmittedGroupedArtifacts", resourceCulture);
+            }
+        }
 
         /// <summary>
         ///   Looks up a localized string similar to   Name: {0}.

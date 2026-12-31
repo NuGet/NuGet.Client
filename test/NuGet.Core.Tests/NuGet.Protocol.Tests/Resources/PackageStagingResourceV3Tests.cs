@@ -409,6 +409,48 @@ namespace NuGet.Protocol.Tests.Resources
             Assert.Contains("204", exception.Message);
         }
 
+        [Theory]
+        [InlineData("tenant=abc&token=a%26b%3Dc&pageSize=1")]
+        [InlineData("page=9&tenant=abc&PAGE=8&token=a%26b%3Dc&p%61ge&pageSize=1")]
+        public async Task GetPackagesAsync_WhenServerPaginates_ReturnsAllPagesAndPreservesOtherQueryParameters(string query)
+        {
+            string endpoint = $"https://unit.test/staging/?{query}";
+            const string PackageUrl = "https://unit.test/staging/package?tenant=abc&token=a%26b%3Dc&pageSize=1";
+            using var source = new TestHttpSource(new PackageSource(endpoint), new Dictionary<string, string>
+            {
+                [$"{PackageUrl}&page=1"] = Page(1, "first", totalCount: 2),
+                [$"{PackageUrl}&page=2"] = Page(2, "second", totalCount: 2),
+            });
+            var resource = new PackageStagingResourceV3(new Uri(endpoint), source);
+
+            IReadOnlyList<PackageStagingArtifact> packages = await resource.GetPackagesAsync(null, NullLogger.Instance, CancellationToken.None);
+
+            Assert.Equal(["first", "second"], packages.Select(artifact => artifact.Id));
+        }
+
+        [Fact]
+        public async Task GetPackagesAsync_WhenPageCountsChange_FailsInsteadOfReturningPartialInventory()
+        {
+            const string Endpoint = "https://unit.test/staging/";
+            using var source = new TestHttpSource(new PackageSource(Endpoint), new Dictionary<string, string>
+            {
+                [Endpoint + "package?page=1"] = Page(1, "first", totalCount: 2),
+                [Endpoint + "package?page=2"] = Page(2, "second", totalCount: 3),
+            });
+            var resource = new PackageStagingResourceV3(new Uri(Endpoint), source);
+
+            var exception = await Assert.ThrowsAsync<FatalProtocolException>(() =>
+                resource.GetPackagesAsync(null, NullLogger.Instance, CancellationToken.None));
+
+            Assert.Equal(Strings.Staging_InconsistentPages, exception.Message);
+        }
+
+        private static string Page(int page, string id, int totalCount)
+            => $$"""
+                {"page":{{page}},"pageSize":1,"totalCount":{{totalCount}},"items":[
+                    {"id":"{{id}}","version":"1.0.0","kind":"package","status":"ready","canPromote":true,"group":null}]}
+                """;
+
         private static async Task<PackageStagingArtifact?> GetArtifactStatusAsync(
             bool symbols,
             string responseBody,

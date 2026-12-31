@@ -25,6 +25,18 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             Description = Strings.Option_ConfigFile,
         };
 
+        internal static Option<StageOutputVerbosity> CreateVerbosityOption()
+        {
+            var option = new Option<StageOutputVerbosity>("--verbosity", "-v")
+            {
+                Arity = ArgumentArity.ExactlyOne,
+                Description = Strings.StageListCommand_Verbosity,
+                DefaultValueFactory = _ => StageOutputVerbosity.Normal,
+            };
+            option.AcceptOnlyFromAmong("minimal", "normal", "detailed");
+            return option;
+        }
+
         internal void AddTo(Command command, Option<bool> interactiveOption)
         {
             command.Options.Add(SourceOption);

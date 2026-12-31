@@ -167,6 +167,30 @@ namespace NuGet.Protocol
         }
 
         /// <summary>
+        /// Lists staged packages, including packages in groups.
+        /// </summary>
+        public Task<IReadOnlyList<PackageStagingArtifact>> GetPackagesAsync(
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            return GetInventoryAsync(
+                PackageRoute, StagingJsonContext.StagingArtifactPage, GetArtifactIdentity, apiKey, logger, cancellationToken);
+        }
+
+        /// <summary>
+        /// Lists staged symbols, including symbols in groups.
+        /// </summary>
+        public Task<IReadOnlyList<PackageStagingArtifact>> GetSymbolsAsync(
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            return GetInventoryAsync(
+                SymbolsRoute, StagingJsonContext.StagingArtifactPage, GetArtifactIdentity, apiKey, logger, cancellationToken);
+        }
+
+        /// <summary>
         /// Lists staging groups without retrieving their members.
         /// </summary>
         public Task<IReadOnlyList<PackageStagingGroup>> GetGroupsAsync(
@@ -221,6 +245,14 @@ namespace NuGet.Protocol
             {
                 RequestTimeout = ManagementRequestTimeout,
             };
+        }
+
+        private static string GetArtifactIdentity(PackageStagingArtifact artifact)
+        {
+            string version = NuGetVersion.TryParse(artifact.Version, out NuGetVersion? parsed)
+                ? parsed.ToNormalizedString()
+                : artifact.Version;
+            return $"{artifact.Kind}/{artifact.Id}/{version}";
         }
 
         private async Task<bool> DeleteAsync(

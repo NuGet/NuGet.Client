@@ -32,6 +32,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             StagePushCommand.Register(stageCommand, interactiveOption, getLogger);
             StageViewCommand.Register(stageCommand, interactiveOption, getLogger);
             StageDeleteCommand.Register(stageCommand, interactiveOption, getLogger);
+            StageListCommand.Register(stageCommand, interactiveOption, getLogger);
             StageGroupCommand.Register(stageCommand, interactiveOption, getLogger);
             rootCommand.Subcommands.Add(stageCommand);
         }

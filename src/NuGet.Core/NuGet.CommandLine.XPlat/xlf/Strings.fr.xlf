@@ -1409,15 +1409,35 @@ La recherche est une comparaison de chaînes qui ne respecte pas la casse à l�
         <target state="new">Lists staging groups.</target>
         <note />
       </trans-unit>
+      <trans-unit id="StageListCommand_ArtifactsHeading">
+        <source>Ungrouped packages and symbols</source>
+        <target state="new">Ungrouped packages and symbols</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageListCommand_Description">
+        <source>Lists staging groups and ungrouped packages and symbols.</source>
+        <target state="new">Lists staging groups and ungrouped packages and symbols.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="StageListCommand_GroupsHeading">
         <source>Groups</source>
         <target state="new">Groups</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageListCommand_NoArtifacts">
+        <source>No ungrouped packages or symbols found.</source>
+        <target state="new">No ungrouped packages or symbols found.</target>
         <note />
       </trans-unit>
       <trans-unit id="StageListCommand_NoGroups">
         <source>No staging groups found.</source>
         <target state="new">No staging groups found.</target>
         <note />
+      </trans-unit>
+      <trans-unit id="StageListCommand_OmittedGroupedArtifacts">
+        <source>Grouped artifacts not shown because their groups were not returned: {0}.</source>
+        <target state="new">Grouped artifacts not shown because their groups were not returned: {0}.</target>
+        <note>0 - number of grouped artifacts whose groups were not returned in the list</note>
       </trans-unit>
       <trans-unit id="StageListCommand_Verbosity">
         <source>The level of detail to display. The default is normal.</source>
