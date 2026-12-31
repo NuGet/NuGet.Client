@@ -4294,8 +4294,9 @@ EndGlobal";
             buildResult.AllOutput.Should().Contain("NU1702");
         }
 
-        // When a referenced project has an empty/invalid TargetFramework, the error should be attributed
-        // to the offending project (ProjectB), not the referencing project (ProjectA) or the solution.
+        // ProjectA -> ProjectC -> ProjectB, where ProjectB has an empty/invalid TargetFramework.
+        // The NU1105 error should be attributed to the offending project (ProjectB), not the referencing projects or the solution,
+        // and the projects that reference it directly or transitively should fail with NU1201.
         [Theory]
         [InlineData("", false, false)]
         [InlineData("invalid", false, false)]
@@ -4324,26 +4325,21 @@ EndGlobal";
                 ProjectFileUtils.WriteXmlToFile(xml, stream);
             }
 
-            // Create ProjectA (valid TFM) with a ProjectReference to ProjectB
+            // Create ProjectC (valid TFM) with a ProjectReference to ProjectB
+            var projectCName = "ProjectC";
+            var projectCDirectory = Path.Combine(testDirectory, projectCName);
+            var projectCFile = Path.Combine(projectCDirectory, $"{projectCName}.csproj");
+            _dotnetFixture.CreateDotnetNewProject(testDirectory, projectCName, "classlib", testOutputHelper: _testOutputHelper);
+            AddProjectReference(projectCFile, projectBFile);
+
+            // Create ProjectA (valid TFM) with a ProjectReference to ProjectC
             var projectAName = "ProjectA";
             var projectADirectory = Path.Combine(testDirectory, projectAName);
             var projectAFile = Path.Combine(projectADirectory, $"{projectAName}.csproj");
             _dotnetFixture.CreateDotnetNewProject(testDirectory, projectAName, "classlib", testOutputHelper: _testOutputHelper);
+            AddProjectReference(projectAFile, projectCFile);
 
-            using (var stream = File.Open(projectAFile, FileMode.Open, FileAccess.ReadWrite))
-            {
-                var xml = XDocument.Load(stream);
-                ProjectFileUtils.AddItem(
-                    xml,
-                    "ProjectReference",
-                    projectBFile,
-                    string.Empty,
-                    new Dictionary<string, string>(),
-                    new Dictionary<string, string>());
-                ProjectFileUtils.WriteXmlToFile(xml, stream);
-            }
-
-            // Act - restore ProjectA (which references ProjectB with the bad TFM)
+            // Act - restore ProjectA (which transitively references ProjectB with the bad TFM)
             var additionalArgs = useStaticGraphRestore ? "/p:RestoreUseStaticGraphEvaluation=true" : string.Empty;
             var environmentVariables = new Dictionary<string, string>
             {
@@ -4374,6 +4370,30 @@ EndGlobal";
                 var expectedMessage = string.Format(NuGet.Commands.Strings.SpecValidationInvalidFramework, invalidTargetFramework);
                 projectBLockFile.LogMessages[0].Message.Should().Be(expectedMessage);
                 result.AllOutput.Should().Contain(expectedMessage);
+            }
+
+            // Assert - the projects referencing ProjectB fail because ProjectB doesn't support any compatible framework
+            foreach (var projectDirectory in new[] { projectADirectory, projectCDirectory })
+            {
+                var assetsFile = Path.Combine(projectDirectory, "obj", "project.assets.json");
+                File.Exists(assetsFile).Should().BeTrue();
+                var logMessage = new LockFileFormat().Read(assetsFile).LogMessages.Should().ContainSingle().Subject;
+                logMessage.Code.Should().Be(NuGetLogCode.NU1201);
+                logMessage.Message.Should().Contain(projectBName);
+            }
+
+            static void AddProjectReference(string projectFile, string referencedProjectFile)
+            {
+                using var stream = File.Open(projectFile, FileMode.Open, FileAccess.ReadWrite);
+                var xml = XDocument.Load(stream);
+                ProjectFileUtils.AddItem(
+                    xml,
+                    "ProjectReference",
+                    referencedProjectFile,
+                    string.Empty,
+                    new Dictionary<string, string>(),
+                    new Dictionary<string, string>());
+                ProjectFileUtils.WriteXmlToFile(xml, stream);
             }
         }
 
