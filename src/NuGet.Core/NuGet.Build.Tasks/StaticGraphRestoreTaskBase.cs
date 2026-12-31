@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -23,7 +24,15 @@ namespace NuGet.Build.Tasks
     /// Represents a base class for tasks that use the out-of-proc NuGet.Build.Tasks.Console to perform restore operations with MSBuild's static graph.
     /// </summary>
     public abstract class StaticGraphRestoreTaskBase : Microsoft.Build.Utilities.Task, ICancelableTask, IDisposable
+#if !NETFRAMEWORK
+        , IMultiThreadableTask
+#endif
     {
+#if !NETFRAMEWORK
+        /// <inheritdoc />
+        public TaskEnvironment TaskEnvironment { get; set; } = TaskEnvironment.Fallback;
+#endif
+
         internal readonly CancellationTokenSource _cancellationTokenSource = new CancellationTokenSource();
         private readonly IEnvironmentVariableReader _environmentVariableReader;
         protected StaticGraphRestoreTaskBase(IEnvironmentVariableReader environmentVariableReader)
@@ -39,6 +48,11 @@ namespace NuGet.Build.Tasks
 
         [Output]
         public ITaskItem[] EmbedInBinlog { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether multithreaded MSBuild target execution is enabled during static graph restore.
+        /// </summary>
+        public string EnableMultiThreaded { get; set; }
 
         /// <summary>
         /// Gets a value indicating whether or not <see cref="SolutionPath" /> contains a value.
@@ -119,20 +133,7 @@ namespace NuGet.Build.Tasks
                     bool errorLogged = false;
 
                     process.EnableRaisingEvents = true;
-                    process.StartInfo = new ProcessStartInfo
-                    {
-                        Arguments = GetCommandLineArguments(globalProperties),
-                        CreateNoWindow = true,
-                        FileName = GetProcessFileName(ProcessFileName),
-                        RedirectStandardError = true,
-                        RedirectStandardInput = true,
-                        RedirectStandardOutput = true,
-#if !NETFRAMEWORK
-                        StandardInputEncoding = utf8Encoding,
-#endif
-                        UseShellExecute = false,
-                        WorkingDirectory = Environment.CurrentDirectory,
-                    };
+                    process.StartInfo = CreateProcessStartInfo(globalProperties, utf8Encoding);
 
                     // Place the output in the queue which handles logging messages coming through on StdOut
                     process.OutputDataReceived += (sender, args) => loggingQueue.Enqueue(args?.Data);
@@ -152,10 +153,12 @@ namespace NuGet.Build.Tasks
 
                     Log.LogMessageFromResources(MessageImportance.Low, nameof(Strings.Log_RunningStaticGraphRestoreCommand), process.StartInfo.FileName, process.StartInfo.Arguments);
 
+#if NETFRAMEWORK
                     Encoding previousConsoleInputEncoding = Console.InputEncoding;
 
                     // Set the input encoding to UTF8 without a byte order mark, the spawned process will use this encoding on .NET Framework
                     Console.InputEncoding = utf8Encoding;
+#endif
 
                     try
                     {
@@ -167,10 +170,12 @@ namespace NuGet.Build.Tasks
 
                         return false;
                     }
+#if NETFRAMEWORK
                     finally
                     {
                         Console.InputEncoding = previousConsoleInputEncoding;
                     }
+#endif
 
                     process.BeginOutputReadLine();
                     process.BeginErrorReadLine();
@@ -200,11 +205,16 @@ namespace NuGet.Build.Tasks
                         try
                         {
                             // Kill the process in the case of cancellation
+#if NETFRAMEWORK
                             process.Kill();
+#else
+                            // In multithreaded mode, tasks can be running in child processes
+                            process.Kill(entireProcessTree: true);
+#endif
                         }
-                        catch (InvalidOperationException)
+                        catch (Exception e) when (e is InvalidOperationException || e is Win32Exception || e is AggregateException)
                         {
-                            // The process may have exited, in this case ignore the exception
+                            // The process or one of its children may have exited, in this case ignore the exception
                         }
                     }
 
@@ -214,7 +224,7 @@ namespace NuGet.Build.Tasks
                         return true;
                     }
 
-                    if (process.ExitCode > 0 && !Log.HasLoggedErrors && !errorLogged)
+                    if (process.ExitCode != 0 && !Log.HasLoggedErrors && !errorLogged)
                     {
                         // All non-zero exit codes should have logged an error, if not its unexpected so log an error asking the user to file an issue
                         Log.LogErrorFromResources(nameof(Strings.Error_StaticGraphNonZeroExitCode), process.ExitCode);
@@ -229,6 +239,24 @@ namespace NuGet.Build.Tasks
             }
 
             return !Log.HasLoggedErrors;
+        }
+
+        internal ProcessStartInfo CreateProcessStartInfo(Dictionary<string, string> globalProperties, Encoding utf8Encoding)
+        {
+#if !NETFRAMEWORK
+            ProcessStartInfo startInfo = TaskEnvironment.GetProcessStartInfo();
+            startInfo.StandardInputEncoding = utf8Encoding;
+#else
+            ProcessStartInfo startInfo = new ProcessStartInfo();
+#endif
+            startInfo.Arguments = GetCommandLineArguments(globalProperties);
+            startInfo.CreateNoWindow = true;
+            startInfo.FileName = GetProcessFileName(ProcessFileName);
+            startInfo.RedirectStandardError = true;
+            startInfo.RedirectStandardInput = true;
+            startInfo.RedirectStandardOutput = true;
+            startInfo.UseShellExecute = false;
+            return startInfo;
         }
 
         /// <summary>
@@ -350,7 +378,11 @@ namespace NuGet.Build.Tasks
         {
             if (!string.IsNullOrEmpty(processFileName))
             {
+#if !NETFRAMEWORK
+                return Path.GetFullPath(TaskEnvironment.GetAbsolutePath(processFileName));
+#else
                 return Path.GetFullPath(processFileName);
+#endif
             }
 #if IS_CORECLR
             // In .NET Core, the path to dotnet is the file to run
@@ -367,10 +399,47 @@ namespace NuGet.Build.Tasks
 
         protected virtual Dictionary<string, string> GetOptions()
         {
-            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 [nameof(Recursive)] = Recursive.ToString()
             };
+
+            if (TryParseBooleanOption(EnableMultiThreaded, out bool enableMultiThreaded))
+            {
+                options[nameof(EnableMultiThreaded)] = enableMultiThreaded.ToString();
+            }
+
+            return options;
+        }
+
+        internal static bool TryParseBooleanOption(string value, out bool result)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                result = false;
+                return false;
+            }
+
+            string trimmed = value.Trim();
+            if (bool.TryParse(trimmed, out result))
+            {
+                return true;
+            }
+
+            if (string.Equals(trimmed, "1", StringComparison.Ordinal))
+            {
+                result = true;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "0", StringComparison.Ordinal))
+            {
+                result = false;
+                return true;
+            }
+
+            result = false;
+            return false;
         }
 
         /// <summary>

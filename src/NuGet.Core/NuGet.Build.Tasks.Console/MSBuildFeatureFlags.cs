@@ -30,6 +30,18 @@ namespace NuGet.Build.Tasks.Console
         }
 
         /// <summary>
+        /// Gets or sets a value indicating if MSBuild's child processes should write directly to the standard output of this process.
+        /// </summary>
+        /// <remarks>
+        /// <c>dotnet test</c> enables this. NuGet sends its messages through the standard output, so nothing else may write to it.
+        /// </remarks>
+        public static bool EnsureStdOutForTaskProcesses
+        {
+            get => string.Equals(Environment.GetEnvironmentVariable("MSBUILDENSURESTDOUTFORTASKPROCESSES"), "1", StringComparison.Ordinal);
+            set => Environment.SetEnvironmentVariable("MSBUILDENSURESTDOUTFORTASKPROCESSES", value ? "1" : null);
+        }
+
+        /// <summary>
         /// Gets or sets a value indicating if all projects should be treated as read-only which enables an optimized way of
         /// reading them.
         /// </summary>
@@ -55,6 +67,22 @@ namespace NuGet.Build.Tasks.Console
             get => Environment.GetEnvironmentVariable("MSBUILD_EXE_PATH");
             set => Environment.SetEnvironmentVariable("MSBUILD_EXE_PATH", value);
         }
+
+#if NET
+        /// <summary>
+        /// Gets or sets the full path to the <c>dotnet</c> executable.
+        /// </summary>
+        /// <remarks>
+        /// In multithreaded mode, MSBuild runs tasks that aren't marked as multithreadable in a separate TaskHost process, even
+        /// though the build itself runs in this process. MSBuild uses DOTNET_HOST_PATH to find the .NET runtime for that process
+        /// and fails the task when it isn't set. The dotnet CLI sets it, but it's missing when MSBuild.dll is run directly.
+        /// </remarks>
+        public static string DotnetHostPath
+        {
+            get => Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
+            set => Environment.SetEnvironmentVariable("DOTNET_HOST_PATH", value);
+        }
+#endif
 
         /// <summary>
         /// Gets or sets a set of regular expressions that MSBuild uses in order to skip the evaluation of items. If any expression

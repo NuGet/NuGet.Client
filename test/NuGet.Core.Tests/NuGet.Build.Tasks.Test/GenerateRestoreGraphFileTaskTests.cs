@@ -41,6 +41,8 @@ namespace NuGet.Build.Tasks.Test
                 using (var task = new GenerateRestoreGraphFileTask
                 {
                     BuildEngine = buildEngine,
+                    DisableParallel = true,
+                    EnableMultiThreaded = "false",
                     MSBuildBinPath = msbuildBinPath,
                     ProjectFullPath = projectPath,
                     Recursive = true,
@@ -58,7 +60,7 @@ namespace NuGet.Build.Tasks.Test
 #if IS_CORECLR
                     yield return Path.ChangeExtension(typeof(RestoreTaskEx).Assembly.Location, ".Console.dll");
 #endif
-                    yield return $"Recursive=True;GenerateRestoreGraphFile=True;RestoreGraphOutputPath={restoreGraphOutputPath}";
+                    yield return $"Recursive=True;EnableMultiThreaded=False;DisableParallel=True;GenerateRestoreGraphFile=True;RestoreGraphOutputPath={restoreGraphOutputPath}";
 #if IS_CORECLR
                     yield return Path.Combine(msbuildBinPath, "MSBuild.dll");
 #else

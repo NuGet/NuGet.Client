@@ -46,6 +46,17 @@ namespace NuGet.Build.Tasks.Console
         /// </summary>
         public const string BinaryLoggerParameterEnvironmentVariable = "RESTORE_TASK_BINLOG_PARAMETERS";
 
+        /// <summary>
+        /// Represents the name of the environment variable that can be set to <c>false</c> or <c>0</c> to disable
+        /// multithreaded MSBuild target execution during static graph restore.
+        /// </summary>
+        internal const string MultiThreadedEnvironmentVariable = "NUGET_RESTORE_STATIC_GRAPH_MULTITHREADED";
+
+        /// <summary>
+        /// Represents MSBuild's global multithreaded environment variable, honored when explicitly disabled.
+        /// </summary>
+        internal const string MSBuildEnableMultiThreadedEnvironmentVariable = "MSBUILDENABLEMULTITHREADED";
+
         private static readonly Lazy<IMachineWideSettings> MachineWideSettingsLazy = new Lazy<IMachineWideSettings>(() => new XPlatMachineWideSetting());
 
         /// <summary>
@@ -64,10 +75,10 @@ namespace NuGet.Build.Tasks.Console
 
         private readonly SettingsLoadingContext _settingsLoadContext = new SettingsLoadingContext();
 
-        public MSBuildStaticGraphRestore(IEnvironmentVariableReader environment = null)
+        public MSBuildStaticGraphRestore(IEnvironmentVariableReader environment = null, TextWriter output = null)
         {
             _environment = environment ?? EnvironmentVariableWrapper.Instance;
-            _loggingQueueLazy = new Lazy<ConsoleLoggingQueue>(() => new ConsoleLoggingQueue(LoggerVerbosity.Normal));
+            _loggingQueueLazy = new Lazy<ConsoleLoggingQueue>(() => new ConsoleLoggingQueue(LoggerVerbosity.Normal, output));
             _msBuildLoggerLazy = new Lazy<MSBuildLogger>(() => new MSBuildLogger(LoggingQueue.TaskLoggingHelper));
         }
 
@@ -106,10 +117,12 @@ namespace NuGet.Build.Tasks.Console
         public async Task<bool> RestoreAsync(string entryProjectFilePath, IDictionary<string, string> globalProperties, IReadOnlyDictionary<string, string> options)
         {
             bool interactive = IsOptionTrue(nameof(RestoreTaskEx.Interactive), options);
+            bool disableParallel = IsOptionTrue(nameof(RestoreTaskEx.DisableParallel), options);
+            bool useMultiThreaded = ShouldUseMultiThreaded(disableParallel, options, _environment);
 
             string binaryLoggerParameters = GetBinaryLoggerParameters(_environment, options);
 
-            (DependencyGraphSpec dependencyGraphSpec, IReadOnlyList<IAssetsLogMessage> additionalMessages) = GetDependencyGraphSpec(entryProjectFilePath, globalProperties, interactive, binaryLoggerParameters, EnvironmentVariableWrapper.Instance);
+            (DependencyGraphSpec dependencyGraphSpec, IReadOnlyList<IAssetsLogMessage> additionalMessages) = GetDependencyGraphSpec(entryProjectFilePath, globalProperties, interactive, binaryLoggerParameters, EnvironmentVariableWrapper.Instance, useMultiThreaded);
 
             // If the dependency graph spec is null, something went wrong evaluating the projects, so return false
             if (dependencyGraphSpec == null)
@@ -160,7 +173,7 @@ namespace NuGet.Build.Tasks.Console
                     recursive: IsOptionTrue(nameof(RestoreTaskEx.Recursive), options),
                     noCache: IsOptionTrue(nameof(RestoreTaskEx.NoCache), options) || IsOptionTrue(nameof(RestoreTaskEx.NoHttpCache), options),
                     ignoreFailedSources: IsOptionTrue(nameof(RestoreTaskEx.IgnoreFailedSources), options),
-                    disableParallel: IsOptionTrue(nameof(RestoreTaskEx.DisableParallel), options),
+                    disableParallel: disableParallel,
                     force: IsOptionTrue(nameof(RestoreTaskEx.Force), options),
                     forceEvaluate: IsOptionTrue(nameof(RestoreTaskEx.ForceEvaluate), options),
                     hideWarningsAndErrors: IsOptionTrue(nameof(RestoreTaskEx.HideWarningsAndErrors), options),
@@ -196,10 +209,12 @@ namespace NuGet.Build.Tasks.Console
         public bool WriteDependencyGraphSpec(string entryProjectFilePath, IDictionary<string, string> globalProperties, IReadOnlyDictionary<string, string> options)
         {
             bool interactive = IsOptionTrue(nameof(RestoreTaskEx.Interactive), options);
+            bool disableParallel = IsOptionTrue(nameof(RestoreTaskEx.DisableParallel), options);
+            bool useMultiThreaded = ShouldUseMultiThreaded(disableParallel, options, _environment);
 
             string binaryLoggerParameters = GetBinaryLoggerParameters(_environment, options);
 
-            (DependencyGraphSpec dependencyGraphSpec, _) = GetDependencyGraphSpec(entryProjectFilePath, globalProperties, interactive, binaryLoggerParameters, EnvironmentVariableWrapper.Instance);
+            (DependencyGraphSpec dependencyGraphSpec, _) = GetDependencyGraphSpec(entryProjectFilePath, globalProperties, interactive, binaryLoggerParameters, EnvironmentVariableWrapper.Instance, useMultiThreaded);
 
             try
             {
@@ -816,7 +831,7 @@ namespace NuGet.Build.Tasks.Console
 #if NET
         [RequiresUnreferencedCode("In-process MSBuild execution loads task assemblies and loggers via reflection and is not trim-safe.")]
 #endif
-        private (DependencyGraphSpec DependencyGraphSpec, IReadOnlyList<IAssetsLogMessage> AdditionalMessages) GetDependencyGraphSpec(string entryProjectPath, IDictionary<string, string> globalProperties, bool interactive, string binaryLoggerParameters, IEnvironmentVariableReader environmentVariableReader)
+        private (DependencyGraphSpec DependencyGraphSpec, IReadOnlyList<IAssetsLogMessage> AdditionalMessages) GetDependencyGraphSpec(string entryProjectPath, IDictionary<string, string> globalProperties, bool interactive, string binaryLoggerParameters, IEnvironmentVariableReader environmentVariableReader, bool useMultiThreaded)
         {
             var additionalMessages = new ConcurrentBag<IAssetsLogMessage>();
 
@@ -856,7 +871,8 @@ namespace NuGet.Build.Tasks.Console
                             GetRestoreOutputPath(project.OuterBuild, project.Directory),
                             project.Directory,
                             additionalMessages);
-                    });
+                    },
+                    useMultiThreaded: useMultiThreaded);
 
                 return (dgSpec, additionalMessages.ToArray());
             }
@@ -882,7 +898,8 @@ namespace NuGet.Build.Tasks.Console
                             GetRestoreOutputPath(project.OuterProject),
                             project.OuterProject.Directory,
                             additionalMessages);
-                    });
+                    },
+                    useMultiThreaded: useMultiThreaded);
 
                 return (dgSpec, additionalMessages.ToArray());
             }
@@ -958,7 +975,8 @@ namespace NuGet.Build.Tasks.Console
             Func<string, (ProjectInstance, string), TProject> createProjectFactory,
             Func<string, TProject, (ProjectInstance, string), TProject> updateProjectFactory,
             Action<TProject> projectFinalizeDelegate,
-            Func<TProject, PackageSpec> getPackageSpec)
+            Func<TProject, PackageSpec> getPackageSpec,
+            bool useMultiThreaded)
         {
             try
             {
@@ -967,7 +985,7 @@ namespace NuGet.Build.Tasks.Console
                 var entryProjects = GetProjectGraphEntryPoints(entryProjectPath, globalProperties);
 
                 // Load the projects via MSBuild and create an array of them since Parallel.ForEach is optimized for arrays
-                var projects = LoadProjects(entryProjects, interactive, binaryLoggerParameters, createProjectFactory, updateProjectFactory, projectFinalizeDelegate);
+                var projects = LoadProjects(entryProjects, interactive, binaryLoggerParameters, createProjectFactory, updateProjectFactory, projectFinalizeDelegate, useMultiThreaded);
 
                 // If no projects were loaded, return an empty DependencyGraphSpec
                 if (projects == null || projects.Count == 0)
@@ -1241,6 +1259,100 @@ namespace NuGet.Build.Tasks.Console
             return suppressions?.Count() > 0 ? new HashSet<string>(suppressions) : null;
         }
 
+        internal static bool ShouldUseMultiThreaded(
+            bool disableParallel,
+            IReadOnlyDictionary<string, string> options,
+            IEnvironmentVariableReader environment,
+            int? processorCount = null)
+        {
+            // MSBuild's multithreaded mode only builds on in-proc nodes, so it can't start when they are disabled.
+            if (disableParallel ||
+                (processorCount ?? Environment.ProcessorCount) <= 1 ||
+                string.Equals(environment?.GetEnvironmentVariable("MSBUILDNOINPROCNODE"), "1", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (TryParseBooleanFlag(environment?.GetEnvironmentVariable(MultiThreadedEnvironmentVariable), out bool envEnabled))
+            {
+                if (!envEnabled)
+                {
+                    return false;
+                }
+            }
+            else if (options != null &&
+                options.TryGetValue(nameof(StaticGraphRestoreTaskBase.EnableMultiThreaded), out string optionValue) &&
+                TryParseBooleanFlag(optionValue, out bool optionEnabled))
+            {
+                if (!optionEnabled)
+                {
+                    return false;
+                }
+            }
+            else if (TryParseBooleanFlag(environment?.GetEnvironmentVariable(MSBuildEnableMultiThreadedEnvironmentVariable), out bool msbuildEnvEnabled) &&
+                !msbuildEnvEnabled)
+            {
+                return false;
+            }
+
+            return true;
+
+            static bool TryParseBooleanFlag(string value, out bool result)
+            {
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    result = false;
+                    return false;
+                }
+
+                string trimmed = value.Trim();
+                if (bool.TryParse(trimmed, out result))
+                {
+                    return true;
+                }
+
+                if (string.Equals(trimmed, "1", StringComparison.Ordinal))
+                {
+                    result = true;
+                    return true;
+                }
+
+                if (string.Equals(trimmed, "0", StringComparison.Ordinal))
+                {
+                    result = false;
+                    return true;
+                }
+
+                result = false;
+                return false;
+            }
+        }
+
+        internal static BuildParameters CreateBuildParameters(
+            ProjectCollection projectCollection,
+            bool logTaskInputs,
+            bool useMultiThreaded,
+            int projectCount)
+        {
+            var buildParameters = new BuildParameters(projectCollection)
+            {
+                // Use the same loggers as the project collection
+                Loggers = projectCollection.Loggers,
+                LogTaskInputs = logTaskInputs
+            };
+
+            if (useMultiThreaded && projectCount > 1)
+            {
+                buildParameters.MultiThreaded = true;
+                buildParameters.MaxNodeCount = Math.Min(Environment.ProcessorCount, projectCount);
+                // This process runs only one build, so MSBuild doesn't have to keep anything alive for the next one
+                buildParameters.EnableNodeReuse = false;
+                buildParameters.ShutdownInProcNodeOnBuildFinish = true;
+            }
+
+            return buildParameters;
+        }
+
         /// <summary>
         /// Recursively loads and evaluates MSBuild projects.
         /// </summary>
@@ -1250,6 +1362,7 @@ namespace NuGet.Build.Tasks.Console
         /// <param name="createProjectFactory">A factory method that creates a project adapter from an MSBuild ProjectInstance.</param>
         /// <param name="updateProjectFactory">A factory method that updates a project adapter with a target framework and MSBuild ProjectInstance.</param>
         /// <param name="projectFinalizeDelegate">An option delegate to finalize a project adapter once all projects have been evaluated.</param>
+        /// <param name="useMultiThreaded"><see langword="true" /> to execute restore targets using MSBuild multithreaded mode, otherwise <see langword="false" />.</param>
         /// <returns>A read-only dictionary containing projects and their inner nodes if they are targeting multiple frameworks.</returns>
 #if NET
         [RequiresUnreferencedCode("In-process MSBuild execution loads task assemblies and loggers via reflection and is not trim-safe.")]
@@ -1260,7 +1373,8 @@ namespace NuGet.Build.Tasks.Console
             string binaryLoggerParameters,
             Func<string, (ProjectInstance, string), TProject> createProjectFactory,
             Func<string, TProject, (ProjectInstance, string), TProject> updateProjectFactory,
-            Action<TProject> projectFinalizeDelegate)
+            Action<TProject> projectFinalizeDelegate,
+            bool useMultiThreaded = false)
         {
             try
             {
@@ -1291,8 +1405,8 @@ namespace NuGet.Build.Tasks.Console
                     loggers: loggers,
                     remoteLoggers: null,
                     toolsetDefinitionLocations: ToolsetDefinitionLocations.Default,
-                    // Having more than 1 node spins up multiple msbuild.exe instances to run builds in parallel
-                    // However, these targets complete so quickly that the added overhead makes it take longer
+                    // Keep ProjectCollection at 1 node so fallback (non-multithreaded) builds never spawn out-of-proc msbuild.exe nodes.
+                    // Parallelism for target execution is enabled in-proc via BuildParameters.MultiThreaded below.
                     maxNodeCount: 1,
                     onlyLogCriticalEvents: false,
                     // Loading projects as readonly makes parsing a little faster since comments and whitespace can be ignored
@@ -1320,62 +1434,80 @@ namespace NuGet.Build.Tasks.Console
 
                 int buildCount = 0;
                 int failedBuildSubmissionCount = 0;
+                var nodesToBuild = new List<(ProjectGraphNode node, string targetFramework)>(projectGraph.ProjectNodes.Count);
+
+                // Submit dependencies first. A restore hook can start a nested build of a project it references. If that project is
+                // submitted while its nested build is running, MSBuild swaps in the submitted instance and the values that the nested
+                // build computed are lost.
+                foreach (ProjectGraphNode projectGraphItem in projectGraph.ProjectNodesTopologicallySorted)
+                {
+                    ProjectInstance projectInstance = projectGraphItem.ProjectInstance;
+
+                    if (!projectInstance.Targets.ContainsKey("_IsProjectRestoreSupported") || projectInstance.GlobalProperties == null || projectInstance.GlobalProperties.TryGetValue("TargetFramework", out string targetFramework) && string.IsNullOrWhiteSpace(targetFramework))
+                    {
+                        // In rare cases, users can set an empty TargetFramework value in a project-to-project reference.  Static Graph will respect that
+                        // but NuGet does not need to do anything with that instance of the project since the actual project is still loaded correctly
+                        // with its actual TargetFramework.
+                        var message = MSBuildRestoreUtility.GetMessageForUnsupportedProject(projectInstance.FullPath);
+                        MSBuildLogger.Log(message);
+                        continue;
+                    }
+
+                    nodesToBuild.Add((projectGraphItem, targetFramework));
+                }
+
                 var buildSubmissions =
-                    new List<(BuildSubmission submission, ProjectInstance projectInstance, string targetFramework)>(projectGraph.ProjectNodes.Count);
+                    new Dictionary<ProjectGraphNode, (BuildSubmission submission, string targetFramework)>(nodesToBuild.Count);
 
-                var buildParameters = new BuildParameters(projectCollection)
+                if (nodesToBuild.Count > 0)
                 {
-                    // Use the same loggers as the project collection
-                    Loggers = projectCollection.Loggers,
-                    LogTaskInputs = logTaskInputs
-                };
+                    BuildParameters buildParameters = CreateBuildParameters(projectCollection, logTaskInputs, useMultiThreaded, nodesToBuild.Count);
 
-                try
-                {
-                    // BeginBuild starts a queue which accepts build requests and applies the build parameters to all of them
+                    // BeginBuild starts a queue which accepts build requests and applies the build parameters to all of them.
+                    // Keep BeginBuild outside try/finally because MSBuild cleans up internally if BeginBuild throws, and
+                    // calling EndBuild in that case throws "No build in progress" and masks the original failure.
                     BuildManager.DefaultBuildManager.BeginBuild(buildParameters);
 
-                    // Loop through each project and run the targets.  There is no need for this to run in parallel since there is only
-                    // one node in the process to run builds.
-                    foreach (ProjectGraphNode projectGraphItem in projectGraph.ProjectNodes)
+                    try
                     {
-                        ProjectInstance projectInstance = projectGraphItem.ProjectInstance;
-
-                        if (!projectInstance.Targets.ContainsKey("_IsProjectRestoreSupported") || projectInstance.GlobalProperties == null || projectInstance.GlobalProperties.TryGetValue("TargetFramework", out string targetFramework) && string.IsNullOrWhiteSpace(targetFramework))
+                        // Queue target execution for each supported project. When multithreaded mode is enabled, MSBuild executes
+                        // submissions concurrently across in-proc worker threads (routing non-multithreadable tasks to TaskHost processes).
+                        foreach ((ProjectGraphNode node, string targetFramework) in nodesToBuild)
                         {
-                            // In rare cases, users can set an empty TargetFramework value in a project-to-project reference.  Static Graph will respect that
-                            // but NuGet does not need to do anything with that instance of the project since the actual project is still loaded correctly
-                            // with its actual TargetFramework.
-                            var message = MSBuildRestoreUtility.GetMessageForUnsupportedProject(projectInstance.FullPath);
-                            MSBuildLogger.Log(message);
-                            continue;
+                            // If the project supports restore, queue up a build of the targets needed for restore
+                            BuildSubmission buildSubmission = BuildManager.DefaultBuildManager.PendBuildRequest(
+                                new BuildRequestData(
+                                    node.ProjectInstance,
+                                    TargetsToBuild,
+                                    hostServices: null,
+                                    // Suppresses an error that a target does not exist because it may or may not contain the targets that we're running
+                                    BuildRequestDataFlags.SkipNonexistentTargets));
+
+                            buildSubmissions.Add(node, (buildSubmission, targetFramework));
+
+                            // Queue the build submission without blocking so the scheduler can dispatch builds across in-proc threads.
+                            buildSubmission.ExecuteAsync(callback: null, context: null);
                         }
-
-                        // If the project supports restore, queue up a build of the targets needed for restore
-                        BuildSubmission buildSubmission = BuildManager.DefaultBuildManager.PendBuildRequest(
-                            new BuildRequestData(
-                                projectInstance,
-                                TargetsToBuild,
-                                hostServices: null,
-                                // Suppresses an error that a target does not exist because it may or may not contain the targets that we're running
-                                BuildRequestDataFlags.SkipNonexistentTargets));
-
-                        buildSubmissions.Add((buildSubmission, projectInstance, targetFramework));
-
-                        // Queue the build submission but do not wait for each individual build to complete.
-                        // Only 1 build is allowed to run at a time since the BuildManager is configured to only have 1 node, but allows them to be queued up quickly.
-                        buildSubmission.ExecuteAsync(callback: null, context: null);
+                    }
+                    finally
+                    {
+                        // EndBuild blocks until all builds are complete
+                        BuildManager.DefaultBuildManager.EndBuild();
                     }
                 }
-                finally
-                {
-                    // EndBuild blocks until all builds are complete
-                    BuildManager.DefaultBuildManager.EndBuild();
-                }
 
-                foreach ((BuildSubmission submission, ProjectInstance projectInstance, string targetFramework) in buildSubmissions)
+                // Read the results in the graph's order, not in the order they were submitted. The graph can contain a project more
+                // than once for the same framework, with different global properties, and this order decides which one is used.
+                foreach (ProjectGraphNode projectGraphItem in projectGraph.ProjectNodes)
                 {
-                    if (submission.BuildResult.OverallResult == BuildResultCode.Failure)
+                    if (!buildSubmissions.TryGetValue(projectGraphItem, out (BuildSubmission submission, string targetFramework) build))
+                    {
+                        continue;
+                    }
+
+                    ProjectInstance projectInstance = projectGraphItem.ProjectInstance;
+
+                    if (build.submission.BuildResult.OverallResult == BuildResultCode.Failure)
                     {
                         failedBuildSubmissionCount++;
                     }
@@ -1385,12 +1517,12 @@ namespace NuGet.Build.Tasks.Console
                     if (projects.TryGetValue(projectInstance.FullPath, out TProject project))
                     {
                         projects[projectInstance.FullPath] = updateProjectFactory(
-                            projectInstance.FullPath, project, (projectInstance, targetFramework));
+                            projectInstance.FullPath, project, (projectInstance, build.targetFramework));
                     }
                     else
                     {
                         projects.Add(projectInstance.FullPath, createProjectFactory(
-                            projectInstance.FullPath, (projectInstance, targetFramework)));
+                            projectInstance.FullPath, (projectInstance, build.targetFramework)));
                     }
                 }
 

@@ -27,6 +27,30 @@ namespace NuGet.Build.Tasks.Test
             }
         }
 
+        /// <summary>
+        /// Windows reports crashes as negative exit codes. Verifies that restore fails if its process crashes without logging an error.
+        /// </summary>
+        [PlatformFact(Platform.Windows)]
+        public void Execute_WhenProcessExitsWithNegativeExitCode_LogsError()
+        {
+            using var testDirectory = TestDirectory.Create();
+            string script = Path.Combine(testDirectory, "restore.cmd");
+            File.WriteAllText(script, "@exit -1");
+            var buildEngine = new TestBuildEngine();
+
+            using var task = new RestoreTaskEx
+            {
+                BuildEngine = buildEngine,
+                MSBuildBinPath = testDirectory,
+                ProcessFileName = script,
+                ProjectFullPath = Path.Combine(testDirectory, "project.csproj"),
+            };
+
+            task.Execute().Should().BeFalse();
+
+            buildEngine.TestLogger.ErrorMessages.Should().ContainSingle().Which.Should().Contain("exit code '-1'");
+        }
+
         [Theory]
         [InlineData(true, "", null)]
         [InlineData(true, null, null)]
@@ -196,6 +220,7 @@ namespace NuGet.Build.Tasks.Test
                 {
                     BuildEngine = buildEngine,
                     DisableParallel = true,
+                    EnableMultiThreaded = "false",
                     Force = true,
                     ForceEvaluate = true,
                     HideWarningsAndErrors = true,
@@ -221,7 +246,7 @@ namespace NuGet.Build.Tasks.Test
 #if IS_CORECLR
                 yield return Path.ChangeExtension(typeof(RestoreTaskEx).Assembly.Location, ".Console.dll");
 #endif
-                yield return "Recursive=True;CleanupAssetsForUnsupportedProjects=True;DisableParallel=True;Force=True;ForceEvaluate=True;HideWarningsAndErrors=True;IgnoreFailedSources=True;Interactive=True;NoCache=True;NoHttpCache=True;RestorePackagesConfig=True";
+                yield return "Recursive=True;EnableMultiThreaded=False;CleanupAssetsForUnsupportedProjects=True;DisableParallel=True;Force=True;ForceEvaluate=True;HideWarningsAndErrors=True;IgnoreFailedSources=True;Interactive=True;NoCache=True;NoHttpCache=True;RestorePackagesConfig=True";
 #if IS_CORECLR
                 yield return Path.Combine(msbuildBinPath, "MSBuild.dll");
 #else
@@ -307,6 +332,36 @@ namespace NuGet.Build.Tasks.Test
                 }
             }
         }
+
+#if !NETFRAMEWORK
+        /// <summary>
+        /// Verifies that restore runs with the project's directory and environment variables. In a multithreaded build, those of the MSBuild
+        /// process can be different.
+        /// </summary>
+        [Fact]
+        public void CreateProcessStartInfo_WhenTaskEnvironmentSpecified_UsesItsDirectoryAndVariables()
+        {
+            using var testDirectory = TestDirectory.Create();
+            var globalProperties = new Dictionary<string, string>();
+
+            using var task = new RestoreTaskEx
+            {
+                BuildEngine = new TestBuildEngine(globalProperties),
+                TaskEnvironment = Microsoft.Build.Framework.TaskEnvironment.CreateWithProjectDirectoryAndEnvironment(
+                    testDirectory,
+                    new Dictionary<string, string> { ["VARIABLE"] = "value" }),
+                MSBuildBinPath = testDirectory,
+                ProcessFileName = Path.Combine("tools", "restore.exe"),
+                ProjectFullPath = Path.Combine(testDirectory, "project.csproj"),
+            };
+
+            var startInfo = task.CreateProcessStartInfo(globalProperties, Encoding.UTF8);
+
+            startInfo.WorkingDirectory.Should().Be(testDirectory);
+            startInfo.Environment["VARIABLE"].Should().Be("value");
+            startInfo.FileName.Should().Be(Path.Combine(testDirectory, "tools", "restore.exe"));
+        }
+#endif
 
         [Theory]
         [InlineData("", false)]
