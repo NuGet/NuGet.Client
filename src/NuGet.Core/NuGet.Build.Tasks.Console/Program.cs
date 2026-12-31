@@ -84,6 +84,7 @@ namespace NuGet.Build.Tasks.Console
                 MSBuildFeatureFlags.EnableCacheFileEnumerations = true;
                 MSBuildFeatureFlags.LoadAllFilesAsReadonly = true;
                 MSBuildFeatureFlags.SkipEagerWildcardEvaluations = true;
+                MSBuildFeatureFlags.EnsureStdOutForTaskProcesses = false;
 #if NET
                 // In multithreaded mode, MSBuild runs tasks that aren't multithreadable in a separate process and needs DOTNET_HOST_PATH to
                 // start it. The dotnet CLI sets this variable, but it's missing when MSBuild.dll is run directly. This process already runs

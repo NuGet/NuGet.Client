@@ -913,7 +913,12 @@ EndGlobal";
             CommandRunnerResult result = _dotnetFixture.RunDotnetExpectSuccess(
                 pathContext.SolutionRoot,
                 $"{command} \"{solution.SolutionPath}\" -p:RestoreUseStaticGraphEvaluation=true",
-                environmentVariables: new Dictionary<string, string> { ["DOTNET_HOST_PATH"] = null },
+                environmentVariables: new Dictionary<string, string>
+                {
+                    ["DOTNET_HOST_PATH"] = null,
+                    // "dotnet test" sets this variable, which lets the process that runs the task write to the standard output of NuGet's process
+                    ["MSBUILDENSURESTDOUTFORTASKPROCESSES"] = "1",
+                },
                 testOutputHelper: _testOutputHelper);
 
             result.AllOutput.Should().Contain("Warning from ProjectA").And.Contain("Warning from ProjectB");

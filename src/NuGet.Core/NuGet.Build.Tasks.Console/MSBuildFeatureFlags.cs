@@ -30,6 +30,18 @@ namespace NuGet.Build.Tasks.Console
         }
 
         /// <summary>
+        /// Gets or sets a value indicating if MSBuild's child processes should write directly to the standard output of this process.
+        /// </summary>
+        /// <remarks>
+        /// <c>dotnet test</c> enables this. NuGet sends its messages through the standard output, so nothing else may write to it.
+        /// </remarks>
+        public static bool EnsureStdOutForTaskProcesses
+        {
+            get => string.Equals(Environment.GetEnvironmentVariable("MSBUILDENSURESTDOUTFORTASKPROCESSES"), "1", StringComparison.Ordinal);
+            set => Environment.SetEnvironmentVariable("MSBUILDENSURESTDOUTFORTASKPROCESSES", value ? "1" : null);
+        }
+
+        /// <summary>
         /// Gets or sets a value indicating if all projects should be treated as read-only which enables an optimized way of
         /// reading them.
         /// </summary>
