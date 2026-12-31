@@ -16,6 +16,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
 {
     internal static class StageCommand
     {
+        internal const string HelpUrl = "https://aka.ms/dotnet/package/stage";
         private const int FailureExitCode = 1;
 
         internal static void Register(
@@ -26,11 +27,12 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             var stageCommand = new DocumentedCommand(
                 "stage",
                 Strings.StageCommand_Description,
-                "https://aka.ms/dotnet/package/stage");
+                HelpUrl);
 
             StagePushCommand.Register(stageCommand, interactiveOption, getLogger);
             StageViewCommand.Register(stageCommand, interactiveOption, getLogger);
             StageDeleteCommand.Register(stageCommand, interactiveOption, getLogger);
+            StageGroupCommand.Register(stageCommand, interactiveOption, getLogger);
             rootCommand.Subcommands.Add(stageCommand);
         }
 

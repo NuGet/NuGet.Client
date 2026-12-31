@@ -3257,5 +3257,91 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+
+        /// <summary>
+        ///   Looks up a localized string similar to The level of detail to display. The default is normal..
+        /// </summary>
+        internal static string StageListCommand_Verbosity {
+            get {
+                return ResourceManager.GetString("StageListCommand_Verbosity", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Groups.
+        /// </summary>
+        internal static string StageListCommand_GroupsHeading {
+            get {
+                return ResourceManager.GetString("StageListCommand_GroupsHeading", resourceCulture);
+            }
+        }
+
+
+        /// <summary>
+        ///   Looks up a localized string similar to No staging groups found..
+        /// </summary>
+        internal static string StageListCommand_NoGroups {
+            get {
+                return ResourceManager.GetString("StageListCommand_NoGroups", resourceCulture);
+            }
+        }
+
+
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Name: {0}.
+        /// </summary>
+        internal static string StageOutput_GroupName {
+            get {
+                return ResourceManager.GetString("StageOutput_GroupName", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Artifacts: {0}.
+        /// </summary>
+        internal static string StageOutput_ItemCount {
+            get {
+                return ResourceManager.GetString("StageOutput_ItemCount", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to   Created: {0}.
+        /// </summary>
+        internal static string StageOutput_Created {
+            get {
+                return ResourceManager.GetString("StageOutput_Created", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Manages staging groups..
+        /// </summary>
+        internal static string StageGroupCommand_Description {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_Description", resourceCulture);
+            }
+        }
+
+
+
+        /// <summary>
+        ///   Looks up a localized string similar to Lists staging groups..
+        /// </summary>
+        internal static string StageGroupCommand_ListDescription {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_ListDescription", resourceCulture);
+            }
+        }
+
+
+
+
+
+
+
+
+
     }
 }

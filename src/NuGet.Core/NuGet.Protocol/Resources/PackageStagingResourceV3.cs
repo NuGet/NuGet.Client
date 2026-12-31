@@ -2,12 +2,15 @@
 // Licensed under the Apache License, Version 2.0. See License.txt in the project root for license information.
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
 using NuGet.Common;
@@ -24,6 +27,7 @@ namespace NuGet.Protocol
     {
         private const string PackageRoute = "package";
         private const string SymbolsRoute = "symbols";
+        private const string GroupsRoute = "groups";
         private const string ArtifactStatusPathFormat = "{0}/{1}/{2}/status";
 
         private static readonly TimeSpan ManagementRequestTimeout = TimeSpan.FromMinutes(5);
@@ -160,6 +164,63 @@ namespace NuGet.Protocol
             CancellationToken cancellationToken)
         {
             return DeleteAsync(id, version, SymbolsRoute, apiKey, logger, cancellationToken);
+        }
+
+        /// <summary>
+        /// Lists staging groups without retrieving their members.
+        /// </summary>
+        public Task<IReadOnlyList<PackageStagingGroup>> GetGroupsAsync(
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            return GetInventoryAsync(
+                GroupsRoute, StagingJsonContext.StagingGroupPage, static group => group.Id, apiKey, logger, cancellationToken);
+        }
+
+        private async Task<IReadOnlyList<T>> GetInventoryAsync<T>(
+            string route,
+            JsonTypeInfo<PackageStagingPage<T>> typeInfo,
+            Func<T, string> getIdentity,
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+            where T : class
+        {
+            var inventory = new PackageStagingPageAccumulator<T>(getIdentity);
+            for (int page = 1; ; page++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                PackageStagingPage<T> result = await _httpSource.ProcessResponseAsync(
+                    CreatePageRequest(route, page, apiKey, logger),
+                    response => ReadManagementResponseAsync(response, HttpStatusCode.OK, typeInfo, cancellationToken),
+                    logger,
+                    cancellationToken);
+
+                if (!inventory.AddPageAndHasNext(result, page))
+                {
+                    return inventory.Items;
+                }
+            }
+        }
+
+        private HttpSourceRequest CreatePageRequest(string route, int page, string? apiKey, ILogger logger)
+        {
+            var builder = new UriBuilder(CreateRequestUri(route, requireHttps: true));
+            string query = builder.Query.TrimStart('?');
+            var parameters = query.Split('&').Where(parameter =>
+            {
+                int separator = parameter.IndexOf('=');
+                string key = separator < 0 ? parameter : parameter.Substring(0, separator);
+                return parameter.Length != 0
+                    && !string.Equals(Uri.UnescapeDataString(key), "page", StringComparison.OrdinalIgnoreCase);
+            });
+            builder.Query = string.Join("&", parameters.Append("page=" + page.ToString(CultureInfo.InvariantCulture)));
+            Uri requestUri = builder.Uri;
+            return new HttpSourceRequest(() => CreateRequest(HttpMethod.Get, requestUri, apiKey, logger))
+            {
+                RequestTimeout = ManagementRequestTimeout,
+            };
         }
 
         private async Task<bool> DeleteAsync(
@@ -371,6 +432,26 @@ namespace NuGet.Protocol
                     stream,
                     StagingJsonContext.PackageStagingArtifact,
                     cancellationToken)
+                    ?? throw new JsonException();
+            }
+            catch (JsonException)
+            {
+                throw new FatalProtocolException(Strings.Staging_InvalidResponse);
+            }
+        }
+
+        private static async Task<T> ReadManagementResponseAsync<T>(
+            HttpResponseMessage response,
+            HttpStatusCode expectedStatusCode,
+            JsonTypeInfo<T> typeInfo,
+            CancellationToken cancellationToken)
+            where T : class
+        {
+            EnsureManagementStatus(response, expectedStatusCode);
+            try
+            {
+                using Stream stream = await ReadResponseStreamAsync(response, cancellationToken);
+                return await JsonSerializer.DeserializeAsync(stream, typeInfo, cancellationToken)
                     ?? throw new JsonException();
             }
             catch (JsonException)

@@ -221,6 +221,34 @@
     <value>Deleted the staged symbols for '{0}@{1}'.</value>
     <comment>0 - package ID; 1 - package version</comment>
   </data>
+  <data name="StageGroupCommand_Description" xml:space="preserve">
+    <value>Manages staging groups.</value>
+  </data>
+  <data name="StageGroupCommand_ListDescription" xml:space="preserve">
+    <value>Lists staging groups.</value>
+  </data>
+  <data name="StageListCommand_Verbosity" xml:space="preserve">
+    <value>The level of detail to display. The default is normal.</value>
+    <comment>Do not translate the command line value 'normal'.</comment>
+  </data>
+  <data name="StageListCommand_GroupsHeading" xml:space="preserve">
+    <value>Groups</value>
+  </data>
+  <data name="StageListCommand_NoGroups" xml:space="preserve">
+    <value>No staging groups found.</value>
+  </data>
+  <data name="StageOutput_GroupName" xml:space="preserve">
+    <value>  Name: {0}</value>
+    <comment>0 - group name</comment>
+  </data>
+  <data name="StageOutput_ItemCount" xml:space="preserve">
+    <value>  Artifacts: {0}</value>
+    <comment>0 - number of artifacts in the group</comment>
+  </data>
+  <data name="StageOutput_Created" xml:space="preserve">
+    <value>  Created: {0}</value>
+    <comment>0 - group creation date and time</comment>
+  </data>
   <data name="StageOutput_Artifact" xml:space="preserve">
     <value>{0}@{1} ({2})</value>
     <comment>0 - package ID; 1 - package version; 2 - artifact kind</comment>

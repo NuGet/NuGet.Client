@@ -1033,7 +1033,7 @@ namespace NuGet.Protocol {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to The staging service returned an invalid artifact response..
+        ///   Looks up a localized string similar to The staging service returned an invalid response..
         /// </summary>
         internal static string Staging_InvalidResponse {
             get {
@@ -1173,6 +1173,15 @@ namespace NuGet.Protocol {
         internal static string Staging_ExpectedStatus {
             get {
                 return ResourceManager.GetString("Staging_ExpectedStatus", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The staging service returned inconsistent pages. The staging inventory may have changed; run the command again..
+        /// </summary>
+        internal static string Staging_InconsistentPages {
+            get {
+                return ResourceManager.GetString("Staging_InconsistentPages", resourceCulture);
             }
         }
 
