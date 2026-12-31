@@ -41,6 +41,8 @@ namespace NuGet.Build.Tasks.Test
                 using (var task = new GenerateRestoreGraphFileTask
                 {
                     BuildEngine = buildEngine,
+                    DisableParallel = true,
+                    EnableMultiThreaded = "false",
                     MSBuildBinPath = msbuildBinPath,
                     ProjectFullPath = projectPath,
                     Recursive = true,
@@ -58,7 +60,7 @@ namespace NuGet.Build.Tasks.Test
 #if IS_CORECLR
                     yield return Path.ChangeExtension(typeof(RestoreTaskEx).Assembly.Location, ".Console.dll");
 #endif
-                    yield return $"Recursive=True;GenerateRestoreGraphFile=True;RestoreGraphOutputPath={restoreGraphOutputPath}";
+                    yield return $"Recursive=True;EnableMultiThreaded=False;DisableParallel=True;GenerateRestoreGraphFile=True;RestoreGraphOutputPath={restoreGraphOutputPath}";
 #if IS_CORECLR
                     yield return Path.Combine(msbuildBinPath, "MSBuild.dll");
 #else
@@ -107,47 +109,6 @@ namespace NuGet.Build.Tasks.Test
                 {
                     task.GetProcessFileName(exePath).Should().Be(exePath);
                 }
-            }
-        }
-
-        [Fact]
-        public void GetCommandLineArguments_WhenDisableParallelAndEnableMultiThreadedSpecified_EmitsExpectedOptions()
-        {
-            using var testDirectory = TestDirectory.Create();
-            string msbuildBinPath = Path.Combine(testDirectory, "MSBuild", "Current", "Bin");
-            string projectPath = Path.Combine(testDirectory, "src", "project1", "project1.csproj");
-            string restoreGraphOutputPath = Path.Combine(testDirectory, "out.dgspec.json");
-            var globalProperties = new Dictionary<string, string>();
-
-            using var task = new GenerateRestoreGraphFileTask
-            {
-                BuildEngine = new TestBuildEngine(globalProperties),
-                DisableParallel = true,
-                EnableMultiThreaded = "false",
-                MSBuildBinPath = msbuildBinPath,
-                ProjectFullPath = projectPath,
-                Recursive = true,
-                MSBuildStartupDirectory = testDirectory,
-                RestoreGraphOutputPath = restoreGraphOutputPath,
-            };
-
-            string arguments = task.GetCommandLineArguments(globalProperties);
-
-            arguments.Should().Be(StaticGraphRestoreTaskBase.CreateArgumentString(GetExpectedArguments()));
-
-            IEnumerable<string> GetExpectedArguments()
-            {
-#if IS_CORECLR
-                yield return Path.ChangeExtension(typeof(RestoreTaskEx).Assembly.Location, ".Console.dll");
-#endif
-                yield return $"Recursive=True;EnableMultiThreaded=False;DisableParallel=True;GenerateRestoreGraphFile=True;RestoreGraphOutputPath={restoreGraphOutputPath}";
-#if IS_CORECLR
-                yield return Path.Combine(msbuildBinPath, "MSBuild.dll");
-#else
-                yield return Path.Combine(msbuildBinPath, "MSBuild.exe");
-#endif
-                yield return projectPath;
-                yield return string.Empty;
             }
         }
     }

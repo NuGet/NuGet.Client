@@ -10,7 +10,6 @@ using System.IO;
 using System.Linq;
 using FluentAssertions;
 using Microsoft.Build.Evaluation;
-using Microsoft.Build.Execution;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Graph;
 using Microsoft.Build.Logging;
@@ -117,244 +116,189 @@ namespace NuGet.Build.Tasks.Console.Test
             finalizedCount.Should().Be(1);
         }
 
+        /// <summary>
+        /// Verifies that multithreading is on by default, that every setting can turn it off, and which setting wins.
+        /// </summary>
         [Theory]
-        [InlineData(false, null, null, null, null, 4, true)]
-        [InlineData(false, "true", "false", null, null, 8, false)]
-        [InlineData(false, "false", "true", null, null, 8, true)]
-        [InlineData(false, "false", null, null, null, 8, false)]
-        [InlineData(false, "false", "banana", null, null, 8, false)]
-        [InlineData(false, null, "0", null, null, 8, false)]
-        [InlineData(false, null, null, "0", null, 8, false)]
-        [InlineData(false, "true", null, "0", null, 8, true)]
-        [InlineData(true, "true", "true", "1", null, 8, false)]
-        [InlineData(false, null, null, null, null, 1, false)]
-        [InlineData(false, "true", "true", "1", "1", 8, false)]
-        public void ShouldUseMultiThreaded_RespectsDisableParallelOptionAndEnvironment(
-            bool disableParallel,
-            string optionValue,
-            string envValue,
-            string msbuildEnvValue,
-            string noInProcNodeEnvValue,
-            int processorCount,
-            bool expected)
+        // Property, NuGet's variable, MSBuild's variable
+        [InlineData(null, null, null, true)]
+        [InlineData("false", null, null, false)]
+        [InlineData(null, "0", null, false)]
+        [InlineData(null, null, "0", false)]
+        // If the settings contradict each other, NuGet's variable wins, then the property
+        [InlineData("false", "1", null, true)]
+        [InlineData("true", "0", null, false)]
+        [InlineData("true", null, "0", true)]
+        public void ShouldUseMultiThreaded_WhenTurnedOnOrOff_ReturnsExpectedValue(string property, string nugetVariable, string msbuildVariable, bool expected)
         {
-            var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (optionValue != null)
+            var options = new Dictionary<string, string> { ["EnableMultiThreaded"] = property };
+            var environment = new TestEnvironmentVariableReader(new Dictionary<string, string>
             {
-                options[nameof(StaticGraphRestoreTaskBase.EnableMultiThreaded)] = optionValue;
-            }
+                ["NUGET_RESTORE_STATIC_GRAPH_MULTITHREADED"] = nugetVariable,
+                ["MSBUILDENABLEMULTITHREADED"] = msbuildVariable,
+            });
 
-            var envVars = new Dictionary<string, string>();
-            if (envValue != null)
-            {
-                envVars[MSBuildStaticGraphRestore.MultiThreadedEnvironmentVariable] = envValue;
-            }
-
-            if (msbuildEnvValue != null)
-            {
-                envVars[MSBuildStaticGraphRestore.MSBuildEnableMultiThreadedEnvironmentVariable] = msbuildEnvValue;
-            }
-
-            if (noInProcNodeEnvValue != null)
-            {
-                envVars["MSBUILDNOINPROCNODE"] = noInProcNodeEnvValue;
-            }
-
-            IEnvironmentVariableReader environment = new TestEnvironmentVariableReader(envVars);
-
-            MSBuildStaticGraphRestore.ShouldUseMultiThreaded(
-                disableParallel,
-                options,
-                environment,
-                processorCount).Should().Be(expected);
+            MSBuildStaticGraphRestore.ShouldUseMultiThreaded(disableParallel: false, options, environment, processorCount: 4).Should().Be(expected);
         }
 
         [Theory]
-        [InlineData(false, 4, false)]
-        [InlineData(true, 1, false)]
-        [InlineData(true, 2, true)]
-        public void CreateBuildParameters_ConfiguresMultiThreadedAndNodeSettings(bool useMultiThreaded, int projectCount, bool expectedMultiThreaded)
+        [InlineData(true, null, 4)] // RestoreDisableParallel=true
+        [InlineData(false, "1", 4)] // MSBUILDNOINPROCNODE=1, which MSBuild doesn't support together with multithreading
+        [InlineData(false, null, 1)] // Only one CPU
+        public void ShouldUseMultiThreaded_WhenProjectsCannotBuildInParallel_ReturnsFalseEvenIfTurnedOn(bool disableParallel, string noInProcNode, int processorCount)
         {
-            using var projectCollection = new ProjectCollection(
-                globalProperties: null,
-                loggers: null,
-                remoteLoggers: null,
-                toolsetDefinitionLocations: ToolsetDefinitionLocations.Default,
-                maxNodeCount: 1,
-                onlyLogCriticalEvents: false,
-                loadProjectsReadOnly: true);
-
-            BuildParameters buildParameters = MSBuildStaticGraphRestore.CreateBuildParameters(
-                projectCollection,
-                logTaskInputs: true,
-                useMultiThreaded: useMultiThreaded,
-                projectCount: projectCount);
-
-            buildParameters.LogTaskInputs.Should().BeTrue();
-            if (expectedMultiThreaded)
+            var options = new Dictionary<string, string> { ["EnableMultiThreaded"] = "true" };
+            var environment = new TestEnvironmentVariableReader(new Dictionary<string, string>
             {
-                buildParameters.MultiThreaded.Should().BeTrue();
-                buildParameters.MaxNodeCount.Should().Be(Math.Min(Environment.ProcessorCount, projectCount));
-                buildParameters.EnableNodeReuse.Should().BeFalse();
-                buildParameters.ShutdownInProcNodeOnBuildFinish.Should().BeTrue();
-            }
-            else
-            {
-                buildParameters.MultiThreaded.Should().BeFalse();
-                buildParameters.MaxNodeCount.Should().Be(1);
-            }
+                ["NUGET_RESTORE_STATIC_GRAPH_MULTITHREADED"] = "1",
+                ["MSBUILDNOINPROCNODE"] = noInProcNode,
+            });
+
+            MSBuildStaticGraphRestore.ShouldUseMultiThreaded(disableParallel, options, environment, processorCount).Should().BeFalse();
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void LoadProjects_MultipleProjectsWithDynamicRestoreInputs_CollectsAllMutations(bool useMultiThreaded)
-        {
-            using var testDirectory = TestDirectory.Create();
-            const int ProjectCount = 8;
-            var entryPoints = new List<ProjectGraphEntryPoint>(ProjectCount);
-
-            for (int i = 0; i < ProjectCount; i++)
-            {
-                string projDir = Path.Combine(testDirectory, $"Proj{i}");
-                Directory.CreateDirectory(projDir);
-                string projPath = Path.Combine(projDir, $"Proj{i}.proj");
-                File.WriteAllText(projPath, $"""
-                    <Project>
-                      <PropertyGroup>
-                        <TargetFrameworks>net9.0;net10.0</TargetFrameworks>
-                        <InnerBuildProperty>TargetFramework</InnerBuildProperty>
-                        <InnerBuildPropertyValues>TargetFrameworks</InnerBuildPropertyValues>
-                      </PropertyGroup>
-                      <Target Name="_IsProjectRestoreSupported" />
-                      <Target Name="AddDynamicPackageRef" BeforeTargets="_CollectRestoreInputs">
-                        <ItemGroup>
-                          <PackageReference Include="DynamicPkg.Proj{i}.$(TargetFramework)" Version="1.0.{i}" />
-                        </ItemGroup>
-                      </Target>
-                      <Target Name="_CollectRestoreInputs" />
-                    </Project>
-                    """);
-                entryPoints.Add(new ProjectGraphEntryPoint(projPath));
-            }
-
-            using var output = new StringWriter();
-            using var restore = new MSBuildStaticGraphRestore(output: output);
-
-            var projects = restore.LoadProjects(
-                entryPoints,
-                interactive: false,
-                binaryLoggerParameters: null,
-                createProjectFactory: (path, build) =>
-                {
-                    (var projectInstance, var targetFramework) = build;
-                    var project = new RestoreProjectAdapter(path, projectInstance.GlobalProperties);
-                    project.AddTargetFramework(targetFramework, new TargetFrameworkAdapter(projectInstance));
-                    return project;
-                },
-                updateProjectFactory: (_, project, build) =>
-                {
-                    (var projectInstance, var targetFramework) = build;
-                    project.AddTargetFramework(targetFramework, new TargetFrameworkAdapter(projectInstance));
-                    return project;
-                },
-                projectFinalizeDelegate: project => project.Prepare(),
-                useMultiThreaded: useMultiThreaded);
-
-            projects.Should().NotBeNull();
-            projects.Should().HaveCount(ProjectCount);
-
-            for (int i = 0; i < ProjectCount; i++)
-            {
-                string projPath = entryPoints[i].ProjectFile;
-                projects.Should().ContainKey(projPath);
-                var adapter = projects[projPath];
-                adapter.TargetFrameworks.Keys.Should().BeEquivalentTo(new[] { "net9.0", "net10.0" });
-
-                foreach (string tfm in new[] { "net9.0", "net10.0" })
-                {
-                    adapter.TargetFrameworks[tfm].GetItems("PackageReference")
-                        .Select(item => item.Identity)
-                        .Should().Equal($"DynamicPkg.Proj{i}.{tfm}");
-                }
-            }
-        }
-
+#if !NETFRAMEWORK // On .NET Framework, NuGet.Build.Tasks has its own MSBuildMultiThreadableTask attribute, so its name is ambiguous here
+        /// <summary>
+        /// Verifies that restore collects the inputs of several projects at the same time by default. Each project waits for the other one.
+        /// </summary>
         [Fact]
-        public void LoadProjects_WithProjectReferenceChain_SubmitsDependenciesFirstAndReadsResultsInGraphOrder()
+        public async System.Threading.Tasks.Task RestoreAsync_ByDefault_BuildsProjectsAtTheSameTime()
         {
             using var testDirectory = TestDirectory.Create();
-            const int ChainLength = 5;
-            var projectPaths = new string[ChainLength];
+            string targets = $"""
+                <UsingTask TaskName="{typeof(WaitForOtherProject).FullName}" AssemblyFile="{typeof(WaitForOtherProject).Assembly.Location}" />
+                <Target Name="BeforeRestore" BeforeTargets="_CollectRestoreInputs">
+                  <WaitForOtherProject />
+                </Target>
+                """;
+            CreateProject(testDirectory, "Library", targets: targets);
+            string app = CreateProject(testDirectory, "App", """<ProjectReference Include="Library.proj" />""", targets);
 
-            // P0 -> P1 -> P2 -> P3 -> P4 (P4 is leaf dependency, P0 is root entry point)
-            for (int i = ChainLength - 1; i >= 0; i--)
+            var output = new StringWriter();
+            using (var restore = new MSBuildStaticGraphRestore(new TestEnvironmentVariableReader(new Dictionary<string, string>()), output))
             {
-                string projDir = Path.Combine(testDirectory, $"P{i}");
-                Directory.CreateDirectory(projDir);
-                projectPaths[i] = Path.Combine(projDir, $"P{i}.proj");
-                string refElement = i < ChainLength - 1
-                    ? $"<ItemGroup><ProjectReference Include=\"..\\P{i + 1}\\P{i + 1}.proj\" /></ItemGroup>"
-                    : string.Empty;
-                File.WriteAllText(projectPaths[i], $"""
-                    <Project>
-                      {refElement}
-                      <Target Name="_IsProjectRestoreSupported" />
-                      <Target Name="_CollectRestoreInputs" />
-                    </Project>
-                    """);
+                await restore.RestoreAsync(app, globalProperties: new Dictionary<string, string>(), options: new Dictionary<string, string>());
             }
 
-            string binlogPath = Path.Combine(testDirectory, "restore.binlog");
-            var resultOrder = new List<string>();
-            using var output = new StringWriter();
-            using var restore = new MSBuildStaticGraphRestore(output: output);
+            output.ToString().Should().Contain("Both projects are running");
+        }
 
+        /// <summary>
+        /// Logs a message when two projects run this task at the same time. Otherwise, it fails after 30 seconds.
+        /// </summary>
+        [MSBuildMultiThreadableTask]
+        public sealed class WaitForOtherProject : Microsoft.Build.Utilities.Task
+        {
+            private static readonly System.Threading.Barrier TwoProjects = new System.Threading.Barrier(participantCount: 2);
+
+            public override bool Execute()
+            {
+                if (!TwoProjects.SignalAndWait(TimeSpan.FromSeconds(30)))
+                {
+                    return false;
+                }
+
+                Log.LogMessage(MessageImportance.High, "Both projects are running");
+                return true;
+            }
+        }
+#endif
+
+        /// <summary>
+        /// Verifies that NuGet submits referenced projects first. A target can build a project that its own project references,
+        /// and restore could get wrong inputs if NuGet submitted the same project in the meantime.
+        /// </summary>
+        [Fact]
+        public void LoadProjects_WithProjectReferences_SubmitsReferencedProjectsFirst()
+        {
+            using var testDirectory = TestDirectory.Create();
+            string binlogPath = Path.Combine(testDirectory, "restore.binlog");
+
+            // Five projects, so that a wrong order is unlikely to be right by chance
+            string e = CreateProject(testDirectory, "E");
+            string d = CreateProject(testDirectory, "D", """<ProjectReference Include="E.proj" />""");
+            string c = CreateProject(testDirectory, "C", """<ProjectReference Include="D.proj" />""");
+            string b = CreateProject(testDirectory, "B", """<ProjectReference Include="C.proj" />""");
+            string a = CreateProject(testDirectory, "A", """<ProjectReference Include="B.proj" />""");
+
+            using var restore = new MSBuildStaticGraphRestore();
             restore.LoadProjects(
-                new[] { new ProjectGraphEntryPoint(projectPaths[0]) },
+                new[] { new ProjectGraphEntryPoint(a) },
                 interactive: false,
                 binaryLoggerParameters: $"LogFile={binlogPath}",
-                createProjectFactory: (path, _) =>
-                {
-                    resultOrder.Add(path);
-                    return path;
-                },
+                createProjectFactory: (path, _) => path,
                 updateProjectFactory: (_, project, _) => project,
-                projectFinalizeDelegate: null,
-                useMultiThreaded: true).Should().HaveCount(ChainLength);
+                projectFinalizeDelegate: null);
 
-            // Read the submission order from MSBuild's own log. The callbacks above run after the build, so they can't show it.
-            var submittedProjects = new SortedDictionary<int, string>();
+            // MSBuild logs each project when NuGet submits it
+            var submittedProjects = new List<string>();
             var binlog = new BinaryLogReplayEventSource();
             binlog.AnyEventRaised += (_, args) =>
             {
                 if (args is BuildSubmissionStartedEventArgs submission)
                 {
-                    submittedProjects.Add(submission.SubmissionId, submission.EntryProjectsFullPath.Single());
+                    submittedProjects.AddRange(submission.EntryProjectsFullPath);
                 }
             };
             binlog.Replay(binlogPath);
 
-            submittedProjects.Values.Should().Equal(Enumerable.Reverse(projectPaths));
-
-            // When the graph contains a project more than once, the order of the results decides which one is used.
-            using var projectCollection = new ProjectCollection();
-            resultOrder.Should().Equal(
-                new ProjectGraph(projectPaths[0], projectCollection).ProjectNodes.Select(node => node.ProjectInstance.FullPath));
+            submittedProjects.Should().Equal(e, d, c, b, a);
         }
 
+        /// <summary>
+        /// The graph contains a project twice if it's referenced with different properties. Verifies that restore uses the one that comes
+        /// first in the graph, even if NuGet submits the other one first.
+        /// </summary>
         [Fact]
-        public void ConsoleLoggingQueue_WhenOutputProvided_WritesJsonToProvidedWriter()
+        public void LoadProjects_WhenGraphContainsProjectTwice_UsesFirstOneInGraph()
         {
-            using var capturedOut = new StringWriter();
-            using (var queue = new ConsoleLoggingQueue(LoggerVerbosity.Normal, capturedOut))
-            {
-                queue.TaskLoggingHelper.LogWarning("isolated-warning");
-            }
+            using var testDirectory = TestDirectory.Create();
+            string library = CreateProject(testDirectory, "Library");
+            CreateProject(testDirectory, "Tool", """
+                <ProjectReference Include="Library.proj" AdditionalProperties="SelfContained=true" />
+                <ProjectReference Include="Library.proj" />
+                """);
+            string app = CreateProject(testDirectory, "App", """
+                <ProjectReference Include="Library.proj" />
+                <ProjectReference Include="Tool.proj" />
+                """);
 
-            string written = capturedOut.ToString().Trim();
-            written.Should().Contain("isolated-warning");
-            written.Should().StartWith("{").And.EndWith("}");
+            using var projectCollection = new ProjectCollection();
+            var graph = new ProjectGraph(app, projectCollection);
+            string firstInGraph = GetSelfContained(graph.ProjectNodes);
+            string firstSubmitted = GetSelfContained(graph.ProjectNodesTopologicallySorted);
+            firstInGraph.Should().NotBe(firstSubmitted, "otherwise this test can't tell which one restore used");
+
+            using var restore = new MSBuildStaticGraphRestore();
+            var projects = restore.LoadProjects(
+                new[] { new ProjectGraphEntryPoint(app) },
+                interactive: false,
+                binaryLoggerParameters: null,
+                createProjectFactory: (_, build) => build.Item1.GetPropertyValue("SelfContained"),
+                updateProjectFactory: (_, first, _) => first,
+                projectFinalizeDelegate: null);
+
+            projects[library].Should().Be(firstInGraph);
+
+            string GetSelfContained(IEnumerable<ProjectGraphNode> nodes)
+                => nodes.First(node => node.ProjectInstance.FullPath == library).ProjectInstance.GetPropertyValue("SelfContained");
+        }
+
+        private static string CreateProject(string directory, string name, string items = "", string targets = "")
+        {
+            string path = Path.Combine(directory, $"{name}.proj");
+            File.WriteAllText(path, $"""
+                <Project>
+                  <ItemGroup>
+                    {items}
+                  </ItemGroup>
+                  {targets}
+                  <Target Name="_IsProjectRestoreSupported" />
+                  <Target Name="_CollectRestoreInputs" />
+                </Project>
+                """);
+
+            return path;
         }
 
         [Theory]

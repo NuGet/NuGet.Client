@@ -85,6 +85,9 @@ namespace NuGet.Build.Tasks.Console
                 MSBuildFeatureFlags.LoadAllFilesAsReadonly = true;
                 MSBuildFeatureFlags.SkipEagerWildcardEvaluations = true;
 #if NET
+                // In multithreaded mode, MSBuild runs tasks that aren't multithreadable in a separate process and needs DOTNET_HOST_PATH to
+                // start it. The dotnet CLI sets this variable, but it's missing when MSBuild.dll is run directly. This process already runs
+                // on the right dotnet, so use its path.
                 if (string.IsNullOrEmpty(environmentVariableReader.GetEnvironmentVariable("DOTNET_HOST_PATH")))
                 {
                     string processPath = Environment.ProcessPath;

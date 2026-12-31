@@ -876,6 +876,49 @@ EndGlobal";
             }
         }
 
+        /// <summary>
+        /// Static graph restore runs in a separate process, which sends its messages to MSBuild through the standard output.
+        /// Verifies that none of them is lost when a task writes to the console during restore.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void StaticGraphRestore_WhenTaskWritesToConsole_LogsAllWarnings(bool runMSBuildDirectly)
+        {
+            using SimpleTestPathContext pathContext = _dotnetFixture.CreateSimpleTestPathContext();
+            var projectA = SimpleTestProjectContext.CreateNETCoreWithSDK("ProjectA", pathContext.SolutionRoot, TestConstants.ProjectTargetFramework);
+            var projectB = SimpleTestProjectContext.CreateNETCoreWithSDK("ProjectB", pathContext.SolutionRoot, TestConstants.ProjectTargetFramework);
+            // With TargetFrameworks, each project would log its warning twice and a lost warning could go unnoticed
+            projectA.SingleTargetFramework = true;
+            projectB.SingleTargetFramework = true;
+            var solution = new SimpleTestSolutionContext(pathContext.SolutionRoot, projectA, projectB);
+            solution.Create();
+            File.WriteAllText(Path.Combine(pathContext.SolutionRoot, "Directory.Build.targets"), """
+                <Project>
+                  <UsingTask TaskName="WriteToConsole" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+                    <Task>
+                      <Code Language="cs">System.Console.Write("Text from a task");</Code>
+                    </Task>
+                  </UsingTask>
+                  <Target Name="AddPackages" BeforeTargets="CollectPackageReferences">
+                    <WriteToConsole />
+                    <Warning Text="Warning from $(MSBuildProjectName)" />
+                  </Target>
+                </Project>
+                """);
+
+            // MSBuild needs DOTNET_HOST_PATH to run the task. The dotnet CLI sets it, but it's missing when MSBuild.dll is run directly.
+            string command = runMSBuildDirectly ? $"\"{Path.Combine(_dotnetFixture.SdkDirectory.FullName, "MSBuild.dll")}\" -t:Restore" : "restore";
+
+            CommandRunnerResult result = _dotnetFixture.RunDotnetExpectSuccess(
+                pathContext.SolutionRoot,
+                $"{command} \"{solution.SolutionPath}\" -p:RestoreUseStaticGraphEvaluation=true",
+                environmentVariables: new Dictionary<string, string> { ["DOTNET_HOST_PATH"] = null },
+                testOutputHelper: _testOutputHelper);
+
+            result.AllOutput.Should().Contain("Warning from ProjectA").And.Contain("Warning from ProjectB");
+        }
+
         [PlatformFact(Platform.Windows)]
         public async Task DotnetRestore_ProjectMovedDoesNotRunRestore()
         {

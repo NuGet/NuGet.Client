@@ -1345,6 +1345,7 @@ namespace NuGet.Build.Tasks.Console
             {
                 buildParameters.MultiThreaded = true;
                 buildParameters.MaxNodeCount = Math.Min(Environment.ProcessorCount, projectCount);
+                // This process runs only one build, so MSBuild doesn't have to keep anything alive for the next one
                 buildParameters.EnableNodeReuse = false;
                 buildParameters.ShutdownInProcNodeOnBuildFinish = true;
             }
