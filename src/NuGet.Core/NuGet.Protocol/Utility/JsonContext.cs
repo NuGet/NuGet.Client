@@ -27,6 +27,7 @@ namespace NuGet.Protocol.Utility
     [JsonSerializable(typeof(PackageStagingArtifact))]
     [JsonSerializable(typeof(PackageStagingGroup))]
     [JsonSerializable(typeof(PackageStagingGroupCreateRequest))]
+    [JsonSerializable(typeof(PackageStagingGroupDetailPage))]
     [JsonSerializable(typeof(PackageStagingPage<PackageStagingArtifact>), TypeInfoPropertyName = "StagingArtifactPage")]
     [JsonSerializable(typeof(PackageStagingPage<PackageStagingGroup>), TypeInfoPropertyName = "StagingGroupPage")]
     internal partial class JsonContext : JsonSerializerContext

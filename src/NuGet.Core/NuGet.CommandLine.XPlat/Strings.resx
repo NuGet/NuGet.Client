@@ -233,6 +233,9 @@
   <data name="StageGroupCommand_ListDescription" xml:space="preserve">
     <value>Lists staging groups.</value>
   </data>
+  <data name="StageGroupCommand_ViewDescription" xml:space="preserve">
+    <value>Shows a staging group and its packages and symbols.</value>
+  </data>
   <data name="StageGroupCommand_NameOption" xml:space="preserve">
     <value>The display name for the group. Defaults to the group ID.</value>
   </data>
@@ -243,6 +246,16 @@
   <data name="StageGroupCommand_Created" xml:space="preserve">
     <value>Created staging group '{0}' ({1}).</value>
     <comment>0 - group ID; 1 - group display name</comment>
+  </data>
+  <data name="StageGroupCommand_NotFound" xml:space="preserve">
+    <value>Staging group '{0}' was not found.</value>
+    <comment>0 - group ID</comment>
+  </data>
+  <data name="StageGroupCommand_MembersHeading" xml:space="preserve">
+    <value>Group members</value>
+  </data>
+  <data name="StageGroupCommand_NoMembers" xml:space="preserve">
+    <value>No packages or symbols found in this group.</value>
   </data>
   <data name="StageListCommand_Description" xml:space="preserve">
     <value>Lists staging groups and ungrouped packages and symbols.</value>
@@ -321,6 +334,10 @@
   <data name="StageOutput_Blocker" xml:space="preserve">
     <value>  Blocker {0}: {1}</value>
     <comment>0 - promotion blocker code; 1 - promotion blocker message</comment>
+  </data>
+  <data name="StageOutput_IndividualPromotionBlocker" xml:space="preserve">
+    <value>  Individual promotion blocker {0}: {1}</value>
+    <comment>0 - individual artifact promotion blocker code; 1 - individual artifact promotion blocker message</comment>
   </data>
   <data name="StageOutput_ManagementUrl" xml:space="preserve">
     <value>  Management URL: {0}</value>

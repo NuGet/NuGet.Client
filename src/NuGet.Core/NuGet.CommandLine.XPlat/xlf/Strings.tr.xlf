@@ -1429,9 +1429,29 @@ Arama, sağlanan değeri kullanan büyük/küçük harfe duyarsız bir dize kar�
         <target state="new">Lists staging groups.</target>
         <note />
       </trans-unit>
+      <trans-unit id="StageGroupCommand_MembersHeading">
+        <source>Group members</source>
+        <target state="new">Group members</target>
+        <note />
+      </trans-unit>
       <trans-unit id="StageGroupCommand_NameOption">
         <source>The display name for the group. Defaults to the group ID.</source>
         <target state="new">The display name for the group. Defaults to the group ID.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageGroupCommand_NoMembers">
+        <source>No packages or symbols found in this group.</source>
+        <target state="new">No packages or symbols found in this group.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="StageGroupCommand_NotFound">
+        <source>Staging group '{0}' was not found.</source>
+        <target state="new">Staging group '{0}' was not found.</target>
+        <note>0 - group ID</note>
+      </trans-unit>
+      <trans-unit id="StageGroupCommand_ViewDescription">
+        <source>Shows a staging group and its packages and symbols.</source>
+        <target state="new">Shows a staging group and its packages and symbols.</target>
         <note />
       </trans-unit>
       <trans-unit id="StageListCommand_ArtifactsHeading">
@@ -1508,6 +1528,11 @@ Arama, sağlanan değeri kullanan büyük/küçük harfe duyarsız bir dize kar�
         <source>  Group: {0} ({1})</source>
         <target state="new">  Group: {0} ({1})</target>
         <note>0 - group name; 1 - group ID</note>
+      </trans-unit>
+      <trans-unit id="StageOutput_IndividualPromotionBlocker">
+        <source>  Individual promotion blocker {0}: {1}</source>
+        <target state="new">  Individual promotion blocker {0}: {1}</target>
+        <note>0 - individual artifact promotion blocker code; 1 - individual artifact promotion blocker message</note>
       </trans-unit>
       <trans-unit id="StageOutput_ItemCount">
         <source>  Artifacts: {0}</source>

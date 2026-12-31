@@ -24,7 +24,25 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
 
             StageGroupListCommand.Register(groupCommand, interactiveOption, getLogger);
             StageGroupCreateCommand.Register(groupCommand, interactiveOption, getLogger);
+            StageGroupViewCommand.Register(groupCommand, interactiveOption, getLogger);
             stageCommand.Subcommands.Add(groupCommand);
+        }
+
+        internal static Argument<string> CreateGroupIdArgument()
+        {
+            var argument = new Argument<string>("GROUP_ID")
+            {
+                Arity = ArgumentArity.ExactlyOne,
+                Description = Strings.StageGroupCommand_GroupIdArgument,
+            };
+            argument.Validators.Add(result =>
+            {
+                if (result.Tokens.Count == 1 && !StagePushCommandRunner.IsValidGroupId(result.Tokens[0].Value))
+                {
+                    result.AddError(Strings.StagePushCommand_Error_InvalidGroup);
+                }
+            });
+            return argument;
         }
     }
 }

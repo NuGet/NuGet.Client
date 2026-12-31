@@ -58,7 +58,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
                 Write(logger, Strings.StageOutput_Listed, YesOrNo(listed));
             }
 
-            WriteBlockers(logger, artifact.Blockers);
+            WriteBlockers(logger, artifact.Blockers, Strings.StageOutput_Blocker);
             WriteOptional(logger, Strings.StageOutput_ManagementUrl, artifact.ManagementUrl);
         }
 
@@ -67,7 +67,7 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             logger.LogMinimal(string.Format(CultureInfo.CurrentCulture, format, values));
         }
 
-        private static void WriteGroup(ILogger logger, PackageStagingGroup group, StageOutputVerbosity verbosity)
+        internal static void WriteGroup(ILogger logger, PackageStagingGroup group, StageOutputVerbosity verbosity)
         {
             logger.LogMinimal(group.Id);
             if (verbosity == StageOutputVerbosity.Minimal)
@@ -86,8 +86,19 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             WriteOptional(logger, Strings.StageOutput_Owner, group.Owner);
             WriteOptional(logger, Strings.StageOutput_Created, group.Created);
             WriteOptional(logger, Strings.StageOutput_Expires, group.Expires);
-            WriteBlockers(logger, group.Blockers);
+            WriteBlockers(logger, group.Blockers, Strings.StageOutput_Blocker);
             WriteOptional(logger, Strings.StageOutput_ManagementUrl, group.ManagementUrl);
+        }
+
+        internal static void WriteBlockers(ILogger logger, IReadOnlyList<PackageStagingPromotionBlocker>? blockers, string format)
+        {
+            if (blockers is not null)
+            {
+                foreach (PackageStagingPromotionBlocker blocker in blockers)
+                {
+                    Write(logger, format, blocker.Code, blocker.Message);
+                }
+            }
         }
 
         private static void WriteGroupReference(ILogger logger, PackageStagingGroupReference? group)
@@ -103,17 +114,6 @@ namespace NuGet.CommandLine.XPlat.Commands.Package.Stage
             else
             {
                 Write(logger, Strings.StageOutput_GroupNameAndId, group.Name, group.Id);
-            }
-        }
-
-        private static void WriteBlockers(ILogger logger, IReadOnlyList<PackageStagingPromotionBlocker>? blockers)
-        {
-            if (blockers is not null)
-            {
-                foreach (PackageStagingPromotionBlocker blocker in blockers)
-                {
-                    Write(logger, Strings.StageOutput_Blocker, blocker.Code, blocker.Message);
-                }
             }
         }
 

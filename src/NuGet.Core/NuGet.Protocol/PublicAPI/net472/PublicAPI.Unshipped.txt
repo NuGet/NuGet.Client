@@ -22,6 +22,9 @@ NuGet.Protocol.PackageStagingGroup.ItemCount.get -> int
 NuGet.Protocol.PackageStagingGroup.ManagementUrl.get -> string?
 NuGet.Protocol.PackageStagingGroup.Name.get -> string!
 NuGet.Protocol.PackageStagingGroup.Owner.get -> string?
+NuGet.Protocol.PackageStagingGroupDetails
+NuGet.Protocol.PackageStagingGroupDetails.Artifacts.get -> System.Collections.Generic.IReadOnlyList<NuGet.Protocol.PackageStagingArtifact!>!
+NuGet.Protocol.PackageStagingGroupDetails.Group.get -> NuGet.Protocol.PackageStagingGroup!
 NuGet.Protocol.PackageStagingGroupReference
 NuGet.Protocol.PackageStagingGroupReference.Id.get -> string!
 NuGet.Protocol.PackageStagingGroupReference.Name.get -> string?
@@ -31,6 +34,7 @@ NuGet.Protocol.PackageStagingPromotionBlocker.Message.get -> string!
 NuGet.Protocol.PackageStagingResourceV3.CreateGroupAsync(string! id, string! name, string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<NuGet.Protocol.PackageStagingGroup!>!
 NuGet.Protocol.PackageStagingResourceV3.DeletePackageAsync(string! id, NuGet.Versioning.NuGetVersion! version, string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 NuGet.Protocol.PackageStagingResourceV3.DeleteSymbolsAsync(string! id, NuGet.Versioning.NuGetVersion! version, string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+NuGet.Protocol.PackageStagingResourceV3.GetGroupAsync(string! id, string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<NuGet.Protocol.PackageStagingGroupDetails?>!
 NuGet.Protocol.PackageStagingResourceV3.GetGroupsAsync(string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NuGet.Protocol.PackageStagingGroup!>!>!
 NuGet.Protocol.PackageStagingResourceV3.GetPackageStatusAsync(string! id, NuGet.Versioning.NuGetVersion! version, string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<NuGet.Protocol.PackageStagingArtifact?>!
 NuGet.Protocol.PackageStagingResourceV3.GetPackagesAsync(string? apiKey, NuGet.Common.ILogger! logger, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<NuGet.Protocol.PackageStagingArtifact!>!>!

@@ -249,6 +249,60 @@ namespace NuGet.Protocol
             return group;
         }
 
+        /// <summary>
+        /// Gets the metadata and members of a staging group.
+        /// </summary>
+        /// <returns>The group and its members; <see langword="null"/> if the group was not found.</returns>
+        public async Task<PackageStagingGroupDetails?> GetGroupAsync(
+            string id,
+            string? apiKey,
+            ILogger logger,
+            CancellationToken cancellationToken)
+        {
+            ValidateGroupId(id);
+            string route = $"{GroupsRoute}/{Uri.EscapeDataString(id)}";
+            bool? canPromote = null;
+            string? created = null;
+            var members = new PackageStagingPageAccumulator<PackageStagingArtifact>(GetArtifactIdentity);
+            for (int page = 1; ; page++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                PackageStagingGroupDetailPage? result = await _httpSource.ProcessResponseAsync(
+                    CreatePageRequest(route, page, apiKey, logger),
+                    async response => page == 1 && response.StatusCode == HttpStatusCode.NotFound
+                        ? null
+                        : await ReadManagementResponseAsync(
+                            response, HttpStatusCode.OK, StagingJsonContext.PackageStagingGroupDetailPage, cancellationToken),
+                    logger,
+                    cancellationToken);
+                if (result is null)
+                {
+                    return null;
+                }
+
+                PackageStagingGroup group = result.Group;
+                if (!string.Equals(group.Id, id, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new FatalProtocolException(Strings.Staging_InvalidResponse);
+                }
+
+                if (group.ItemCount != result.TotalCount
+                    || (canPromote.HasValue && canPromote.Value != group.CanPromote)
+                    || (created is not null && group.Created is not null
+                        && !string.Equals(created, group.Created, StringComparison.Ordinal)))
+                {
+                    throw new FatalProtocolException(Strings.Staging_InconsistentPages);
+                }
+
+                canPromote ??= group.CanPromote;
+                created ??= group.Created;
+                if (!members.AddPageAndHasNext(result, page))
+                {
+                    return new PackageStagingGroupDetails(group, members.Items);
+                }
+            }
+        }
+
         private static void ValidateGroupId(string id)
         {
             if (string.IsNullOrWhiteSpace(id) || id is "." or "..")

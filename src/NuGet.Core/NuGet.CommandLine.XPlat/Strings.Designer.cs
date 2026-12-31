@@ -3383,6 +3383,14 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Shows a staging group and its packages and symbols..
+        /// </summary>
+        internal static string StageGroupCommand_ViewDescription {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_ViewDescription", resourceCulture);
+            }
+        }
 
         /// <summary>
         ///   Looks up a localized string similar to The display name for the group. Defaults to the group ID..
@@ -3411,9 +3419,41 @@ namespace NuGet.CommandLine.XPlat {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Staging group &apos;{0}&apos; was not found..
+        /// </summary>
+        internal static string StageGroupCommand_NotFound {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_NotFound", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Group members.
+        /// </summary>
+        internal static string StageGroupCommand_MembersHeading {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_MembersHeading", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to No packages or symbols found in this group..
+        /// </summary>
+        internal static string StageGroupCommand_NoMembers {
+            get {
+                return ResourceManager.GetString("StageGroupCommand_NoMembers", resourceCulture);
+            }
+        }
 
+        /// <summary>
+        ///   Looks up a localized string similar to   Individual promotion blocker {0}: {1}.
+        /// </summary>
+        internal static string StageOutput_IndividualPromotionBlocker {
+            get {
+                return ResourceManager.GetString("StageOutput_IndividualPromotionBlocker", resourceCulture);
+            }
+        }
 
     }
 }

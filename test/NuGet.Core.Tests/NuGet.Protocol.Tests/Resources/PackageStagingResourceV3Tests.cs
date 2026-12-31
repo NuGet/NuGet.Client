@@ -488,6 +488,30 @@ namespace NuGet.Protocol.Tests.Resources
             Assert.Equal(Strings.Staging_InvalidResponse, exception.Message);
         }
 
+        [Fact]
+        public async Task GetGroupAsync_WhenAnotherPageIsMissing_DoesNotReturnPartialGroup()
+        {
+            const string Endpoint = "https://unit.test/staging/";
+            using var source = new TestHttpSource(new PackageSource(Endpoint), new Dictionary<string, Func<HttpRequestMessage, Task<HttpResponseMessage>>>
+            {
+                [Endpoint + "groups/release?page=1"] = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {"group":{"id":"release","name":"Release","itemCount":2,"canPromote":false},
+                         "page":1,"pageSize":1,"totalCount":2,"items":[
+                         {"id":"Example","version":"1.0.0","kind":"package","status":"ready","canPromote":false,"group":{"id":"release"}}]}
+                        """),
+                }),
+                [Endpoint + "groups/release?page=2"] = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)),
+            });
+            var resource = new PackageStagingResourceV3(new Uri(Endpoint), source);
+
+            var exception = await Assert.ThrowsAsync<FatalProtocolException>(() => resource.GetGroupAsync(
+                "release", null, NullLogger.Instance, CancellationToken.None));
+
+            Assert.Equal(string.Format(CultureInfo.CurrentCulture, Strings.Staging_ExpectedStatus, 404, 200), exception.Message);
+        }
+
         private static string Page(int page, string id, int totalCount)
             => $$"""
                 {"page":{{page}},"pageSize":1,"totalCount":{{totalCount}},"items":[
