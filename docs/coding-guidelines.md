@@ -658,6 +658,12 @@ restoreResult.Success.Should().BeTrue(because: restoreResult.AllOutput);
 
 ```
 
+#### Restore test helpers
+
+When a test needs package specs or a dependency graph spec, use the helpers in `test/TestUtilities/Test.Utility/Commands/ProjectTestHelpers.cs` instead of building them by hand.
+For example, use `GetPackageSpec` to create PackageReference projects, `WithTestProjectReference` to add project references, and `GetDGSpecForAllProjects` or `GetDGSpecForFirstProject` to create the dg spec.
+If a helper you need is missing, add it there so other tests can reuse it.
+
 #### Parallel tests
 
 By default all unit test assemblies should run in parallel mode, which is the default. Unit tests shouldn't depend on any shared state, and so should generally be runnable in parallel. If the tests fail in parallel, the first thing to do is to figure out *why*; do not just disable parallel tests!

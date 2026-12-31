@@ -375,6 +375,7 @@ namespace NuGet.Commands
             var success = true;
 
             success &= LogAdditionalMessages();
+            success &= AreTargetFrameworksValid(_request.Project, _logger);
             success &= EnsureNotDeprecatedProjectJsonProjectType();
             success &= AreCentralVersionRequirementsSatisfied(_request, httpSourcesCount);
             success &= EvaluateHttpSourceUsage(auditEnabled);
@@ -399,6 +400,28 @@ namespace NuGet.Commands
             {
                 _logger.Log(message.AsRestoreLogMessage());
                 success &= message.Level != LogLevel.Error;
+            }
+
+            return success;
+        }
+
+        private static bool AreTargetFrameworksValid(PackageSpec project, ILogger logger)
+        {
+            if (project.RestoreMetadata?.ProjectStyle != ProjectStyle.PackageReference)
+            {
+                return true;
+            }
+
+            var success = true;
+
+            foreach (TargetFrameworkInformation framework in project.TargetFrameworks.NoAllocEnumerate())
+            {
+                if (!framework.FrameworkName.IsSpecificFramework)
+                {
+                    var message = string.Format(CultureInfo.CurrentCulture, Strings.SpecValidationInvalidFramework, framework.TargetAlias);
+                    logger.Log(RestoreLogMessage.CreateError(NuGetLogCode.NU1105, message));
+                    success = false;
+                }
             }
 
             return success;

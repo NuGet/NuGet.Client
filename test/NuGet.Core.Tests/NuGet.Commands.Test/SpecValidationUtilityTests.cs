@@ -3,13 +3,10 @@
 
 #nullable disable
 
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FluentAssertions;
-using Moq;
-using NuGet.Common;
 using NuGet.Frameworks;
 using NuGet.LibraryModel;
 using NuGet.ProjectModel;
@@ -50,42 +47,6 @@ namespace NuGet.Commands.Test
 
             // Act && Assert
             AssertError(spec, "Missing required property 'RestoreMetadata'.");
-        }
-
-        [Fact]
-        public void SpecValidationUtility_VerifyFrameworks_Unsupported()
-        {
-            // Arrange
-            var spec = new DependencyGraphSpec();
-            spec.AddRestore("a");
-            var errors = new List<NuGetLogCode>();
-            var mockLogger = new Mock<ILogger>();
-            mockLogger.Setup(l => l.Log(It.IsAny<ILogMessage>()))
-                .Callback((ILogMessage message) => { errors.Add(message.Code); });
-
-            var targetFramework = new TargetFrameworkInformation()
-            {
-                FrameworkName = NuGetFramework.Parse("unsupported")
-            };
-            var info = new[] { targetFramework };
-
-            var project = new PackageSpec(info);
-            project.RestoreMetadata = new ProjectRestoreMetadata();
-            project.Name = "a";
-            project.FilePath = Path.Combine(Directory.GetCurrentDirectory(), "a.csproj");
-            project.RestoreMetadata.ProjectUniqueName = "a";
-            project.RestoreMetadata.ProjectName = "a";
-            project.RestoreMetadata.ProjectPath = Path.Combine(Directory.GetCurrentDirectory(), "a.csproj");
-            project.RestoreMetadata.ProjectStyle = ProjectStyle.PackageReference;
-
-            spec.AddProject(project);
-
-            // Act
-            Action act = () => SpecValidationUtility.ValidateDependencySpec(spec, new HashSet<string>(), mockLogger.Object);
-
-            // Assert
-            act.Should().Throw<RestoreSpecException>().Where(e => e.Message.Contains(project.FilePath));
-            errors.Should().Contain(NuGetLogCode.NU1105);
         }
 
         [Fact]

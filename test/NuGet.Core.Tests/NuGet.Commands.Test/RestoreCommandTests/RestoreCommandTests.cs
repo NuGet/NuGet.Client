@@ -2639,6 +2639,30 @@ namespace NuGet.Commands.Test.RestoreCommandTests
         }
 
         [Fact]
+        public async Task RestoreCommand_WithInvalidTargetFramework_FailsWithNU1105()
+        {
+            // Arrange
+            using var pathContext = new SimpleTestPathContext();
+            var logger = new TestLogger();
+            const string InvalidFramework = "net.6.0";
+            var packageSpec = ProjectTestHelpers.GetPackageSpec("Project1", pathContext.SolutionRoot, framework: InvalidFramework);
+            packageSpec.TargetFrameworks[0] = new TargetFrameworkInformation(packageSpec.TargetFrameworks[0]) { TargetAlias = InvalidFramework };
+            packageSpec.RestoreMetadata.TargetFrameworks[0].TargetAlias = InvalidFramework;
+            packageSpec.RestoreMetadata.OriginalTargetFrameworks = [InvalidFramework];
+            var request = ProjectTestHelpers.CreateRestoreRequest(pathContext, logger, packageSpec);
+
+            // Act
+            var result = await new RestoreCommand(request).ExecuteAsync();
+
+            // Assert
+            result.Success.Should().BeFalse();
+            var message = result.LockFile.LogMessages.Should().ContainSingle().Subject;
+            message.Code.Should().Be(NuGetLogCode.NU1105);
+            message.FilePath.Should().Be(packageSpec.FilePath);
+            message.Message.Should().Be(string.Format(CultureInfo.CurrentCulture, Strings.SpecValidationInvalidFramework, InvalidFramework));
+        }
+
+        [Fact]
         public async Task ExecuteAsync_CentralPackageManagementEnabled_WhenPackageReferencesHaveVersion_LogsAnError()
         {
             // Arrange
