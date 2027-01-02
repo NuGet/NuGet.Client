@@ -14,6 +14,7 @@ namespace NuGet.Protocol.Plugins
     {
         /// <summary>
         /// Asynchronously executes a task once per plugin lifetime per key.
+        /// If the task fails or is canceled, the next call executes it again.
         /// </summary>
         /// <param name="key">A key that identifies the task.</param>
         /// <param name="taskFunc">A function that returns a task.</param>
