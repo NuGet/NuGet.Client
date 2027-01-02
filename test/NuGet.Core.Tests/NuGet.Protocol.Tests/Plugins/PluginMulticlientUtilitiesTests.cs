@@ -82,5 +82,31 @@ namespace NuGet.Protocol.Plugins.Tests
 
             Assert.False(wasExecuted);
         }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task DoOncePerPluginLifetimeAsync_WhenTaskIsCanceledOrFails_ExecutesTaskAgain(bool isCanceled)
+        {
+            // Arrange
+            Task unsuccessfulTask = isCanceled
+                ? Task.FromCanceled(new CancellationToken(canceled: true))
+                : Task.FromException(new InvalidOperationException());
+            int executions = 0;
+            Func<Task> taskFunc = () => ++executions == 1 ? unsuccessfulTask : Task.CompletedTask;
+
+            await Assert.ThrowsAnyAsync<Exception>(
+                () => _utilities.DoOncePerPluginLifetimeAsync(key: "a", taskFunc, CancellationToken.None));
+
+            // Act
+            await _utilities.DoOncePerPluginLifetimeAsync(key: "a", taskFunc, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(2, executions);
+
+            await _utilities.DoOncePerPluginLifetimeAsync(key: "a", taskFunc, CancellationToken.None);
+
+            Assert.Equal(2, executions);
+        }
     }
 }

@@ -110,6 +110,55 @@ namespace NuGet.Credentials.Test
             }
         }
 
+        [Fact]
+        public async Task GetAsync_WhenPreviousCallWasCanceledWhileSettingLogLevel_ReturnsValidCredentials()
+        {
+            // Arrange
+            var dispatcher = new Mock<IMessageDispatcher>();
+            dispatcher.SetupGet(x => x.RequestHandlers)
+                .Returns(new RequestHandlers());
+
+            var connection = new Mock<IConnection>();
+            connection.SetupGet(x => x.MessageDispatcher)
+                .Returns(dispatcher.Object);
+            connection.SetupSequence(x => x.SendRequestAndReceiveResponseAsync<SetLogLevelRequest, SetLogLevelResponse>(
+                    MessageMethod.SetLogLevel,
+                    It.IsAny<SetLogLevelRequest>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(Task.FromCanceled<SetLogLevelResponse>(new CancellationToken(canceled: true)))
+                .ReturnsAsync(new SetLogLevelResponse(MessageResponseCode.Success));
+            connection.Setup(x => x.SendRequestAndReceiveResponseAsync<GetAuthenticationCredentialsRequest, GetAuthenticationCredentialsResponse>(
+                    MessageMethod.GetAuthenticationCredentials,
+                    It.IsAny<GetAuthenticationCredentialsRequest>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new GetAuthenticationCredentialsResponse(_username, _password, message: null, authenticationTypes: null, MessageResponseCode.Success));
+
+            var plugin = new Mock<IPlugin>();
+            plugin.SetupGet(x => x.Connection)
+                .Returns(connection.Object);
+
+            var creationResult = new PluginCreationResult(plugin.Object, new PluginMulticlientUtilities(), new[] { OperationClaim.Authentication });
+            var pluginManager = new Mock<IPluginManager>();
+            pluginManager.Setup(x => x.TryGetSourceAgnosticPluginAsync(
+                    It.IsAny<PluginDiscoveryResult>(),
+                    OperationClaim.Authentication,
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Tuple<bool, PluginCreationResult>(true, creationResult));
+
+            var provider = new SecurePluginCredentialProvider(pluginManager.Object, CreatePluginDiscoveryResult(), canShowDialog: true, NullLogger.Instance);
+
+            Task<CredentialResponse> GetAsync() => provider.GetAsync(_uri, proxy: null, CredentialRequestType.Unauthorized, message: null, isRetry: false, nonInteractive: true, CancellationToken.None);
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(GetAsync);
+
+            // Act
+            CredentialResponse response = await GetAsync();
+
+            // Assert
+            Assert.Equal(CredentialStatus.Success, response.Status);
+            Assert.Equal(_password, response.Credentials.GetCredential(_uri, authType: null).Password);
+        }
+
         [PlatformFact(Platform.Windows)]
         public async Task GetAsync_WithValidArguments_ReturnsValidCredentials()
         {

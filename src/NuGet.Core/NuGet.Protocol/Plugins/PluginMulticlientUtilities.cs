@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -25,6 +26,7 @@ namespace NuGet.Protocol.Plugins
 
         /// <summary>
         /// Asynchronously executes a task once per plugin lifetime per key.
+        /// If the task fails or is canceled, the next call executes it again.
         /// </summary>
         /// <param name="key">A key that identifies the task.</param>
         /// <param name="taskFunc">A function that returns a task.</param>
@@ -55,7 +57,18 @@ namespace NuGet.Protocol.Plugins
 
             var lazyTask = _actions.GetOrAdd(key, _ => new Lazy<Task>(() => taskFunc()));
 
-            await lazyTask.Value;
+            try
+            {
+                await lazyTask.Value;
+            }
+            catch (Exception)
+            {
+                // Don't keep an unsuccessful task. Every later call would get the same result, although the plugin may
+                // have been slow only once.
+                ((ICollection<KeyValuePair<string, Lazy<Task>>>)_actions).Remove(new KeyValuePair<string, Lazy<Task>>(key, lazyTask));
+
+                throw;
+            }
         }
     }
 }
